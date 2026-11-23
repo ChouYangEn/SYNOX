@@ -172,6 +172,33 @@ test("keep shows 處理中…; start shows 開啟中…", async () => {
   assert.ok(start._text === A.TEXT.start && !start.disabled);
 });
 
+// 真的瀏覽器裡 element.children 是 HTMLCollection：有 length、可以用索引，但沒有 forEach。
+// 假 DOM 用陣列，會把「按了開始用卻什麼都沒送出」這種錯藏起來；這裡把那一列換成跟瀏覽器一樣的樣子。
+function asHTMLCollection(arr) {
+  const hc = { length: arr.length, item: (i) => arr[i] || null };
+  arr.forEach((x, i) => { hc[i] = x; });
+  return hc;
+}
+
+test("start / stop still send when row.children is an HTMLCollection (no forEach), like a real browser", async () => {
+  for (const [state, label, busy, key] of [["off", A.TEXT.start, A.TEXT.starting, "onStart"],
+                                            ["on", A.TEXT.stop, A.TEXT.stopping, "onStop"]]) {
+    const d = deferred();
+    let sent = 0;
+    const c = ctx({ [key]: (v, mark) => { mark(); sent += 1; return d.p; } });
+    const card = A.renderCard(doc, view(state === "on" ? { state: "on", open: "/apps/money/open" } : {}), c);
+    const b = btn(card, label);
+    const row = walk(card).find((n) => n.className === "app-row");
+    const kids = row.children;
+    Object.defineProperty(row, "children", { get: () => asHTMLCollection(kids) });
+    try { b.click(); } catch (e) { /* 舊程式在這裡丟 TypeError；下面的 sent 會抓到 */ }
+    assert.strictEqual(sent, 1, label + ": the request was never sent");
+    assert.ok(b._text === busy && b.disabled, label + ": busy state not shown");
+    d.res(null); await d.p; await null;
+    assert.ok(b._text === label && !b.disabled, label + ": button not restored");
+  }
+});
+
 test("start: confirm cancelled (mark never called) leaves the button as is", async () => {
   const card = A.renderCard(doc, view(), ctx({ onStart: () => Promise.resolve(undefined) }));
   const start = btn(card, A.TEXT.start); start.click();
