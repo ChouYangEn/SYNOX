@@ -56,7 +56,7 @@
       "run": ["python", "-m", "pytest", "-q", "--deselect", "tests/test_web.py::test_port_already_in_use_is_a_bind_failure"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": ["heavy"], "since": "2026-11-19",
-      "status": "pass", "last_run": "2026-11-23", "last_result": "Windows, 0.2.2-alpha.4: 4423 passed, 38 skipped, 0 failed (full suite incl. the port test, bound to 127.0.0.1 only)"
+      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows, ntu_easy_llm 0.6.0a3: 4444 passed, 16 skipped, 1 failed = the known tag check in test_check_version_consistency::test_this_repo (any commit after the v0.2.2-alpha.4 tag). Same tree with 0.6.0a2 at the tag: 4445 passed, 16 skipped"
     },
     {
       "id": "llm-source-tree",
@@ -64,7 +64,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_llm_sources.py", "tests/test_llm_router.py", "tests/test_settings_catalog.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-11-23", "last_result": "36 passed with ntu_easy_llm 0.6.0.dev0 (router + HTTP adapters); without it 22 skipped, rest pass"
+      "status": "pass", "last_run": "2026-12-01", "last_result": "36 passed with ntu_easy_llm 0.6.0a3 (router + HTTP adapters)"
     },
     {
       "id": "model-picker",
@@ -72,7 +72,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_model_picker.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-11-23", "last_result": "18 passed (ntu_easy_llm 0.5.0 on this machine)"
+      "status": "pass", "last_run": "2026-12-01", "last_result": "18 passed with ntu_easy_llm 0.6.0a3"
     },
     {
       "id": "web-update-and-deps-sync",
@@ -80,7 +80,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_update_web.py", "tests/test_update_deps.py", "tests/test_update.py", "tests/test_update_channels.py", "tests/test_update_testpath.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-11-23", "last_result": "Windows: all passed (full suite: only the known tag check in test_check_version_consistency fails, same as before)"
+      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows: 135 passed (ntu_easy_llm 0.6.0a3)"
     },
     {
       "id": "guide-and-landing-follow-the-version",
@@ -89,6 +89,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
       "status": "pass", "last_run": "2026-11-23", "last_result": "Windows: 84 passed (Node present, so scripts/check_guide.js ran too)"
+    },
+    {
+      "id": "easy-llm-pin",
+      "what": "pyproject 的 llm 與 llop 兩組釘同一個 ntu_easy_llm wheel；ntu_easy_llm 的雙語原因（0.6.0a3 的寫法，斜線前面沒有空白）在設定頁只留中文",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_update_deps.py::test_project_reads_the_real_pyproject_and_skips_dev", "tests/test_llm_sources.py::test_subscription_reason_is_chinese_only"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-01",
+      "status": "pass", "last_run": "2026-12-01", "last_result": "2 passed (ntu_easy_llm 0.6.0a3)"
     }
   ]
 }
