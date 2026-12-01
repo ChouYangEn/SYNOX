@@ -139,8 +139,11 @@ def unavailable_text(source: str, reason: str = "") -> str:
     """這台不能用某個來源：一句中文（ntu_easy_llm 給的英文原因翻一下；中文的原樣用）。"""
     label = label_of(source)
     why = str(reason or "").strip()
-    if " / " in why and re.search(r"[一-鿿]", why.split(" / ", 1)[0]):
-        why = why.split(" / ", 1)[0].strip()          # 「中文 / English」只留中文
+    # 「中文 / English」只留中文。斜線前面不一定有空白：0.6.0a3 起訂閱來源寫「…（x 套件）/ install …」。
+    # 斜線後面一定要有空白，網址與來源路徑（remote/subscription/x）裡的斜線不會被切到。
+    parts = re.split(r"\s*/\s+", why, maxsplit=1)
+    if len(parts) == 2 and re.search(r"[一-鿿]", parts[0]):
+        why = parts[0].strip()
     low = why.lower()
     if not why:
         why = "這台還不能用"

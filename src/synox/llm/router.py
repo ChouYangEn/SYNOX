@@ -14,7 +14,7 @@ SYNOX 只做三件事：把自己的 adapter 包成它的成員、把結果翻�
 - 順序就是使用者寫的順序；SYNOX 不預設任何來源的先後。backups 的每一項跟 llm 本身同一種寫法（不能再有 waterfall）。
 - 主要來源＝成員 "primary"，備援依序＝"backup1"、"backup2"…（router 的事件與畫面用 SYNOX 自己的名字顯示）。
 - `trust`（加密或金鑰核對失敗）永遠不能當觸發條件（ntu_easy_llm 也會擋）。
-- ntu_easy_llm 沒有 router（沒裝、0.5、0.6 的預發布版還沒有）：照舊只用主要來源，設定頁／doctor 寫原因（`status_line`）。
+- ntu_easy_llm 沒有 router（沒裝、0.5；0.6.0a1 起就有）：照舊只用主要來源，設定頁／doctor 寫原因（`status_line`）。
 - auto：換了來源，回覆另外一則「⚠️ AI 來源的提醒：已改用 X（原因：額度用完）」（Reply.warnings，agent 照常送）。
 - ask：丟 `FallbackAsk`（LLMError）；agent 出一張按鈕卡（agent/fallback_card.py）。按了「改用 X 重送」＝在
   `pinned(X)` 裡把剛剛那句重送一次（那一輪每一次呼叫都直接用 X，不經 router；只在那條執行緒）。之後的輪照 router 的規則
@@ -39,7 +39,7 @@ TRIGGER_KINDS = ("quota_exhausted", "auth_invalid", "rate_limited", "permission"
                  "model_not_found", "tools_unsupported", "bad_request", "timeout", "connection", "link_changed",
                  "server_error", "bad_response", "unknown")          # trust 不在裡面：永遠不能當觸發條件
 MAX_BACKUPS = 4
-NO_ROUTER = "備援沒有啟動：這台的 ntu_easy_llm 還沒有 router（要 0.6 正式版以上）；現在只用主要來源。"
+NO_ROUTER = "備援沒有啟動：這台的 ntu_easy_llm 還沒有 router（要 0.6 以上，更新 SYNOX 或重裝選用套件就有）；現在只用主要來源。"
 
 
 def parse(raw) -> Optional[dict]:
