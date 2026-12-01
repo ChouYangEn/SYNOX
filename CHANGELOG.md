@@ -1,5 +1,14 @@
 # Changelog
 
+## 未發佈（ntu_easy_llm 0.6.0a3）
+
+怎麼更新：照舊更新 SYNOX；啟動時會自動把 `.venv` 的 ntu_easy_llm 補到 0.6.0a3（或手動 `.venv\Scripts\python.exe -m synox deps sync`）。
+
+- 選用套件組 `llm`、`llop` 改指 ntu_easy_llm **0.6.0a3**（之前 0.6.0a2）。LLOP 的 SDK 版本不變（0.3.0a3）；SYNOX 用到的介面沒有改名或拿掉。
+- 設定 → AI 的「訂閱登入」來源（Claude／GitHub Copilot／ChatGPT）在這台還不能用時，原因只顯示一句中文；
+  0.6.0a3 改了提示的寫法，之前會中英文連在一起。
+- 備援沒有啟動時的說明改成「要 0.6 以上」（以前寫「要 0.6 正式版以上」，其實 0.6 的預發布版就有）。
+
 ## 0.2.2-alpha.4（2026-11-23）
 
 這版重點：在網頁上一鍵更新 SYNOX（有簽章的版本）、換了版本啟動時自動補齊套件、設定 AI 時可以「列出模型」來選，安裝教學的 AI 那一步改成三選一。
