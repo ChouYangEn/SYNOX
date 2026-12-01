@@ -298,3 +298,10 @@ def test_legacy_kind_errors_use_kind():
 def test_subscription_reason_is_chinese_only():
     assert sources.unavailable_text("remote/subscription/x", "要先安裝 x 套件 / install the x package first") \
         .endswith("要先安裝 x 套件。")
+    # ntu_easy_llm 0.6.0a3 的寫法：斜線前面沒有空白
+    text = sources.unavailable_text("remote/subscription/x", "要先安裝 ntu_easy_llm[x-login]（x 套件）/ "
+                                    "install ntu_easy_llm[x-login] (the x package) first")
+    assert text.endswith("要先安裝 ntu_easy_llm[x-login]（x 套件）。") and "install" not in text
+    # 網址或來源路徑裡的斜線不切
+    assert sources.unavailable_text("remote/subscription/x", "連不到 http://127.0.0.1:1/v1") \
+        .endswith("連不到 http://127.0.0.1:1/v1。")
