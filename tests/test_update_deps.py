@@ -95,6 +95,8 @@ def test_project_reads_the_real_pyproject_and_skips_dev():
     assert {r.name for r in proj["base"]} >= {"requests", "cryptography"}
     assert "dev" not in proj["extras"] and {"llm", "llop"} <= set(proj["extras"])
     assert all(deps.url_version(r.url) for g in ("llm", "llop") for r in proj["extras"][g])   # 都釘在 wheel 網址
+    # llm 與 llop 兩組釘同一個 ntu_easy_llm wheel（升版時只改一組，兩組會裝到不同版本、互相蓋掉）
+    assert len({r.url for g in ("llm", "llop") for r in proj["extras"][g] if r.name == "ntu_easy_llm"}) == 1
     assert deps.project(os.path.join(root, "no-such-folder")) is None
 
 
