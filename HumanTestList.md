@@ -32,8 +32,11 @@
 - [ ] 2026-11-23 · 網頁一鍵更新（ADR 0047）· Windows、用 ZIP 裝的 SYNOX（不要用開發用的 git clone）：先照 docs/release-playbook.md「先測更新」用 `scripts/make_update_testkit.py` 做一組有簽章的測試包、設好 `SYNOX_UPDATE_API` 與 `SYNOX_UPDATE_TEST_PUBKEY` 再開 SYNOX；網頁「設定 → 💻 電腦與備份 → SYNOX 更新」按「檢查更新」→「更新到 X」→「開始更新」；測完把兩個環境變數刪掉 · 卡片先出現下載、簽章驗過的字；接著電腦上跳出「SYNOX Update」視窗、SYNOX 關掉又開回來（沒有多開一個瀏覽器分頁）、網頁自己重新整理並停在「電腦與備份」，卡片寫「✅ 上次更新：舊版 → X」；`config.json`、`data`、`packs` 沒被動；`_previous` 多一份舊版
 - [ ] 2026-11-23 · 網頁「回到上一版」· 接著上一項，卡片按「回到上一版（…）」→ 確認 · 視窗跳出、SYNOX 關掉換回舊版再開、網頁自己重新整理；卡片寫「↩️ 上次退回到 …」；`synox about` 印的是舊版本
 - [ ] 2026-11-23 · 沒有簽章的版本網頁不換 · 用沒有簽章的測試包（make_update_testkit 不給私鑰，或刪掉 release.json.sig）重做第一項 · 卡片沒有「更新到 X」，只有「打開更新視窗…」並寫「這一版沒有簽章」；什麼都沒有被換
-- [ ] 2026-11-23 · 換版本後啟動時套件自動補齊 · 在 ZIP 裝的 SYNOX 的 `.venv` 裡先裝舊的 ntu_easy_llm（例如 0.5），確定設定頁說「這個來源要 ntu_easy_llm 0.6 以上」；關掉 SYNOX，點 Start.bat · 啟動視窗印「🔧 這版 SYNOX 要的套件跟裝著的不一樣，補裝：ntu_easy_llm 0.5.0 → 0.6.0a2…」再印「✅ 套件補好了」；設定頁那句提示不見；`data/deps.json` 記著 `llm`（裝過 `[llop]` 的也記著 `llop`）
-- [ ] 2026-11-23 · 沒網路時套件補不成也照常啟動 · 跟上一項一樣先放舊版，拔掉網路再點 Start.bat；之後接回網路，到網頁卡片按「再試一次（補裝套件）」 · 沒網路時 SYNOX 照常開起來，視窗與卡片寫「ntu_easy_llm 沒有更新到 0.6.0a2（現在是 0.5.0）：連不到網路」與怎麼補；接回網路按「再試一次」後寫「✅ 套件補好了」並出現「重新啟動 SYNOX」，按了之後設定頁那句提示不見
+- [ ] 2026-11-23 · 換版本後啟動時套件自動補齊 · 在 ZIP 裝的 SYNOX 的 `.venv` 裡先裝舊的 ntu_easy_llm（例如 0.5），確定設定頁說「這個來源要 ntu_easy_llm 0.6 以上」；關掉 SYNOX，點 Start.bat · 啟動視窗印「🔧 這版 SYNOX 要的套件跟裝著的不一樣，補裝：ntu_easy_llm 0.5.0 → 0.6.0a3…」再印「✅ 套件補好了」；設定頁那句提示不見；`data/deps.json` 記著 `llm`（裝過 `[llop]` 的也記著 `llop`）
+- [ ] 2026-11-23 · 沒網路時套件補不成也照常啟動 · 跟上一項一樣先放舊版，拔掉網路再點 Start.bat；之後接回網路，到網頁卡片按「再試一次（補裝套件）」 · 沒網路時 SYNOX 照常開起來，視窗與卡片寫「ntu_easy_llm 沒有更新到 0.6.0a3（現在是 0.5.0）：連不到網路」與怎麼補；接回網路按「再試一次」後寫「✅ 套件補好了」並出現「重新啟動 SYNOX」，按了之後設定頁那句提示不見
+- [ ] 2026-12-01 · 從 ntu_easy_llm 0.6.0a2 升到 0.6.0a3 · 在裝著 0.6.0a2 的 SYNOX `.venv`（開發機或 ZIP 裝的都行）合併這一版後點 Start.bat（或 `.venv\Scripts\python.exe -m synox deps sync`），再 `.venv\Scripts\python.exe -m pip show ntu_easy_llm` · 視窗印「ntu_easy_llm 0.6.0a2 → 0.6.0a3」與「✅ 套件補好了」；`pip show` 是 0.6.0a3；裝過 `[llop]` 的 LLOP SDK 還在（0.3.0a3）
+- [ ] 2026-12-01 · 訂閱登入來源的原因只有中文（0.6.0a3）· 用真的瀏覽器開網頁「設定 → AI → 遠端服務 → 訂閱登入」（這台沒裝訂閱登入套件時）· Claude／GitHub Copilot／ChatGPT（訂閱）反灰，原因是一句中文「要先安裝 ntu_easy_llm[…]（… 套件）。」，沒有接著一段英文
+- [ ] 2026-12-01 · 用金鑰的 AI 在 0.6.0a3 下真的聊得通 · 設定 → AI 選一個你有金鑰的 API 來源（OpenAI／Anthropic／Gemini／相容服務）→「列出模型」→「測一下」→ 在對話裡請它做一件要用工具的事（例如記一則提醒）· 列得出模型、「✅ 通了！」、工具真的被呼叫；有 LLOP 的再對 LLOP 來源做一次
 
 ## 測過了
 
