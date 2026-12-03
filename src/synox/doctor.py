@@ -513,6 +513,8 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
             out(_keep_awake_line(config))
             out(_activator_line(config))
             out(_stepup_line(config))
+            for problem in getattr(config, "agent_problems", None) or []:     # agent 區塊寫錯（用了預設，不算問題）
+                out(f"  ⚠️ {problem}")
             remind_vault = None
             if os.path.exists(os.path.join(config.data_dir, ".synox.key")):     # 送達佇列跟通知清單同一套加密
                 try:

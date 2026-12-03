@@ -77,7 +77,7 @@
 | [0045](0045-update-channels.md) | 更新檢查同時顯示正式版與測試版（SemVer 排序）、更新通道 `updates.channel`（預設只提醒正式版）；修訂 0023 U3 | 已採用 |
 | [0046](0046-llm-source-tree-and-waterfall.md) | AI 來源改成分步選擇（ntu_easy_llm 0.6 的來源目錄、`kind: "source"`）、錯誤照種類說人話、可選的備援 `llm.waterfall`（ask＝按鈕卡） | 已採用（router 與新 adapter 合併後待實測） |
 | [0047](0047-web-update-and-deps-sync.md) | 網頁一鍵更新（只收有簽章的；背景 prepare＋`Update.bat -Apply`）、網頁「回到上一版」、啟動時把 `.venv` 的套件補到這版要的（選裝組記在 `data/deps.json`）；修訂 0023 | 提案（已照建議實作；W1～W4 待擁有者決定） |
-| [0048](0048-turn-kernel.md) | 一輪的核心：`TurnContext`（turn id、對話鍵、父輪、深度、限制、取消旗標、收件匣、追蹤、送出匣）、進行中的輪的登記表、`_turn_body` 拆成有掛點的步驟（`before_model`／`after_tool`／`on_turn_end`…）、現有出口清單（特徵測試的依據）、追蹤檔 `data/agent_trace/`（參數值不落檔）；之後的插話、中斷、子 agent 掛在哪 | 提案（還沒有程式） |
+| [0048](0048-turn-kernel.md) | 一輪的核心：`TurnContext`（turn id、對話鍵、父輪、深度、限制、取消旗標、收件匣、追蹤、送出匣）、進行中的輪的登記表、`_turn_body` 拆成有掛點的步驟（`before_model`／`after_tool`／`on_turn_end`…）、現有出口清單（特徵測試的依據）、追蹤檔 `data/agent_trace/`（參數值不落檔）；之後的插話、中斷、子 agent 掛在哪 | 已實作（分支 `feat/turn-kernel`；插話、中斷、子 agent 只有位置） |
 | [0049](0049-agent-memory-store.md) | AI 對話記憶存檔：`data/agent_memory/<id>.json.enc`（保管箱、每人自己的金鑰；沒有保管箱就不存）、版本與讀時遷移、輪數與天數上限、`/ai_reset`／＋新對話／被擠掉／徹底刪除的語意不變、壞檔不擋啟動 | 提案（還沒有程式） |
 | [0050](0050-turn-delivery-status-card.md) | 一輪的送出：不響的狀態卡（人話步驟、結束收掉）、送出順序「答案 → 面板 → 核准卡」、出錯只響一則；`agent.status_card`（預設關），通道撐不住就照現行；跟 0037／0038 的關係 | 提案（還沒有程式） |
 | [0051](0051-steering-and-stop.md) | 輪中插話與中斷：每段對話一條先進先出的佇列（叫醒輪也排進去、插話只收人話）、AI 在跑時的新話接進正在跑的那一輪（👀、`before_model` 接、同一步還沒開始的呼叫跳過）、`/ai_stop`／狀態卡〔⏹ 停〕／整句「停」＝中斷、再按一次＝強制停（殺 `claude -p` 整棵程序樹）；`agent.steering` | 提案（還沒有程式） |

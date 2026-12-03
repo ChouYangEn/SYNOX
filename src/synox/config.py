@@ -25,6 +25,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                （synox/present；docs/presentation.md）
       "health": {"enabled": true, "consecutive": 3, …}    工具健康：門檻、冷卻、試用次數（選填；synox/health/settings.py、
                                                docs/tool-health.md）
+      "agent": {"trace": true, "trace_text": false, "trace_days": 30}   AI 助理一輪的追蹤檔 data/agent_trace/（選填；
+                                               預設只記結構、不記內容；壞的值＝預設＋doctor 一行警告；docs/adr/0048）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -164,6 +166,8 @@ def parse_remote(raw, web_port: int, apps: dict) -> dict:
 
 DEFAULT_MEMBER_USD = 2.0
 DEFAULT_PRESENTATION = {"enabled": False}
+DEFAULT_AGENT = {"trace": True, "trace_text": False, "trace_days": 30}
+AGENT_TRACE_DAYS_MAX = 3650
 MODES = ("personal", "server")
 
 
@@ -180,6 +184,8 @@ class SynoxConfig(BotConfig):
     runtime: dict = field(default_factory=runtime_settings.defaults)    # 心跳、常駐助理（synox/runtime/settings.py）
     presentation: dict = field(default_factory=lambda: dict(DEFAULT_PRESENTATION))   # 呈現層（synox/present）
     health: dict = field(default_factory=health_settings.defaults)      # 工具健康：門檻、冷卻（synox/health/settings.py）
+    agent: dict = field(default_factory=lambda: dict(DEFAULT_AGENT))    # AI 助理一輪的追蹤（docs/adr/0048）
+    agent_problems: list = field(default_factory=list)                   # agent 區塊寫錯的地方（用了預設；doctor 印）
     token_problem: str = ""        # bot_token 是參照但解不開時的原因（白話、不含 token；doctor、啟動訊息用）
 
     def __repr__(self) -> str:     # dataclass 預設的 repr 會把 bot_token 印出來（例外、log 常順手印 config）
@@ -248,6 +254,7 @@ class SynoxConfig(BotConfig):
         if not 1 <= stepup_minutes <= 120:
             raise ConfigError("config.json 的 stepup_minutes 要在 1–120 之間（解鎖幾分鐘）。")
         presentation = parse_presentation(raw.get("presentation"))
+        agent, agent_problems = parse_agent(raw.get("agent"))
         try:
             health = health_settings.parse(raw.get("health"))
         except health_settings.HealthConfigError as e:
@@ -256,7 +263,8 @@ class SynoxConfig(BotConfig):
                    poll_interval_seconds=base.poll_interval_seconds, data_dir=data_dir,
                    stepup_minutes=stepup_minutes, raw=dict(raw), llm=llm, vault=vault, packs=packs, mode=mode,
                    root=root, web=web, ai_member_monthly_usd=max(0.0, member_usd), policy=policy,
-                   runtime=runtime, presentation=presentation, health=health, token_problem=token_problem)
+                   runtime=runtime, presentation=presentation, health=health, agent=agent,
+                   agent_problems=agent_problems, token_problem=token_problem)
 
     @classmethod
     def load(cls, path: Optional[str] = None, *, require_token: bool = True,
@@ -437,6 +445,31 @@ def parse_presentation(value) -> dict:
     if not isinstance(out.get("enabled"), bool):
         raise ConfigError("config.json 的 presentation.enabled 只能是 true 或 false。")
     return out
+
+
+def parse_agent(value) -> "tuple[dict, list]":
+    """config.json 的 agent（docs/adr/0048 §7）：只加不改的選填區塊。沒寫＝預設；寫錯的那一項＝用預設，回一句給 doctor 印
+    （不擋啟動：追蹤只是記錄，寫錯不該讓 SYNOX 起不來）。不認得的鍵忽略（之後的版本會多鍵）。回 (設定, 問題清單)。"""
+    out = dict(DEFAULT_AGENT)
+    if value is None:
+        return out, []
+    if not isinstance(value, dict):
+        return out, ['config.json 的 agent 要是一個物件（例如 {"trace": true}），先用預設。']
+    problems = []
+    for key in ("trace", "trace_text"):
+        if key in value:
+            if isinstance(value[key], bool):
+                out[key] = value[key]
+            else:
+                problems.append(f"config.json 的 agent.{key} 只能是 true 或 false，先用預設 {str(out[key]).lower()}。")
+    if "trace_days" in value:
+        days = value["trace_days"]
+        if isinstance(days, int) and not isinstance(days, bool) and 0 <= days <= AGENT_TRACE_DAYS_MAX:
+            out["trace_days"] = days
+        else:
+            problems.append(f"config.json 的 agent.trace_days 要是 0–{AGENT_TRACE_DAYS_MAX} 的整數（0＝不刪），"
+                            f"先用預設 {DEFAULT_AGENT['trace_days']}。")
+    return out, problems
 
 
 MODE_LABELS = {"personal": "只有我（個人版）", "server": "一群人（伺服器版）"}
