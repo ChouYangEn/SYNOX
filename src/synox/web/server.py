@@ -350,6 +350,7 @@ class WebUI:
         self.chats = ChatStore(os.path.join(data, "web_chats"), vault, clock=clock)
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
+        self.chats.on_drop = self._forget_thread          # 整段對話沒了（擠掉、徹底刪除）：AI 對那段的記憶一起忘掉
         from synox.web.uploads import UploadStore
         self.uploads = UploadStore(clock=clock)          # 對話的附件：只在記憶體（web/uploads.py）
         self.prefs = toolpage.UserPrefs(os.path.join(data, "web_prefs"), vault)   # 每個人的工具頁排版、外觀
@@ -976,8 +977,9 @@ class WebUI:
             self._drop_session(_cookie(headers, COOKIE))
             return _json(200, {"ok": True}, [("Set-Cookie", f"{COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
                                                             + self._secure())])
-        if path == "/api/chats":
+        if path == "/api/chats":                  # ＋新對話：AI 從乾淨的起點開始（不帶任何一段的前文）
             chat = self.chats.new_chat(user.tg_id)
+            self._forget_thread(user.tg_id, chat["id"])
             return _json(200, {"id": chat["id"], "title": chat["title"]})
         if path == "/api/tools/layout":
             return self.save_layout(user, data)
@@ -1089,8 +1091,15 @@ class WebUI:
             return chat
         return self.chats.get(user.tg_id, chat_id)
 
+    def _forget_thread(self, tg_id: int, chat_id: str) -> None:
+        """AI 對網頁這一段對話的記憶清掉（memory_key 的 thread＝段的 id；給了 thread 就不看 user）。沒有 AI＝不用做。"""
+        loop = self.app.extras.get("synox_agent")
+        if loop is not None:
+            loop.reset(int(tg_id), None, chat_id)
+
     def chat_keeping(self, user, chat_id: str, action: str) -> Resp:
-        """對話的封存／還原／徹底刪除。刪除只收已封存的（要先封存）；刪掉時 AI 對這段的記憶也一起丟。"""
+        """對話的封存／還原／徹底刪除。刪除只收已封存的（要先封存）；刪掉時 AI 對這段的記憶也一起丟（ChatStore.on_drop）。
+        封存不動 AI 的記憶：放回來接著講，AI 還記得這段（同一次執行內；重開 SYNOX 記憶本來就沒了）。"""
         if not CHAT_RE.match(chat_id or "") or chat_id in (TOOLS_CHAT, MOTHER_CHAT):
             return _err(404, "這一段不能封存或刪除。")
         if self.chats.get(user.tg_id, chat_id) is None:
@@ -1100,12 +1109,8 @@ class WebUI:
         elif action == "restore":
             ok = self.chats.restore(user.tg_id, chat_id)
         else:
-            ok = self.chats.delete_archived(user.tg_id, chat_id)
-            if ok:
-                loop = self.app.extras.get("synox_agent")
-                if loop is not None:
-                    loop.reset(user.tg_id, user, chat_id)       # AI 記得的這段也一起忘掉
-            elif self.chats.get(user.tg_id, chat_id) is not None:
+            ok = self.chats.delete_archived(user.tg_id, chat_id)    # AI 記得的這段由 on_drop 一起忘掉
+            if not ok and self.chats.get(user.tg_id, chat_id) is not None:
                 return _err(409, "要先封存，才能徹底刪除。")
         if not ok and action != "delete":
             return _err(409, "這段已經是那個狀態了。")
@@ -1226,8 +1231,11 @@ class WebUI:
         return _json(200, {"ok": True, "route": "mother", "rev": self.chats.rev(tg_id)})
 
     def press(self, user, chat_id: str, data: dict) -> Resp:
-        if self._chat(user, chat_id) is None:
+        chat = self._chat(user, chat_id)
+        if chat is None:
             return _err(404, "沒有這段對話。")
+        if chat.get("archived"):                    # 跟 send 一樣：封存的段不再動作（卡片按了會叫醒 AI、寫進這段）
+            return _err(409, "這段對話封存了：先還原才能繼續。")
         try:
             message_id = int(data.get("message_id"))
         except (TypeError, ValueError):
