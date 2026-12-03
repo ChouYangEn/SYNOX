@@ -3,6 +3,14 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "web-new-chat-memory",
+      "what": "網頁＋新對話＝AI 乾淨的起點；各段記憶不互串、切回接得上；擠掉／徹底刪除的段記憶一起忘；封存的段不能按按鈕；封存頁的畫面保護還在",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_web_new_chat_memory.py", "tests/test_chat_archive.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-03",
+      "status": "pass", "last_run": "2026-12-03", "last_result": "12 passed"
+    },
+    {
       "id": "prepublish-worktree",
       "what": "公開前檢查（整棵工作樹）：沒有密鑰、本機路徑、個人信箱、私人詞、敏感檔名",
       "run": ["python", "scripts/prepublish_check.py", "--worktree-only"],
