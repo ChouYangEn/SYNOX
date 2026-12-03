@@ -1,0 +1,179 @@
+# ADR 0049：AI 對話記憶存檔（重開不會忘）
+
+- 日期：2026-12-04
+- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-kernel-adr`（只有文件）
+- 基準：分支 `main`，commit `6bb79e3`（**已查證**，只讀：`src/synox/agent/loop.py` 的記憶那一段 225–309 行、`src/synox/web/chats.py`、
+  `src/synox/web/server.py` 的 `_forget_thread`、`src/synox/vault/vault.py`、`src/synox/datastore/`）。
+- 相關：[0044](0044-data-versions-and-migrations.md)（資料版本與遷移）、[0038](0038-wake-ai-after-card.md)（卡片結果的記號）、
+  [0021](0021-vlm-vision.md)（圖只有文字替身）、[0001](0001-runtime-loop-heartbeat-mother-session.md) §4（常駐助理讀「最近那段對話」）、
+  [0048](0048-turn-kernel.md)（`agent` 設定區塊、一輪的收尾）。
+
+## 背景
+
+現在（`loop.py` 第 10 行的說明、`docs/AGENT.md`「已知限制」第一條）：AI 的對話記憶 `AgentLoop.history` 只在記憶體，
+每段對話留最近 `llm.history_turns`（預設 6）輪的「人話 → 最後回答」，**SYNOX 一重開就全忘**。
+跨好幾輪的事（今天交代、明天接著做）做不下去；網頁的對話紀錄存了（`data/web_chats/`），但那是畫面，不是 AI 的記憶，
+於是畫面上看得到前文、AI 卻不記得。前身專案的對話一直是存檔的。
+
+已經有、要守住的語意：
+
+| 語意 | 在哪 |
+|---|---|
+| 記憶的鍵：私訊＝這個人；群組＝(群組, 這個人)；網頁每一段對話＝(這個人, `thread:<段>`)；頻道 AI＝頻道 | `memory_key`、`RoomAgent.memory_key` |
+| 只記「人話 → 最後回答」，不留工具的中間過程；記多少輪＝`history_turns` | `remember` |
+| 圖只有文字替身（`vision.placeholder`）；網頁附件只記檔名；引用只記一行記號 | `_turn_body` 787–794、`_image_turn` |
+| 核准卡的結果在記憶裡是記號 `〔卡片結果 <16 hex>〕`，組訊息時才換成包好分隔符的字 | `note_card`、`_expand`、`wake.MARK_RE` |
+| `/ai_reset`：忘掉這裡的記憶，回幾輪 | `agent/__init__.py` `cmd_reset` → `reset` |
+| 網頁「＋新對話」：新的一段從乾淨的記憶開始 | `web/server.py` `/api/chats`（新段＝新鍵） |
+| 被「最多 30 段」擠掉、徹底刪除：AI 對那一段的記憶一起忘掉 | `ChatStore.on_drop` → `_forget_thread` → `reset` |
+| 封存不動記憶 | `chat_keeping` |
+| 常駐助理看「這個人最近有動靜的那一段」 | `latest_history` ← `runtime/heartbeat.py` |
+
+## 決定
+
+| # | 題目 | 決定 |
+|---|---|---|
+| 1 | 存哪裡 | `data/agent_memory/<人的 id>.json.enc`：**一個人一個檔**，裡面是他每一段對話的記憶。跟網頁對話紀錄同一種放法（`vault.for_user(id).at(<data>/agent_memory)`） |
+| 2 | 加密 | **一律用保管箱、用那個人自己的金鑰**。沒有保管箱（金鑰壞了、換了電腦打不開）＝**不存檔**，照現在只在記憶體，doctor 一行說明。不寫明文的退路 |
+| 3 | 存什麼 | 每段：最後寫入的時間、訊息（只有 user／assistant 兩種、只有字）。另外存這個人的記憶還在引用的卡片結果（記號 → 結果）。**圖、附件內容、引用原文、工具中間過程都不存**（本來就不在記憶裡） |
+| 4 | 輪數上限 | 照舊 `llm.history_turns`（每段最多幾輪），讀檔時也照現在的設定裁；一個人最多 `MAX_KEYS = 64` 段（超過的丟最久沒動的）；`agent.memory_days`（預設 30）天沒動的段讀寫時丟掉，0＝不丟 |
+| 5 | 什麼時候寫 | 一輪結束（`_close_turn`）時把這個人的檔寫一次；核准卡結果、叫醒的記號（`note`／`note_card`，可能在按鈕的執行緒上）**排到背景**寫（`app.tasks`，同一個人併成一次）；忘掉（`reset`）**當場**寫 |
+| 6 | 什麼時候讀 | 懶讀：第一次碰到某個人的記憶（組訊息、`remember`、`reset`、`latest_history`）才讀他的檔，整份放進 `history`，之後只在記憶體讀 |
+| 7 | 檔壞了 | 解不開／不是 JSON／形狀不對：檔改名 `<檔名>.corrupt-<時間>` 留證據、這個人從空的記憶開始、WARNING 一行；**絕不讓 SYNOX 起不來、絕不讓一輪壞掉** |
+| 8 | 版本 | `schema_version: 1`；`datastore` 登記一條 `Chain("agent_memory", current=1)`，0→1 只補版本號；讀的時候經 `upgrade_file(…, VaultCodec(那個人的保管箱))`（有備份、有鎖、太新就不讀不寫） |
+| 9 | 頻道 AI | **不存檔**（公開頻道、很多人共用一份；照舊只在記憶體） |
+| 10 | 開關 | `agent.persist_memory`（預設 `true`）。關掉＝完全照現在（不讀、不寫任何檔） |
+
+## 為什麼不選別的
+
+- **一段對話一個檔**：網頁一個人最多 30 段，檔案數暴增，而且「這個人最近有動靜的那一段」要掃全部檔。一個人一個檔跟 `web_chats` 同一種形狀，用同一把個人金鑰。
+- **沒有保管箱時存明文（`web_chats` 的退路）**：記憶裡有卡片結果（工具的輸出，可能有帳目、行程、個人資料），比畫面上的字更敏感；
+  而且沒有保管箱多半是金鑰出問題的時候，那時本來就該少寫。退回「只在記憶體」＝今天的行為，不會更差。
+- **整份 `history` 存成一個檔**：伺服器版每個人的記憶要用自己的金鑰，也要能只刪一個人。
+- **每次 `remember` 都當場寫**：保管箱每次存檔都換新 salt、跑一次 scrypt（`vault.py` 的說明），在按鈕的執行緒上做會卡住收訊。
+  一輪的收尾本來就在背景執行緒（`app.tasks`），在那裡寫；按鈕來的排到背景。
+- **把網頁對話紀錄當成 AI 記憶**：畫面上有按鈕、通知、工具輸出、被編輯過的字，跟「人話 → 最後回答」不是同一個東西；而且 Telegram、Discord 沒有那份紀錄。
+- **不設天數上限**：以前重開就沒了，等於自然過期；存檔之後要有一個上限，免得很久以前的一句話一直跟著。30 天可以改，0＝永遠留（輪數上限照樣有）。
+- **`_wakes`（連續叫醒幾次）也存**：那是防迴圈的計數，重開歸零最多多叫醒 3 次，存它沒有好處。
+
+## 契約
+
+### 1. 新模組 `src/synox/agent/memory.py`
+
+```python
+FOLDER = "agent_memory"
+MAX_KEYS = 64
+MEMORY = Chain("agent_memory", current=1, title="AI 對話記憶 agent_memory")   # synox.datastore.migrate.Chain
+
+@MEMORY.step(0)
+def _memory_0_to_1(data: dict) -> dict:
+    """1 版＝0 版加上 schema_version。keys／card_results 不是物件的當作空的。"""
+
+def key_name(key, person: int) -> str:
+    """記憶鍵 → 檔裡的名字：key == person → "dm"；(chat, "thread:<段>") → "thread:<段>"；(chat, person) → f"chat:{chat}"。
+    其他（頻道的負號 id、對不上 person 的）→ ValueError（不存）。"""
+
+def key_of(name: str, person: int):
+    """反過來；看不懂的名字 → None（讀檔時跳過那一段）。"""
+
+def person_of(key) -> Optional[int]:
+    """這份記憶屬於誰：int → 它自己；(chat, "thread:…") → chat；(chat, uid) → uid。頻道（負號 int）→ None（不存檔）。"""
+
+class MemoryStore:
+    def __init__(self, data_dir: str, vault, *, history_turns: int, days: int, clock=time.time): ...
+    @property
+    def enabled(self) -> bool                     # 有保管箱才是 True
+    def load(self, person: int) -> Tuple[Dict[object, List[Message]], Dict[object, float], Dict[str, str]]:
+        """(每段的訊息, 每段最後寫入的時間, 卡片結果)。沒有檔＝三個空的。壞檔＝改名、記 log、三個空的。
+        太新（TooNewError）＝記 log、三個空的，而且這個人這次執行**不寫**（frozen）。讀完照 history_turns、days、MAX_KEYS 裁。"""
+    def save(self, person: int, history: Dict[object, List[Message]], touched: Dict[object, float],
+             card_results: Dict[str, str]) -> bool:
+        """只寫屬於 person 的段；卡片結果只寫這些段還引用到的記號。寫的永遠是目前格式（MEMORY.upgrade_data）。
+        frozen 的人、沒有保管箱 → 不寫回 False。寫失敗 → 記 log 回 False（不往外丟）。全部段都空了＝刪掉檔。"""
+```
+
+### 2. 檔案格式（v1，保管箱裡解開之後的 JSON）
+
+```json
+{
+  "schema_version": 1,
+  "person": 42,
+  "keys": {
+    "dm":        {"touched": 1764838502.1, "messages": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…"}]},
+    "thread:c3": {"touched": 1764838000.0, "messages": [...]},
+    "chat:-1001": {"touched": 1764830000.0, "messages": [...]}
+  },
+  "card_results": {"0123456789abcdef": "給 AI 的卡片結果（已經是工具的資料，組訊息時才包分隔符）"}
+}
+```
+
+- `messages`：`role` 只收 `"user"`／`"assistant"`（其他的那一則丟掉）；`content` 是字串。不存 `images`、`tool_calls`、`tool_call_id`、`name`（記憶裡本來就不會有；存的時候也只取這兩欄）。
+- 讀的時候：`person` 跟檔名不同＝當壞檔（不讀別人的記憶）。`messages` 長度是奇數或角色不是一問一答交錯＝只留最後完整的那幾對。
+
+### 3. `AgentLoop` 的改動
+
+```python
+self.memory: Optional[MemoryStore] = None      # agent.persist_memory 開而且有保管箱才建（install／set_adapter）；RoomAgent 永遠 None
+self._loaded: Set[int] = set()                  # 讀過檔的人
+self._dirty: Set[int] = set()                   # 要寫的人
+```
+
+- `_ensure(person)`：`self.memory` 有而且 `person not in self._loaded` ＝ `load(person)`，把結果**合併**進 `self.history`／`self._touched`／`self._card_results`
+  （記憶體裡已經有的段以記憶體為準：同一次執行剛寫的比檔新），記進 `_loaded`。下面幾個地方開頭叫它（`person_of(key)` 是 None 就跳過）：
+  `remember`、`reset`、`_turn_body` 讀 `self.history[...]` 之前（`_prepare`）、`latest_history`（user_id 就是 person）。
+- `remember(...)`：照舊改記憶體，另外 `self._dirty.add(person)`。**記憶體裡的內容、裁切規則一字不改。**
+- `note`／`note_card`（可能在按鈕的執行緒）：照舊，然後 `_save_soon(person)`：`app.tasks.run(lambda: self._flush(person), name="agent-memory")`，
+  同一個人已經排了就不再排。
+- `_close_turn`（[0048](0048-turn-kernel.md) §2）：這一輪的 person 在 `_dirty` ＝ 當場 `_flush(person)`（一輪的收尾在背景執行緒，可以等 scrypt）。
+- `reset(...)`：照舊拿掉記憶體的那一段、回幾則，然後**當場** `_flush(person)`；那一段引用的卡片結果在寫檔時自然不會被寫進去
+  （`save` 只寫還被引用的記號）。所以 `/ai_reset`、網頁被擠掉、徹底刪除之後，**那一段的字不在檔裡了**。
+- `_flush(person)`：拿這個人的鎖（`self._mem_locks[person]`）→ `memory.save(...)` → 成功才從 `_dirty` 拿掉。
+- 換 AI 來源（`set_adapter` 只換 adapter）不動記憶；`agent.persist_memory` 在設定頁從開改成關：`self.memory = None`，**檔不刪**（要刪用 `/ai_reset` 或刪檔）；
+  從關改成開：之後碰到的人才讀檔（記憶體裡的段以記憶體為準）。
+
+### 4. 版本與遷移（ADR 0044、`docs/data-migrations.md`）
+
+- `MemoryStore.load` 先 `upgrade_file(path, MEMORY, VaultCodec(person_vault))`（沒有檔＝`missing`，跳過）：有舊版就備份到
+  `data/agent_memory/_migration_backups/`、在記憶體跑完步驟、原子寫回、重讀驗證；太新＝`too_new`，不讀不寫（frozen）；失敗＝原檔不動、這個人從空的開始、frozen。
+- 寫的地方一律 `MEMORY.upgrade_data(data)` 再存（寫出去永遠是目前版本）。
+- 實作時在 `docs/data-migrations.md` 盤點表加一行：`D/agent_memory/<id>.json.enc`｜保管箱｜`schema_version`｜物件｜agent/memory｜使用者資料｜✅（讀時升級）。
+- 這種檔一個人一個、用各自的金鑰，所以**不放進** `datastore/core.py` 的 `DATA_FILES`（啟動時的整批升級拿不到每個人的金鑰）；改在讀的時候升（同一個 `upgrade_file`）。
+
+### 5. 看得到的地方
+
+- doctor：`agent.persist_memory` 開但沒有保管箱＝一行「AI 對話記憶不會存檔（保管箱打不開），重開會忘」。
+- `/ai_reset` 的回覆字**不改**（`「🤖 好，忘掉這裡的對話紀錄了（N 輪）。」`）。
+- `web/server.py` `chat_keeping` 的說明「重開 SYNOX 記憶本來就沒了」改成符合現況（封存的段放回來，AI 還記得，重開也一樣，除非超過 `memory_days`）。
+- `CHANGELOG.md`「未發佈」寫一條使用者看得到的改變；`docs/AGENT.md`「已知限制」第一條改掉；`HumanTestList.md` 加「重開之後接著上一句問」一條。
+
+## 不做的
+
+- 頻道 AI 的記憶不存（之後要做另寫 ADR：誰的金鑰、誰能刪）。
+- 不存工具的中間過程、不做摘要或長期記憶（那是 soul.md 與常駐助理的事，ADR 0001／0005）。
+- 不做「閒置太久自動開新對話」（前身專案有，跟這份無關，之後另議）。
+- 不做明文退路、不做匯出、不在網頁顯示記憶內容。
+- 不改 `history_turns` 的預設、不改記憶的鍵規則、不改 `remember` 寫進記憶體的內容。
+
+## 測試怎麼寫
+
+`tests/test_agent_memory.py`（新；`no_sockets`、`tmp_path`、真的 `Vault`〔測試金鑰〕、`FakeAdapter`）：
+
+1. **重開還記得**：一輪之後建一個新的 `AgentLoop`（同一個資料夾、同一個保管箱），下一輪送給 adapter 的 `messages` 裡有上一輪的人話與回答，跟沒重開時逐字相同。
+2. 網頁兩段對話、私訊各自一段，重開後各自的記憶各自回來；「＋新對話」的新段是空的（`test_web_new_chat_memory.py` 的情境在重開後再跑一次）。
+3. `/ai_reset`：回的輪數照舊；**檔裡**那一段不見了（解開檔案檢查），別段還在；那一段引用的卡片結果也不在檔裡。
+4. 被擠掉（`ChatStore` 第 31 段）與徹底刪除：`on_drop` 之後檔裡沒有那一段。
+5. 有圖的一輪：檔裡只有 `vision.placeholder` 的字，沒有任何 base64、沒有 `images` 欄位；網頁附件：只有檔名那一行；引用：只有記號那一行。
+6. 卡片結果記號重開後還展得開（包在**那一輪**的分隔符裡）；沒被引用的記號不寫進檔。
+7. 壞檔（隨便的位元組、解得開但不是 JSON、`person` 不對、`keys` 不是物件）：SYNOX 照樣建得起來、那一輪照常回答、檔被改名成 `.corrupt-<時間>`、從空的記憶開始。
+8. 舊格式的假資料（沒有 `schema_version` 的 0 版）讀得進來、寫回是 1 版、有備份；`schema_version: 99` 的檔：不讀、不寫、檔案位元組不變。`MEMORY.gaps() == []`。
+9. 裁切：檔裡有 10 輪、`history_turns=6` → 讀進來 6 輪；超過 `memory_days` 的段讀進來就沒有；超過 64 段丟最舊的。
+10. 沒有保管箱（`build(config, vault=None)`）：不建資料夾、不寫檔，行為跟現在一樣。
+11. `agent.persist_memory: false`：不讀不寫；同一個情境的送出與記憶跟現在逐字相同。
+12. 頻道 AI：永遠沒有檔。
+13. `note_card` 從另一個執行緒呼叫：不在那個執行緒上寫檔（排到 `app.tasks`），`app.tasks.wait()` 之後檔裡有。
+14. 既有的 `test_thread_memory.py`、`test_web_new_chat_memory.py`、`test_ai_wake.py`、`test_agent*.py` 不改斷言照樣過。
+
+## 關掉時的行為
+
+`agent.persist_memory: false`、沒有保管箱、或 loop 沒拿到 `agent` 設定（測試、評測、頻道 AI）：`self.memory is None`，
+`_ensure`／`_flush` 什麼都不做，記憶只在記憶體、重開就忘——**跟現在逐字相同**。已經存在的檔留著不動（不自動刪）。
