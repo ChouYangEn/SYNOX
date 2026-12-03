@@ -127,8 +127,10 @@ def no_vision(name: str) -> LLMError:
     return LLMError(f"此來源不支援圖片（{name}）：圖片沒有送出。")
 
 
-def http_error(status: int, body: str = "") -> str:
-    """HTTP 狀態碼 → 一句人話（easy_llm 的四種來源共用）。"""
+def http_error(status: int, body: str = "", *, retry_after=None) -> str:
+    """HTTP 狀態碼 → 一句人話（easy_llm 的四種來源共用）。retry_after＝伺服器的 Retry-After（秒），429 時說要等多久；
+    內文有 key_disabled（金鑰被管理員停用）時說要找管理員。"""
+    from synox.llm import kinds
     hint = {
         400: "請求被拒（400）：模型名稱或參數不對",
         401: "金鑰不對（401）",
@@ -136,5 +138,10 @@ def http_error(status: int, body: str = "") -> str:
         404: "網址或模型名稱不對（404）",
         429: "用量超過上限或太頻繁（429），等一下再試或檢查額度",
     }.get(status, f"伺服器回了錯誤（{status}）")
+    wait = kinds.wait_text(retry_after)
+    if kinds.KEY_DISABLED in (body or "").lower():
+        hint = f"{kinds.KEY_DISABLED_TEXT}（{status}）。{kinds.KEY_DISABLED_HINT.rstrip('。')}"
+    elif status == 429 and wait:
+        hint = f"用量超過上限或太頻繁（429），請等{wait}再試"
     snippet = " ".join((body or "").split())[:160]
     return f"{hint}。" + (f"\n伺服器說：{snippet}" if snippet else "")

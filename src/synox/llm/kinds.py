@@ -38,20 +38,75 @@ def label_of(kind) -> str:
     return HINTS.get(str(kind or "unknown"), HINTS["unknown"])[0].replace("{where}", "服務")
 
 
-def message_for(kind, where: str, detail: str = "", status: Optional[int] = None) -> str:
+def message_for(kind, where: str, detail: str = "", status: Optional[int] = None, *,
+                retry_after=None, codes: str = "") -> str:
     """一句給人看的錯誤：「<來源>：<標籤>（狀態碼）。<下一步>」＋（有的話）伺服器說的話（最多 160 字、壓成一行）。
-    detail 不可以放金鑰；呼叫端只傳伺服器回的內文。"""
+    detail 不可以放金鑰；呼叫端只傳伺服器回的內文。
+
+    retry_after：伺服器的 Retry-After（秒）；額度用完、太頻繁、忙碌（或狀態 429）時下一步改說「請等約 N 秒再試」。
+    codes：拿來認錯誤碼的字（沒給＝detail）。認得 key_disabled（金鑰被管理員停用，403）、
+    tokens_limit_exceeded／rate_limit_exceeded（每把金鑰的用量上限，429；例如 LLOP 0.4 的閘道）。"""
     key = str(kind or "unknown")
-    label, hint = HINTS.get(key, HINTS["unknown"])
+    found = (codes or detail or "").lower()
     code = f"（{int(status)}）" if status else ""
-    if "{where}" in label:
-        text = label.format(where=where) + code + "。"
+    if KEY_DISABLED in found:
+        text = f"{where}：{KEY_DISABLED_TEXT}{code}。{KEY_DISABLED_HINT}"
     else:
-        text = f"{where}：{label}{code}。"
-    if hint:
-        text += hint
+        label, hint = HINTS.get(key, HINTS["unknown"])
+        if "tokens_limit_exceeded" in found:
+            label = "這把金鑰的 token 用量到上限"
+        elif "rate_limit_exceeded" in found:
+            label = HINTS["rate_limited"][0]
+        wait = wait_text(retry_after)
+        if wait and (key in WAIT_KINDS or status == 429):
+            hint = f"請等{wait}再試" + ("，或到設定改用別的來源。" if key == "quota_exhausted" else "。")
+        if "{where}" in label:
+            text = label.format(where=where) + code + "。"
+        else:
+            text = f"{where}：{label}{code}。"
+        if hint:
+            text += hint
     snippet = " ".join((detail or "").split())[:160]
     return text + (f"\n伺服器說：{snippet}" if snippet else "")
+
+
+# 金鑰被管理員停用（LLOP 0.4：403 key_disabled）。跟「金鑰打錯」不同：重填沒用，要找發金鑰的人。
+KEY_DISABLED = "key_disabled"
+KEY_DISABLED_TEXT = "這把 API key 已被管理員停用"
+KEY_DISABLED_HINT = "請聯絡管理員（給你 key 的服務提供者）。"
+# 有 Retry-After 時要說「等多久」的種類
+WAIT_KINDS = ("rate_limited", "quota_exhausted", "overloaded")
+_MAX_WAIT = 7 * 86400          # 超過一週的 Retry-After 當成沒給（不合理的值不照抄給人看）
+
+
+def retry_after_of(error) -> Optional[float]:
+    """例外帶的 Retry-After 秒數（ntu_easy_llm 的錯誤有 `.retry_after`；沒有就看 `.headers`）；沒有或不合理＝None。"""
+    value = getattr(error, "retry_after", None)
+    if value is None:
+        headers = getattr(error, "headers", None)
+        if headers is not None and hasattr(headers, "get"):
+            value = headers.get("Retry-After") or headers.get("retry-after")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return seconds if 0 <= seconds <= _MAX_WAIT else None       # NaN 比較都是 False → None
+
+
+def wait_text(seconds) -> str:
+    """秒數 → 「約 N 秒」／「約 N 分鐘」／「約 N 小時」（無條件進位）；沒有或不合理＝""。"""
+    try:
+        s = float(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if not 0 <= s <= _MAX_WAIT:
+        return ""
+    whole = max(1, int(-(-s // 1)))
+    if whole < 60:
+        return f"約 {whole} 秒"
+    if whole < 3600:
+        return f"約 {-(-whole // 60)} 分鐘"
+    return f"約 {-(-whole // 3600)} 小時"
 
 
 _QUOTA = ("insufficient_quota", "quota_exceeded", "key_exhausted", "exceeded your current quota", "credit balance")
