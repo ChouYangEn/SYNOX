@@ -36,3 +36,6 @@ synox = ["web/static/*.html", "web/static/*.js", "web/static/*.css", "assets/*.i
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Import this checkout's own src/ and vendor/ first: a git worktree must not test the main checkout that the
+# editable install points at.
+pythonpath = ["src", "vendor"]
