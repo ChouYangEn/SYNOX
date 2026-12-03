@@ -8,6 +8,7 @@
 
 - 有一個獨立的開源專案 **LocalLLMOutsiderProvider（`llmop`）v0.2.0**（GitHub `ChouYangEn0401/LocalLLMOutsiderProvider`，`dev` 分支）：
   把本地 LLM（Ollama／LM Studio 等）包成 OpenAI 相容 API，前面加帳號、API key（`sk-llop-…`）、用量與排隊，可選端對端加密。
+- **2026-12-04 更新**：llmop 已到 **v0.4.0a1**，有破壞性變更：沒有使用者帳號（API key 只由服務提供者在管理頁建立，交給使用者「API 連結＋key」；SDK 的 `enroll` 已移除，改 `prepare` → `add` 或 `add-plain`）；每把 key 有用量上限，超過回 429（`tokens_limit_exceeded`／`rate_limit_exceeded`，附 `Retry-After`），停用回 403 `key_disabled`。SYNOX 目前經 `ntu_easy_llm[llop]` 的 adapter 用 llmop 的 SDK（[ADR 0046](../adr/0046-llm-source-tree-and-waterfall.md)），設定頁、安裝教學與錯誤訊息已照 v0.4 改。下面的任務是照 v0.2 寫的，開工前先對照 llmop 最新的 `docs/SDK.md`。
 - 它的 README「讓 SYNOX 使用」一節列了三種接法，SYNOX 端需要配合三件事（llmop 的 `docs/plan/MERGE_PLAN.md` 9.6）。
 - llmop 本身還沒在真機上驗證過；這張單不急，等 llmop 實測通過再做比較好。
 

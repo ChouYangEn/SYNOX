@@ -413,6 +413,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
   ask 丟 `FallbackAsk`，卡在 `agent/fallback_card.py`）。SYNOX **不直接 import llmop**（LLOP 經 `ntu_easy_llm[llop]`）；換不換來源的邏輯
   全在 ntu_easy_llm 的 router（0.6.0a1 起就有），SYNOX 不寫重試／冷卻。ntu_easy_llm 的雙語原因（「中文 / English」，斜線前面不一定有空白）
   在設定頁只留中文（`sources.unavailable_text`）。
+- **LLOP 0.4（2026-12-04）**：沒有帳號，key 由服務提供者在管理頁建立、交給使用者「API 連結＋key」；設定檔在使用者那台的終端機建（明文 `llmop client add-plain`；加密 `prepare` → `add`），SYNOX 只列已建好的（`sources.LLOP_PROFILE_HELP`）。每把 key 的用量上限（429 `tokens_limit_exceeded`／`rate_limit_exceeded`＋`Retry-After`）與停用（403 `key_disabled`）只在 SYNOX 的 `kinds.message_for` 講成人話（等多久、找管理員），`kind` 不變。LLOP SDK 的版本由 ntu_easy_llm 的 `[llop]` 釘，ntu_easy_llm 出了釘 LLOP 0.4 的新版，再把 `pyproject.toml` 的 `llm`、`llop` 兩行網址一起改。
 - **設定頁的「列出模型」**（API 金鑰來源與 kind=source）：`POST /api/settings/llm/models` 先用來源的 `list_models`（新 adapter），沒有時
   `llm/model_list.py` 只替 OpenAI／OpenAI 相容服務退一步讀 `GET <網址>/models`；錯誤一句白話＋「還是可以自己輸入」，**金鑰一律 `scrub()` 掉**。
   「測一下」失敗帶 `kind`（`ChatAdapter.probe_kind`、`logic.probe_llm_kind`），`model_not_found`／`permission` 回 `relist: true`（建議重選）。
