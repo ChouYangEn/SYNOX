@@ -525,7 +525,7 @@ span.hl { display: inline-block; }
 </nav>
 
 <footer class="wrap">
-  <p class="stamp">本機版 docs/guide/index.html · 線上版 https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F · 頁面版本 <span data-stamp>31f3fd401a · 2026-11-23</span></p>
+  <p class="stamp">本機版 docs/guide/index.html · 線上版 https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F · 頁面版本 <span data-stamp>1f33812c42 · 2026-12-04</span></p>
 </footer>
 
 <script type="application/json" id="tour-steps">
@@ -1043,7 +1043,7 @@ span.hl { display: inline-block; }
              "先跟他拿兩樣東西：一個 <b>API 連結</b>（很長的網址）和一把 <b>key</b>。另外，SYNOX 要已經裝好、網頁打得開。"],
       mock: "llop-need", targets: [],
       tips: [{ k: "warn", t: "API 連結和 key 都像密碼：<b>不要傳給別人</b>、不要貼到群組、不要截圖。" },
-             { k: "note", t: "他給你的如果是「帳號網站的網址＋帳號密碼＋一串 22 個字的指紋」，那是<b>加密版</b>：做法寫在第 4 頁的小提示。" },
+             { k: "note", t: "LLOP 沒有帳號密碼：key 是服務提供者在他的管理頁建好再給你的。他如果先跟你要一把「<b>公鑰</b>」，或給你 key 時多給一串 22 個字的<b>指紋</b>，那是<b>加密版</b>：做法寫在第 4 頁的小提示。" },
              { k: "note", t: "🧪 接 LLOP 這條路寫好了，還沒有在兩台真的電腦上完整跑過。卡住了請回報（網頁「設定 → 🙋 遇到問題？」）。" }] },
 
     { id: "llop-terminal", branch: true, back: "llop-ready", next: "llop-extra", chapter: "選讀：接 LLOP",
@@ -1074,7 +1074,7 @@ span.hl { display: inline-block; }
       mock: "console-llop", targets: [{ id: "ask", say: "貼上 key，按 Enter", place: "bs" }],
       tips: [{ k: "note", t: "貼 key 的時候，畫面上<b>不會出現任何字</b>，這是正常的。貼一次、按 Enter 就好。" },
              { k: "note", t: "<code>home</code> 是你幫這一組設定取的名字，下一頁在網頁上要選它。" },
-             { k: "note", t: "<b>加密版</b>（他給你帳號網站、帳號密碼和指紋）改打這一行，它會問你密碼：<code class=\"cmd\">.venv\\Scripts\\llmop client enroll --account-url 帳號網站的網址 --user 你的帳號 --fingerprint 那串指紋 --profile home --test</code>看到「伺服器指紋相符，已釘選」才算好。" },
+             { k: "note", t: "<b>加密版</b>分兩步。① 先打這一行，把印出來的 <code>public_key:</code> 後面那一串傳給服務提供者（這是公鑰，可以給他；私鑰不會離開這台電腦）：<code class=\"cmd\">.venv\\Scripts\\llmop client prepare --profile home</code>② 他建好 key 之後，會給你 API 連結、key 和一串 22 個字的指紋。改打這一行（不用再打上面的 add-plain），它會問你 key：<code class=\"cmd\">.venv\\Scripts\\llmop client add --profile home --api-link https://api.example.test/你的連結 --fingerprint 那串指紋 --test</code>看到「<b>Worker fingerprint matches; pinned</b>」才算好。" },
              { k: "warn", t: "加密版出現「<b>指紋不符，可能被調包，沒有釘選</b>」：停下來，跟服務提供者重新核對指紋，不要繼續。" }] },
 
     { id: "llop-pick", branch: true, back: "llop-add", next: "llop-model", chapter: "選讀：接 LLOP",
@@ -1083,7 +1083,7 @@ span.hl { display: inline-block; }
              "「① 來源」選「<b>遠端服務</b>」，「② 認證」選「<b>API 金鑰</b>」，「③ 服務」選「<b>LLOP（本地模型發布服務）</b>」。",
              "下面會多一格「<b>LLOP 設定檔</b>」：選 <b>home</b>。"],
       mock: "web-ai", stage: "llop", targets: [{ id: "profile", say: "選 home", place: "a" }, { id: "refresh", say: "沒有 home？按這裡", place: "bs" }],
-      tips: [{ k: "if", t: "選單裡沒有 home（只寫「（這台還沒有註冊好的設定檔）」）：按那一格下面的「<b>重新整理</b>」，再選一次。" },
+      tips: [{ k: "if", t: "選單裡沒有 home（只寫「（這台還沒有建好的設定檔）」）：按那一格下面的「<b>重新整理</b>」，再選一次。" },
              { k: "if", t: "「LLOP（本地模型發布服務）」後面寫「（這台還不能用）」：第 3 頁的套件還沒裝好，或裝好之後還沒重新啟動 SYNOX。" }] },
 
     { id: "llop-model", branch: true, back: "llop-pick", next: "@from", home: "done", chapter: "選讀：接 LLOP",
@@ -1093,7 +1093,9 @@ span.hl { display: inline-block; }
              "最後按「<b>存起來</b>」。之後你在對話裡說的話，就是服務提供者分享的那個模型在回答。"],
       mock: "web-ai", stage: "llop-model", targets: [{ id: "list", say: "1 列出模型", place: "ae" }, { id: "test", say: "2 測一下", place: "a" }, { id: "save", say: "3 存起來", place: "bs" }],
       tips: [{ k: "ok", t: "模型選錯也不會讓 SYNOX 起不來，只是跟 AI 聊天會失敗。回到這一頁重選就好。" },
-             { k: "if", t: "之後哪一天出現「<b>API 連結已更換</b>」：服務提供者換了連結。跟他拿新的，在黑色視窗打這一行（最後面換成新的連結）：<code class=\"cmd\">.venv\\Scripts\\llmop client set-link --profile home https://api.example.test/新的連結</code>" }] },
+             { k: "if", t: "之後哪一天出現「<b>API 連結已更換</b>」：服務提供者換了連結。跟他拿新的，在黑色視窗打這一行（最後面換成新的連結）：<code class=\"cmd\">.venv\\Scripts\\llmop client set-link --profile home https://api.example.test/新的連結</code>" },
+             { k: "if", t: "出現「<b>請求太頻繁</b>」或「<b>這把金鑰的 token 用量到上限</b>」：服務提供者給每把 key 設了用量上限。照畫面上寫的「請等約幾秒／幾分鐘再試」，等一下再聊。" },
+             { k: "if", t: "出現「<b>這把 API key 已被管理員停用</b>」：重打 key 沒有用，請聯絡服務提供者，請他重新啟用或給你一把新的 key。" }] },
 
     /* ── 選讀：之後怎麼更新（設定 → 💻 電腦與備份 → SYNOX 更新；docs/adr/0047）──────────── */
     { id: "update-check", branch: true, back: "@from", next: "update-go", home: "done", chapter: "選讀：之後怎麼更新",
@@ -1539,7 +1541,7 @@ span.hl { display: inline-block; }
       }
       if (llop) {
         body += '<span class="lab">LLOP 設定檔</span><span class="field sel" data-hl="profile">home ▾</span>' +
-          '<span class="faint m-sm">先在這台電腦的終端機用 LLOP 的 SDK 註冊（服務提供者會給你指令）；註冊好按「重新整理」，這裡只選設定檔名稱。</span>' +
+          '<span class="faint m-sm">服務提供者（管理員）會給你「API 連結＋key」。先在這台電腦的終端機存成設定檔：明文用 llmop client add-plain；加密先 llmop client prepare（把印出的公鑰給管理員），拿到 key 後再 llmop client add。存好按「重新整理」，這裡只選設定檔名稱。</span>' +
           '<span class="b" data-hl="refresh" style="justify-self:start">重新整理</span>';
       }
       if (st === "llop-model") {

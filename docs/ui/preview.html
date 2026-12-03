@@ -9511,7 +9511,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     if (f.kind === "choice" || f.kind === "llop_profile" || f.kind === "bool") {
       input = el("select", "");
       var opts = f.kind === "bool" ? [["", "自動"], ["true", "開"], ["false", "關"]] :
-        [["", f.kind === "llop_profile" ? ((f.choices || []).length ? "（選一個）" : "（這台還沒有註冊好的設定檔）") : "（預設）"]]
+        [["", f.kind === "llop_profile" ? ((f.choices || []).length ? "（選一個）" : "（這台還沒有建好的設定檔）") : "（預設）"]]
           .concat((f.choices || []).map(function (c) { return [String(c), String(c)]; }));
       opts.forEach(function (p) { var o = el("option", "", p[1]); o.value = p[0]; input.appendChild(o); });
       var want = value !== undefined && value !== null ? String(value) : (f.default !== null && f.default !== undefined ? String(f.default) : "");

@@ -105,6 +105,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-01",
       "status": "pass", "last_run": "2026-12-01", "last_result": "2 passed (ntu_easy_llm 0.6.0a3)"
+    },
+    {
+      "id": "llop-v04-limits-and-flow",
+      "what": "LLOP 0.4：429（tokens_limit_exceeded／rate_limit_exceeded＋Retry-After）說要等多久、403 key_disabled 說找管理員（kind 不變）；設定頁與安裝教學是 prepare／add／add-plain、沒有 enroll 與帳號密碼",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_limits.py", "tests/test_llm_sources.py", "tests/test_build_guide.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 37 passed (ntu_easy_llm 0.6.0a3, LLOP SDK 0.3.0a3 installed; no network)"
     }
   ]
 }

@@ -95,7 +95,8 @@ def openai_style(base_url: str, api_key: str = "", *, opener: Optional[Opener] =
         kind = kinds.http_kind(e.code, body)
         if e.code == 404 and kind != "model_not_found":
             raise LLMError(f"{where}：這個服務沒有提供模型清單（404），或網址少了 /v1。", kind="bad_request")
-        raise LLMError(kinds.message_for(kind, where, scrub(body, api_key), e.code), kind=kind)
+        raise LLMError(kinds.message_for(kind, where, scrub(body, api_key), e.code,
+                                         retry_after=kinds.retry_after_of(e)), kind=kind)
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
         reason = str(getattr(e, "reason", "") or e).lower()
         kind = "timeout" if "timed out" in reason or isinstance(e, TimeoutError) else "connection"

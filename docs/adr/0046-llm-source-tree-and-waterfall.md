@@ -81,3 +81,14 @@ SYNOX 不直接 import LLOP 的套件（LLOP 經 `ntu_easy_llm[llop]`）。
 - 代價：kind=source 的設定舊版讀不懂（會清楚報錯）；ask 模式重送整句（不接半輪）；備援成員能力取交集，鏈裡有一個不支援原生工具就整條走文字協定。
 - 待實測（真機、真帳號）：雲端金鑰來源走新路的回覆與錯誤字句；LLOP（裝 `ntu_easy_llm[llop]`、在終端機註冊後）在目錄上變成可用、列模型、測一下、
   連結更換的錯誤；訂閱來源（裝了登入套件、登入過）只回文字、帶工具時整條走文字協定；備援的自動換與先問我在真的額度用完時的樣子。
+
+## 後續：LLOP 0.4（2026-12-04）
+
+LLOP 0.4 拿掉了使用者帳號：API key 只由服務提供者（管理員）在他的管理頁建立，再交給使用者「API 連結＋key」；
+SDK 的 `enroll`（帳號密碼）已移除，撤銷 key 只能管理員在管理頁做。上面第 7 點與「待實測」裡的「註冊」改讀成
+「在這台的終端機把管理員給的 API 連結＋key 存成設定檔」：明文 `llmop client add-plain`；加密先 `llmop client prepare`
+（把公鑰交給管理員）再 `llmop client add --fingerprint …`。SYNOX 照舊不建設定檔、不收 key，只列這台已建好的設定檔。
+
+閘道對每把 key 有用量上限：超過回 429（`tokens_limit_exceeded`／`rate_limit_exceeded`，附 `Retry-After`），
+key 被停用回 403 `key_disabled`。SYNOX 在自己的層（`llm/kinds.py` 的 `message_for`）把這兩種講成人話：
+「請等約 N 秒再試」與「這把 API key 已被管理員停用，請聯絡管理員」；錯誤的種類（`kind`）不變，備援照舊判斷。

@@ -164,11 +164,14 @@ def error_from(e: BaseException, where: str) -> LLMError:
     kind = kinds.kind_of(e)
     status = getattr(e, "status", None)
     body = str(getattr(e, "body", "") or "")
+    wait = kinds.retry_after_of(e)
     if kind is None:
         if status is not None:
-            return LLMError(http_error(int(status), body))
+            return LLMError(http_error(int(status), body, retry_after=wait))
         return LLMError(f"{where}：{e}")
-    return LLMError(kinds.message_for(kind, where, body, status if isinstance(status, int) else None), kind=kind)
+    # 錯誤碼（key_disabled、tokens_limit_exceeded…）可能只在例外的訊息裡（例如沒帶狀態碼的 LLOP 錯誤）
+    return LLMError(kinds.message_for(kind, where, body, status if isinstance(status, int) else None,
+                                      retry_after=wait, codes=f"{body} {e}"), kind=kind)
 
 
 def make_profile(source: str, model: str = "", *, base_url: str = "", has_key: bool = False,
@@ -393,7 +396,8 @@ class EasyLLMAdapter(ChatAdapter):
                                session=self._session)
         except agent.LLMHTTPError as e:
             if kinds.kind_of(e) is None:              # 0.5 沒有種類：訊息照舊，種類照狀態碼補（測一下才分得出模型打錯）
-                raise LLMError(http_error(e.status, e.body), kind=kinds.http_kind(e.status, e.body))
+                raise LLMError(http_error(e.status, e.body, retry_after=kinds.retry_after_of(e)),
+                               kind=kinds.http_kind(e.status, e.body))
             raise error_from(e, where)
         except agent.LLMConnectionError as e:
             kind = kinds.kind_of(e) or "connection"
