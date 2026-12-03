@@ -28,6 +28,7 @@ from isdtelekit.core.registry import DANGER, Node
 
 from synox import policy, present
 from synox.agent import delimit
+from synox.agent import kernel
 from synox.agent import skills as skills_mod
 from synox.agent import tools as tools_mod
 from synox.agent import validate as gate4
@@ -136,11 +137,13 @@ def needs_dm(app, node: Node) -> bool:
 
 
 class RoomAgent(AgentLoop):
-    """一個頻道型 bot 的頻道 AI。adapter、max_steps、總帳跟私訊的 AgentLoop 共用（base），記憶、額度、提示各自的。"""
+    """一個頻道型 bot 的頻道 AI。adapter、max_steps、總帳跟私訊的 AgentLoop 共用（base），記憶、額度、提示各自的。
+    agent 設定（追蹤）也跟 base 一樣（一輪的種類記成 room；docs/adr/0048）。"""
+    turn_kind = kernel.TURN_ROOM
 
     def __init__(self, app, base: AgentLoop, spec, pool: Optional[BotPool] = None):
         super().__init__(app, base.adapter, max_steps=base.max_steps, history_turns=spec.ai_history_turns,
-                         desk=None, budget=None, llm=base.llm)
+                         desk=None, budget=None, llm=base.llm, agent=getattr(base, "agent", None))
         self.base = base
         self.spec = spec
         self.pool = pool if pool is not None else BotPool(app.config, spec.name, spec.pool_usd_month or 0.0)
@@ -244,6 +247,7 @@ class RoomAgent(AgentLoop):
         """頻道裡的一則訊息（RoomEntry 在 policy.run_in_room 裡、別的執行緒呼叫）。"""
         self.adapter = self.base.adapter             # 私訊那邊換了 adapter（例如重新設定）也跟著
         self.llm = self.base.llm                     # 完成宣稱檢查等設定也跟著（docs/adr/0008）
+        self.agent = getattr(self.base, "agent", self.agent)    # 追蹤的設定也跟著（docs/adr/0048）
         self._local.speaker = user
         said = room_message(name or getattr(user, "username", "") or "", text, attachments, delimit.new_nonce())
         try:

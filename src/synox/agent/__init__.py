@@ -200,6 +200,7 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
       要重開 SYNOX 才會出現。
     """
     llm = getattr(config, "llm", {}) or {}
+    agent = agent_settings(config)                    # config 的 agent 區塊（追蹤，docs/adr/0048）
     loop = app.extras.get("synox_agent")
     if adapter is None:
         if loop is not None:
@@ -209,11 +210,12 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
         loop.adapter = adapter
         loop.max_steps = int(llm.get("max_steps", loop.max_steps))
         loop.llm = dict(llm)                            # 完成宣稱檢查等設定（docs/adr/0008）跟著換
+        loop.agent = dict(agent)
     else:
         desk = app.extras["synox_approval_desk"]
         loop = AgentLoop(app, adapter, max_steps=int(llm.get("max_steps", 6)),
                          history_turns=int(llm.get("history_turns", 6)), desk=desk,
-                         budget=app.extras.get("synox_budget"), llm=llm)
+                         budget=app.extras.get("synox_budget"), llm=llm, agent=agent)
         desk.on_done = loop.note
         app.dispatcher.fallback = AgentFallback(app, loop)
     app.extras["synox_agent"] = loop
@@ -221,6 +223,12 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
     if rt is not None:                                  # 常駐助理（母 session）用同一個 adapter
         rt.mother.adapter = adapter
     return loop
+
+
+def agent_settings(config) -> dict:
+    """config 的 agent 區塊（SynoxConfig.agent，沒寫的鍵已經補上預設值）；沒有這一塊的設定物件（測試的裸物件）＝{}（全關）。"""
+    value = getattr(config, "agent", None)
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def prompt_chars(app, user) -> int:
