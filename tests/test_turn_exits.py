@@ -22,6 +22,15 @@ from synox.llm.fake import FakeAdapter
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
+
+@pytest.fixture
+def logs_on():
+    """別的測試（評測腳本）可能留下 logging.disable(…)：這裡先打開、測完還原（跟 test_web_report 一樣）。"""
+    before = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    yield
+    logging.disable(before)
+
 OTHER_CHAT = 777                                   # 不是這個人的聊天（正號：網頁以外的「群組」情境，卡片照樣私訊）
 
 
@@ -266,7 +275,7 @@ def test_e08_llm_error(turn, owner):
     assert mem(loop, owner) == []
 
 
-def test_e09_adapter_crash(turn, owner, caplog):
+def test_e09_adapter_crash(turn, owner, caplog, logs_on):
     bot, loop, rec, user = turn()
     loop.adapter.script = [boom(RuntimeError("插頭鬆了"))]
     with caplog.at_level(logging.ERROR):

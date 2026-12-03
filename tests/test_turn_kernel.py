@@ -1,6 +1,7 @@
 """一輪的核心（ADR 0048，agent/kernel.py）：掛點的次數與順序、出口代號、hook 出錯不影響這一輪、進行中的輪的登記表、
 子輪的限制切分與取消連動、loop 沒拿到 agent 設定就不寫檔。全部假資料、FakeAdapter 劇本。"""
 
+import logging
 import os
 import threading
 
@@ -16,6 +17,15 @@ from synox.llm.base import LLMError, Reply
 from synox.llm.fake import FakeAdapter
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
+
+
+@pytest.fixture
+def logs_on():
+    """別的測試（評測腳本）可能留下 logging.disable(…)：這裡先打開、測完還原（跟 test_web_report 一樣）。"""
+    before = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    yield
+    logging.disable(before)
 
 
 class Recorder(TurnHook):
@@ -185,9 +195,10 @@ def _run_story(make_bot, owner, with_broken):
         [(m.role, m.content) for m in loop.history[owner]]
 
 
-def test_broken_hook_changes_nothing(make_bot, owner, caplog):
+def test_broken_hook_changes_nothing(make_bot, owner, caplog, logs_on):
     plain = _run_story(make_bot, owner, False)
-    with_broken = _run_story(make_bot, owner, True)
+    with caplog.at_level(logging.ERROR):                                 # 別的測試可能調過 root 的層級
+        with_broken = _run_story(make_bot, owner, True)
     assert with_broken == plain and plain[0]
     assert "[AGENT] hook broken.before_model failed (ignored)" in caplog.text
 
@@ -241,7 +252,7 @@ def _ctx(key="k", chat=1, parent=None):
                        limits=TurnLimits(6), api=None, trace=None, parent=parent)
 
 
-def test_active_turns_unit(caplog):
+def test_active_turns_unit(caplog, logs_on):
     reg = ActiveTurns()
     a = _ctx("k", 1)
     reg.begin(a)
@@ -250,7 +261,8 @@ def test_active_turns_unit(caplog):
     reg.begin(child)
     assert reg.get("k") is a and reg.by_id(child.turn_id) is child and reg.for_chat(1) == [a]
     b = _ctx("k", 1)
-    reg.begin(b)                                                         # 不該發生：記一行、新的蓋過去
+    with caplog.at_level(logging.WARNING):
+        reg.begin(b)                                                     # 不該發生：記一行、新的蓋過去
     assert reg.get("k") is b and "still registered" in caplog.text
     reg.end(a)                                                           # 舊的收尾不動新的
     assert reg.get("k") is b and reg.by_id(a.turn_id) is None
@@ -370,10 +382,11 @@ def test_context_has_the_later_fields(make_bot, owner):
     assert seen["nonce"] in loop.adapter.calls[0][0][0].content          # 跟這一輪的分隔符同一個
 
 
-def test_finish_keeps_the_first(caplog):
+def test_finish_keeps_the_first(caplog, logs_on):
     ctx = _ctx()
     ctx.finish(kernel.EXIT_ANSWERED)
-    ctx.finish(kernel.EXIT_CARDED)
+    with caplog.at_level(logging.WARNING):
+        ctx.finish(kernel.EXIT_CARDED)
     assert ctx.exit == kernel.EXIT_ANSWERED and "finished twice" in caplog.text
 
 

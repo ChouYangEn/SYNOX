@@ -15,6 +15,15 @@ from synox.packs import manifest
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
+
+@pytest.fixture
+def logs_on():
+    """別的測試（評測腳本）可能留下 logging.disable(…)：這裡先打開、測完還原（跟 test_web_report 一樣）。"""
+    before = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    yield
+    logging.disable(before)
+
 SECRET_VALUE = "ZQX-參數值-不該出現-9431"          # 一個明顯的假值：掃整個檔都不能出現
 
 
@@ -148,7 +157,7 @@ def test_crash_is_traced(make_bot, owner):
     assert "不能寫進追蹤的訊息" not in _raw_text(bot)
 
 
-def test_unwritable_folder_does_not_break_the_turn(make_bot, owner, caplog):
+def test_unwritable_folder_does_not_break_the_turn(make_bot, owner, caplog, logs_on):
     bot = make_bot(["好", "第二輪"])
     os.makedirs(bot.app.config.data_dir, exist_ok=True)
     with open(_folder(bot), "w", encoding="utf-8") as f:                 # 資料夾的位置是一個檔：寫不進去
