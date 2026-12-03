@@ -4896,7 +4896,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     function mark() {
       if (saved) { return; }
       saved = { text: button.textContent, list: [] };
-      (row.children || []).forEach(function (n) {
+      // row.children 在瀏覽器裡是 HTMLCollection（沒有 forEach）：先轉成陣列，不然 mark() 丟錯、請求根本沒送出去
+      Array.prototype.slice.call(row.children || []).forEach(function (n) {
         if (n.tagName && String(n.tagName).toLowerCase() === "button") { saved.list.push([n, n.disabled]); n.disabled = true; }
       });
       button.textContent = label;
