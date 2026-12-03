@@ -551,13 +551,14 @@ class AgentLoop:
         ctx = TurnContext(turn_id=turn_id, key=self.memory_key(chat_id, user), chat_id=chat_id,
                           user_id=int(getattr(user, "tg_id", 0) or 0), kind=kind, limits=TurnLimits(self.max_steps),
                           api=api, trace=trace)
+        ctx.restore = getattr(self._ctx, "turn", None)   # 可重入：收尾時還原開輪前這個執行緒上的那一輪
         kernel.turns_of(self.app).begin(ctx)
         self._ctx.turn = ctx
         return ctx
 
     def _close_turn(self, ctx: TurnContext) -> None:
         """一定跑（finally）。順序固定：沒有出口＝crash → 每個 hook 的 on_turn_end → 送出匣（ADR 0050；這一批沒有）
-        → 追蹤寫 turn.end → 從登記表拿掉。不吞 body 的例外（呼叫端照舊往外丟）。"""
+        → 追蹤寫 turn.end → 從登記表拿掉、還原開輪前的那一輪。不吞 body 的例外（呼叫端照舊往外丟）。"""
         try:
             if not ctx.exit:
                 ctx.finish(kernel.EXIT_CRASH)
@@ -568,10 +569,14 @@ class AgentLoop:
                     flush()
                 except Exception:
                     logging.exception("[AGENT] turn outbox flush failed (ignored)")
-            ctx.trace.end(ctx)
+            try:
+                ctx.trace.end(ctx)
+            except Exception:
+                logging.exception("[AGENT] trace turn.end failed (ignored)")
         finally:
             kernel.turns_of(self.app).end(ctx)
-            self._ctx.turn = None
+            self._ctx.turn = ctx.restore
+            ctx.restore = None
 
     def _turn_error(self, ctx: TurnContext, where: str, error: BaseException) -> None:
         """追蹤一行 turn.error：只寫例外的類別名，不寫訊息。"""
@@ -1082,11 +1087,17 @@ class AgentLoop:
                      purpose: str) -> None:
         if ctx is None:
             return
-        ctx.usage = _add_usage(ctx.usage, reply.usage)
-        self._hooks("after_model", ctx, ModelInfo(
-            step=step, retry=retry, ms=int((time.monotonic() - began) * 1000), calls=len(reply.tool_calls or ()),
-            chars=len(reply.text or ""), finish=str(getattr(reply, "finish", "") or ""), usage=dict(reply.usage or {}),
-            warnings=len(getattr(reply, "warnings", None) or ()), purpose=purpose))
+        try:                          # 怪的 usage／回覆（adapter 回了不是 dict 的 usage…）不能把原本不會壞的輪變成 crash
+            ctx.usage = _add_usage(ctx.usage, reply.usage)
+            info = ModelInfo(
+                step=step, retry=retry, ms=int((time.monotonic() - began) * 1000), calls=len(reply.tool_calls or ()),
+                chars=len(reply.text or ""), finish=str(getattr(reply, "finish", "") or ""),
+                usage=dict(reply.usage or {}), warnings=len(getattr(reply, "warnings", None) or ()), purpose=purpose)
+        except Exception as e:
+            logging.exception("[AGENT] after_model info failed (ignored)")
+            self._safe_error(ctx, "hook:after_model", e)
+            return
+        self._hooks("after_model", ctx, info)
 
     def _parse_reply(self, st: TurnState, reply) -> tuple:
         """剝思考段、文字協定、救回洩漏的呼叫（docs/adr/0009）。回 (calls, said, raw)。"""
@@ -1184,13 +1195,7 @@ class AgentLoop:
             receipts = getattr(self._ctx, "receipts", None)
             st.ledger.append(self._evidence(call, ok, carded, result, receipts))
             if ctx is not None:
-                cap = context_mod.result_chars(self.llm)
-                self._hooks("after_tool", ctx, ToolInfo(
-                    step=st.step + 1, tool=call.name, shape=arg_shape(call.args),
-                    outcome=self._outcome_of(carded, ok), ok=bool(ok), carded=bool(carded),
-                    ms=int((time.monotonic() - began) * 1000), chars=len(result or ""),
-                    receipts=len(receipts or ()), capped=bool(cap and len(result or "") > cap),
-                    recovered=bool(ctx.recovered), text=result or ""))
+                self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
             if carded:
                 self.remember(chat_id, st.text, self.carded_note(call.name), user)
                 self._sent(kernel.SENT_CARD)
@@ -1226,6 +1231,32 @@ class AgentLoop:
             if not st.native:                              # 文字協定的工具清單寫在系統提示裡
                 st.messages[0] = Message(SYSTEM, st.build_prompt(st.tools))
         return None
+
+    def _after_tool(self, ctx: TurnContext, st: TurnState, call: ToolCall, ok, carded, result, receipts,
+                    began: float, outcome: str = "") -> None:
+        """組 ToolInfo、叫 after_tool。組的時候出錯（怪的 result、參數）只記 log：不能把原本不會壞的輪變成 crash。"""
+        try:
+            cap = context_mod.result_chars(self.llm)
+            text = result if isinstance(result, str) else ("" if result is None else str(result))
+            info = ToolInfo(
+                step=st.step + 1, tool=call.name, shape=arg_shape(call.args),
+                outcome=outcome or self._outcome_of(carded, ok), ok=bool(ok), carded=bool(carded),
+                ms=int((time.monotonic() - began) * 1000), chars=len(text),
+                receipts=len(receipts or ()), capped=bool(cap and len(text) > cap),
+                recovered=bool(ctx.recovered), text=text)
+        except Exception as e:
+            logging.exception("[AGENT] after_tool info failed (ignored)")
+            self._safe_error(ctx, "hook:after_tool", e)
+            return
+        self._hooks("after_tool", ctx, info)
+
+    def _safe_error(self, ctx: Optional[TurnContext], where: str, error: BaseException) -> None:
+        if ctx is None:
+            return
+        try:
+            self._turn_error(ctx, where, error)
+        except Exception:
+            pass
 
     @staticmethod
     def _phase(ctx: Optional[TurnContext], phase: str) -> None:

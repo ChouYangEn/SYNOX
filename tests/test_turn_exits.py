@@ -12,9 +12,10 @@ import pytest
 from isdtelekit.core.richtext import Html, plain
 from isdtelekit.testing import FakeChannel
 
-from synox.agent import claims, loop as loop_mod, tools as tools_mod
+from synox.agent import claims, kernel as K, loop as loop_mod, tools as tools_mod
 from synox.agent.approve import IN_DM
 from synox.agent.fallback_card import HALFWAY
+from synox.agent.kernel import TurnHook
 from synox.agent.wake import CardOutcome
 from synox.llm import vision
 from synox.llm.base import LLMError, Reply, ToolCall
@@ -72,6 +73,22 @@ class Budget:
         return 0.0
 
 
+class ExitRec(TurnHook):
+    """記下每一輪結束時的出口代號（ctx.exit、ctx.exit_detail）。"""
+    name = "exit-rec"
+    order = 90
+
+    def __init__(self):
+        self.ends = []
+
+    def on_turn_end(self, ctx):
+        self.ends.append((ctx.exit, ctx.exit_detail) if ctx.exit_detail else ctx.exit)
+
+
+def exits(loop):
+    return next(h for h in loop.hooks if isinstance(h, ExitRec)).ends
+
+
 @pytest.fixture(params=[False, True], ids=["plain", "presented"])
 def presented(request):
     return request.param
@@ -88,6 +105,7 @@ def turn(make_bot, owner, presented):
             raw["presentation"] = {"enabled": True}
         bot = make_bot(script, adapter=adapter, llm=llm, raw=raw)
         loop = bot.app.extras["synox_agent"]
+        loop.add_hook(ExitRec())
         rec = Rec("telegram" if presented else "fake")
         original = loop.say
 
@@ -131,6 +149,7 @@ def test_e01_budget_before(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("raw", owner, EXHAUSTED, False)]
     assert mem(loop, owner) == [] and loop.adapter.calls == []
+    assert exits(loop) == [K.EXIT_BUDGET_BEFORE]
 
 
 def test_e02_wake_budget_before(turn, owner):
@@ -138,6 +157,7 @@ def test_e02_wake_budget_before(turn, owner):
     loop.budget = Budget(after=0)
     loop.wake_turn(rec, owner, user, CardOutcome("/note_clear", True, ok=True, result="清了", tool="note__clear"))
     assert rec.log == [] and mem(loop, owner) == [] and loop.adapter.calls == []
+    assert exits(loop) == [K.EXIT_BUDGET_BEFORE]
 
 
 # ── E03～E05：看圖 ──────────────────────────────────────────────────
@@ -153,6 +173,7 @@ def test_e03_vision_none(turn, owner):
     words = vision.no_vision_text(loop.adapter)
     assert rec.log == [("say", owner, words, False)]
     assert mem(loop, owner) == pair(vision.placeholder("看這個", 1), words) and loop.adapter.calls == []
+    assert exits(loop) == [K.EXIT_VISION_NONE]
 
 
 def test_vision_none_with_files_is_not_an_exit(turn, owner):
@@ -161,6 +182,7 @@ def test_vision_none_with_files_is_not_an_exit(turn, owner):
     assert rec.log == [("raw", owner, "🖼️ " + vision.no_vision_text(loop.adapter), False),
                        ("say", owner, "看了檔案", False)]
     assert mem(loop, owner) == pair("看這個\n〔附件：清單.txt〕（附件內容沒有保留，要再看請重傳）", "看了檔案")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 def _empty_loader():
@@ -175,6 +197,7 @@ def test_e04_vision_no_parts(turn, owner):
     loop.run_turn(rec, owner, user, "", images=_empty_loader())
     assert rec.log == [("raw", owner, "🖼️ 圖太大，沒有送給 AI。", False)]
     assert mem(loop, owner) == [] and loop.adapter.calls == []
+    assert exits(loop) == [K.EXIT_VISION_NO_PARTS]
 
 
 def test_vision_no_parts_with_text_is_not_an_exit(turn, owner):
@@ -183,6 +206,7 @@ def test_vision_no_parts_with_text_is_not_an_exit(turn, owner):
     said = "這是什麼\n（使用者有附圖片，但圖片沒有收到，你看不到；不要假裝看過。）"
     assert rec.log == [("raw", owner, "🖼️ 圖太大，沒有送給 AI。", False), ("say", owner, "好", False)]
     assert mem(loop, owner) == pair(said, "好")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 def test_e05_vision_failed(turn, owner):
@@ -192,6 +216,7 @@ def test_e05_vision_failed(turn, owner):
     assert rec.log == [("raw", owner, "⚠️ 看圖模型沒有回應：連不到看圖模型", False)]
     assert mem(loop, owner) == pair(vision.placeholder("這是什麼", 1), "（看圖模型沒有回應，這張圖沒有看）")
     assert loop.adapter.calls == []
+    assert exits(loop) == [K.EXIT_VISION_FAILED]
 
 
 # ── E06：做到一半額度用完 ─────────────────────────────────────────────
@@ -203,6 +228,7 @@ def test_e06_budget_mid(turn, owner):
     loop.run_turn(rec, owner, user, "記買牛奶")
     assert rec.log == [("raw", owner, EXHAUSTED, False)]
     assert mem(loop, owner) == pair("記買牛奶", "（額度用完，沒做完）") and len(loop.adapter.calls) == 1
+    assert exits(loop) == [K.EXIT_BUDGET_MID]
 
 
 def test_e06_budget_mid_on_a_gate_retry(turn, owner):
@@ -212,6 +238,7 @@ def test_e06_budget_mid_on_a_gate_retry(turn, owner):
     loop.run_turn(rec, owner, user, "記買牛奶")
     assert rec.log == [("raw", owner, EXHAUSTED, False)]
     assert mem(loop, owner) == pair("記買牛奶", "（額度用完，沒做完）") and len(loop.adapter.calls) == 1
+    assert exits(loop) == [K.EXIT_BUDGET_MID]
 
 
 # ── E07～E09：叫不動 AI ──────────────────────────────────────────────
@@ -230,6 +257,7 @@ def test_e07_fallback_ask_without_desk(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("raw", owner, "⚠️ AI 沒有回應：主要來源：額度用完", False)]
     assert mem(loop, owner) == []
+    assert exits(loop) == [K.EXIT_FALLBACK_ASK]
 
 
 def test_e07_fallback_ask_in_a_negative_chat(turn, owner):
@@ -238,6 +266,7 @@ def test_e07_fallback_ask_in_a_negative_chat(turn, owner):
     loop.run_turn(rec, -100, user, "嗨")
     assert rec.log == [("raw", -100, "⚠️ AI 沒有回應：主要來源：額度用完", False)]
     assert mem(loop, (-100, owner)) == []
+    assert exits(loop) == [K.EXIT_FALLBACK_ASK]
 
 
 def test_e07_fallback_ask_halfway(turn, owner):
@@ -246,6 +275,7 @@ def test_e07_fallback_ask_halfway(turn, owner):
     loop.run_turn(rec, owner, user, "記買牛奶")
     assert rec.log == [("raw", owner, "⚠️ AI 沒有回應：主要來源：額度用完\n" + HALFWAY, False)]
     assert mem(loop, owner) == []
+    assert exits(loop) == [K.EXIT_FALLBACK_ASK]
 
 
 def test_e07_fallback_ask_card(turn, owner):
@@ -256,6 +286,7 @@ def test_e07_fallback_ask_card(turn, owner):
     assert (via, chat, buttons) == ("raw", owner, True)
     assert text.startswith("⚠️ 主要來源：額度用完\n按「改用」會用那個來源把剛剛那句重送一次。\n（") and text.endswith("分鐘內有效）")
     assert mem(loop, owner) == []
+    assert exits(loop) == [K.EXIT_FALLBACK_ASK]
 
 
 def test_e07_fallback_ask_card_from_another_chat(turn, owner):
@@ -265,6 +296,7 @@ def test_e07_fallback_ask_card_from_another_chat(turn, owner):
     assert [(v, c, b) for v, c, _t, b in rec.log] == [("raw", owner, True), ("raw", OTHER_CHAT, False)]
     assert rec.log[1][2] == IN_DM
     assert mem(loop, (OTHER_CHAT, owner)) == []
+    assert exits(loop) == [K.EXIT_FALLBACK_ASK]
 
 
 def test_e08_llm_error(turn, owner):
@@ -273,6 +305,7 @@ def test_e08_llm_error(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("raw", owner, "⚠️ AI 沒有回應：連不到 AI 伺服器", False)]
     assert mem(loop, owner) == []
+    assert exits(loop) == [K.EXIT_LLM_ERROR]
 
 
 def test_e09_adapter_crash(turn, owner, caplog, logs_on):
@@ -282,6 +315,7 @@ def test_e09_adapter_crash(turn, owner, caplog, logs_on):
         loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("raw", owner, "⚠️ AI 出錯了：RuntimeError: 插頭鬆了", False)]
     assert mem(loop, owner) == [] and "[AGENT] adapter failed" in caplog.text
+    assert exits(loop) == [(K.EXIT_ADAPTER_CRASH, "RuntimeError")]
 
 
 # ── E10：叫醒那一輪沒事 ──────────────────────────────────────────────
@@ -290,6 +324,7 @@ def test_e10_wake_quiet(turn, owner):
     bot, loop, rec, user = turn(["〔沒事〕"])
     loop.wake_turn(rec, owner, user, CardOutcome("/note_clear", True, ok=True, result="清了", tool="note__clear"))
     assert rec.log == [] and mem(loop, owner) == [] and len(loop.adapter.calls) == 1
+    assert exits(loop) == [K.EXIT_WAKE_QUIET]
 
 
 # ── E11～E13：沒有工具呼叫的回答 ─────────────────────────────────────
@@ -303,6 +338,7 @@ def test_e11_claim_blocked(turn, owner):
     reason = claims.CLAIM_WITHOUT_CALL
     assert rec.log == [("say", owner, claims.blocked_message(reason, "記好了！", []), False)]
     assert mem(loop, owner) == pair("記買牛奶", claims.memory_note(reason))
+    assert exits(loop) == [(K.EXIT_CLAIM_BLOCKED, claims.CLAIM_WITHOUT_CALL)]
 
 
 def test_e11_claim_blocked_with_a_source_warning(turn, owner):
@@ -312,6 +348,7 @@ def test_e11_claim_blocked_with_a_source_warning(turn, owner):
     assert rec.log == [("say", owner, claims.blocked_message(reason, "已記下了", []), False),
                        ("raw", owner, "⚠️ AI 來源的提醒：提示很可能被截斷", False)]
     assert mem(loop, owner) == pair("記買牛奶", claims.memory_note(reason))
+    assert exits(loop) == [(K.EXIT_CLAIM_BLOCKED, claims.CLAIM_WITHOUT_CALL)]
 
 
 def test_e11_promise_mismatch_keeps_only_the_receipt(turn, owner):
@@ -324,6 +361,7 @@ def test_e11_promise_mismatch_keeps_only_the_receipt(turn, owner):
     assert receipts
     assert rec.log == [("say", owner, claims.blocked_message(reason, "好，明天早上 9 點會提醒你。", receipts), False)]
     assert mem(loop, owner) == pair("明天早上 8 點提醒我吃藥", claims.blocked_message(reason, "", receipts))
+    assert exits(loop) == [(K.EXIT_CLAIM_BLOCKED, claims.PROMISE_MISMATCH)]
 
 
 def test_e12_claim_nudged(turn, owner):
@@ -332,6 +370,7 @@ def test_e12_claim_nudged(turn, owner):
     sent = claims.nudged_message("我來幫你查一下。")
     assert rec.log == [("say", owner, sent, False)]
     assert mem(loop, owner) == pair("這個月花多少", sent)
+    assert exits(loop) == [(K.EXIT_CLAIM_NUDGED, "progress_only")]
 
 
 def test_e13_answered(turn, owner):
@@ -339,6 +378,7 @@ def test_e13_answered(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("say", owner, "好，知道了", False)]
     assert mem(loop, owner) == pair("嗨", "好，知道了")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 def test_e13_empty_answer(turn, owner):
@@ -346,6 +386,7 @@ def test_e13_empty_answer(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("say", owner, "（AI 沒有說話）", False)]
     assert mem(loop, owner) == pair("嗨", "（AI 沒有說話）")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 def test_e13_answered_with_a_source_warning(turn, owner):
@@ -353,6 +394,7 @@ def test_e13_answered_with_a_source_warning(turn, owner):
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("say", owner, "好", False), ("raw", owner, "⚠️ AI 來源的提醒：回覆被切掉了", False)]
     assert mem(loop, owner) == pair("嗨", "好")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 def test_e13_answered_after_a_tool(turn, owner):
@@ -360,6 +402,7 @@ def test_e13_answered_after_a_tool(turn, owner):
     loop.run_turn(rec, owner, user, "記買牛奶")
     assert rec.log == [("say", owner, "記好了", False)]                 # 工具的字交給 AI，不直接送給人
     assert mem(loop, owner) == pair("記買牛奶", "記好了")
+    assert exits(loop) == [K.EXIT_ANSWERED]
 
 
 # ── E14～E16：工具呼叫那一段的出口 ───────────────────────────────────
@@ -372,6 +415,7 @@ def test_e14_cannot_do_after_an_earlier_call(turn, owner):
     assert rec.log == [("say", owner, "做不到：沒有寄信的工具", False)]
     assert mem(loop, owner) == pair("記下來再寄信", "做不到：沒有寄信的工具")
     assert [e.tool for e in loop.last_ledger()] == ["note__add"]          # 排在前面的執行了、後面的沒有
+    assert exits(loop) == [K.EXIT_CANNOT_DO]
 
 
 def test_e14_cannot_do_without_a_reason(turn, owner):
@@ -379,6 +423,7 @@ def test_e14_cannot_do_without_a_reason(turn, owner):
     loop.run_turn(rec, owner, user, "寄信")
     assert rec.log == [("say", owner, "做不到：（AI 沒有說原因）", False)]
     assert mem(loop, owner) == pair("寄信", "做不到：（AI 沒有說原因）")
+    assert exits(loop) == [K.EXIT_CANNOT_DO]
 
 
 def test_e15_carded_in_dm(turn, owner):
@@ -392,6 +437,7 @@ def test_e15_carded_in_dm(turn, owner):
     assert mem(loop, owner) == pair("清空筆記", loop.carded_note("note__clear"))
     assert mem(loop, owner)[-1][1] == "（已送出確認卡：note__clear，等使用者按）"
     assert len(loop.adapter.calls) == 1 and [e.tool for e in loop.last_ledger()] == ["note__clear"]
+    assert exits(loop) == [K.EXIT_CARDED]
 
 
 def test_e15_carded_from_another_chat(turn, owner):
@@ -402,6 +448,7 @@ def test_e15_carded_from_another_chat(turn, owner):
     assert [(v, c, b) for v, c, _t, b in rec.log] == [("raw", owner, True), ("raw", OTHER_CHAT, False)]
     assert rec.log[1][2] == IN_DM
     assert mem(loop, (OTHER_CHAT, owner)) == pair("清空筆記", "（已送出確認卡：note__clear，等使用者按）")
+    assert exits(loop) == [K.EXIT_CARDED]
 
 
 def test_e16_repeat_fail(turn, owner):
@@ -411,6 +458,7 @@ def test_e16_repeat_fail(turn, owner):
     assert mem(loop, owner) == pair("做一件事", loop_mod.REPEAT_MEMORY)
     assert len(loop.adapter.calls) == 3
     assert loop_mod.REPEAT_HINT in loop.adapter.calls[2][0][-1].content     # 第 2 次失敗之後給 AI 的那一行
+    assert exits(loop) == [K.EXIT_REPEAT_FAIL]
 
 
 # ── E17：步數用完 ────────────────────────────────────────────────────
@@ -424,6 +472,7 @@ def test_e17_out_of_steps_fallback(turn, owner):
     loop.run_turn(rec, owner, user, "記三筆")
     assert rec.log == [("raw", owner, "（做了 2 步還沒做完，先停在這裡。可以換個說法再試。）", False)]
     assert mem(loop, owner) == pair("記三筆", "（步數用完，沒做完）") and len(loop.adapter.calls) == 2
+    assert exits(loop) == [(K.EXIT_OUT_OF_STEPS, "fallback")]
 
 
 def test_e17_out_of_steps_summary(turn, owner):
@@ -434,6 +483,7 @@ def test_e17_out_of_steps_summary(turn, owner):
     assert rec.log == [("say", owner, head + "）記了兩筆，還差第三筆", False)]
     assert mem(loop, owner) == pair("記三筆", "（步數用完，沒做完）記了兩筆，還差第三筆")
     assert loop.adapter.calls[2][1] == []                                 # 總結不帶工具
+    assert exits(loop) == [(K.EXIT_OUT_OF_STEPS, "summary")]
 
 
 def test_e17_out_of_steps_summary_blocked(turn, owner):
@@ -445,6 +495,7 @@ def test_e17_out_of_steps_summary_blocked(turn, owner):
     blocked = claims.blocked_message(claims.CLAIM_WITHOUT_CALL, "已記下三筆", [])
     assert rec.log == [("say", owner, head + "）\n" + blocked, False)]
     assert mem(loop, owner) == pair("記三筆", "（步數用完，沒做完）")
+    assert exits(loop) == [(K.EXIT_OUT_OF_STEPS, "blocked")]
 
 
 def test_e17_out_of_steps_summary_fails(turn, owner):
@@ -453,6 +504,7 @@ def test_e17_out_of_steps_summary_fails(turn, owner):
     loop.run_turn(rec, owner, user, "記三筆")
     assert rec.log == [("raw", owner, "（做了 2 步還沒做完，先停在這裡。可以換個說法再試。）", False)]
     assert mem(loop, owner) == pair("記三筆", "（步數用完，沒做完）")
+    assert exits(loop) == [(K.EXIT_OUT_OF_STEPS, "fallback")]
 
 
 # ── E18：沒接住的例外 ────────────────────────────────────────────────
@@ -469,6 +521,7 @@ def test_e18_crash_propagates_and_writes_nothing(turn, owner):
     del loop.call_tool                                                     # 鎖有放掉：同一段對話下一輪照常
     loop.run_turn(rec, owner, user, "嗨")
     assert rec.log == [("say", owner, "好", False)]
+    assert exits(loop) == [K.EXIT_CRASH, K.EXIT_ANSWERED]
 
 
 # ── 頻道 AI：E01、E15 ────────────────────────────────────────────────
@@ -479,8 +532,10 @@ def test_room_e01_pool_exhausted(tmp_path):
     adapter = FakeAdapter(["不該被叫到"])
     app, http, room = ai_app(tmp_path, adapter)
     room.agent.pool.exhausted = lambda: True
+    room.agent.add_hook(ExitRec())
     assert chat(app, http, room, "你好") == [POOL_EXHAUSTED]
     assert adapter.calls == [] and room.agent.history.get(rid(app), []) == []
+    assert exits(room.agent) == [K.EXIT_BUDGET_BEFORE]
 
 
 def test_room_e15_needs_dm(tmp_path):
@@ -488,7 +543,9 @@ def test_room_e15_needs_dm(tmp_path):
     from test_discord_room_ai import ai_app, chat, rid
     adapter = FakeAdapter([Reply(text="我來清", tool_calls=[ToolCall("board__wipe", {}, id="w")]), "不該到這裡"])
     app, http, room = ai_app(tmp_path, adapter)
+    room.agent.add_hook(ExitRec())
     assert chat(app, http, room, "把佈告欄清掉") == [DM_ONLY]
     history = room.agent.history[rid(app)]
     assert history[-1].content == "（board__wipe 要到私訊做，已請對方私訊；頻道裡沒有執行）"
     assert len(adapter.calls) == 1
+    assert exits(room.agent) == [K.EXIT_CARDED]

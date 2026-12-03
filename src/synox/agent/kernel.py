@@ -90,6 +90,7 @@ class CancelFlag:
         self._lock = threading.Lock()
         self._requested = False
         self._forced = False
+        self._fired = False             # 這個 flag 登記的強制動作已經叫過了（自己強制停，或父輪強制停連帶叫的）
         self._reason = ""
         self._by = 0
         self._parent: Optional["CancelFlag"] = None
@@ -97,21 +98,25 @@ class CancelFlag:
         self._on_force: List[Callable[[], None]] = []
 
     def request(self, reason: str = "", *, force: bool = False, by: int = 0) -> None:
-        """by：誰要求的（記追蹤）。force＝True 時依序呼叫 on_force 登記的函式（各自 try/except），子輪的也叫。"""
+        """by：誰要求的（記追蹤）。force＝True 時依序呼叫 on_force 登記的函式（各自 try/except），子輪的也叫。
+        強制動作每個 flag 只叫一次：子輪已經因為父輪強制停叫過了，子輪自己再 request(force=True) 不重跑。"""
         with self._lock:
             self._requested = True
             if reason and not self._reason:
                 self._reason = str(reason)
             if by and not self._by:
                 self._by = int(by)
-            newly = bool(force) and not self._forced
             self._forced = self._forced or bool(force)
-        if newly:
+        if force:
             self._fire()
 
     def _fire(self) -> None:
-        with self._lock:
+        with self._lock:                 # 判斷「叫過了沒」與拿走登記的動作在同一把鎖裡（on_force 也看同一個旗標）
+            if self._fired:
+                return
+            self._fired = True
             fns = list(self._on_force)
+            self._on_force.clear()
             children = list(self._children)
         for fn in fns:
             try:
@@ -122,15 +127,19 @@ class CancelFlag:
             child._fire()
 
     def on_force(self, fn: Callable[[], None]) -> Callable[[], None]:
-        """登記強制停時要做的事；回取消登記的函式。已經是強制停了＝當場呼叫 fn（回的函式什麼都不做）。"""
-        if self.forced:
+        """登記強制停時要做的事；回取消登記的函式。已經是強制停了＝當場呼叫 fn（回的函式什麼都不做）。
+        判斷與登記在同一把鎖裡：不會「剛好在強制停的那一刻登記」而漏叫或叫兩次。"""
+        with self._lock:
+            parent = self._parent
+            now = self._fired or self._forced or (parent is not None and parent.forced)
+            if not now:
+                self._on_force.append(fn)
+        if now:
             try:
                 fn()
             except Exception:
                 logging.exception("[AGENT] force-stop action failed (ignored)")
             return lambda: None
-        with self._lock:
-            self._on_force.append(fn)
 
         def undo() -> None:
             with self._lock:
@@ -244,6 +253,7 @@ class TurnContext:
     steered: List[str] = field(default_factory=list)   # 已經接進這一輪的補充（照順序；記憶用）
     stop_ack: Optional[int] = None  # 「⏹ 收到」那一則的 message id（沒有＝None）
     delegations: int = 0            # 這一輪派過幾次子 agent（0052）
+    restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）
 
     def finish(self, code: str, detail: str = "") -> None:
         """出口在原地送完、寫完記憶之後呼叫。只記第一次（同一輪呼叫兩次＝程式寫錯，記一行 log、保留第一個）。"""
@@ -347,38 +357,54 @@ HOOK_POINTS = ("on_turn_start", "before_model", "after_model", "before_tool", "a
 
 # ── 登記表 ───────────────────────────────────────────────────────────
 
+SCOPE_CHAT, SCOPE_ROOM = "chat", "room"
+
+
+def scope_of(kind: str) -> str:
+    """登記表的分區：頻道 AI（TURN_ROOM）一區，其他（人話、叫醒、子輪）一區。"""
+    return SCOPE_ROOM if kind == TURN_ROOM else SCOPE_CHAT
+
+
 class ActiveTurns:
     """app 層的登記表：app.extras["synox_active_turns"]（turns_of(app) 懶建）。執行緒安全。
-    主輪以對話鍵登記（一段對話同時最多一輪：開輪在對話鎖裡）；子輪只登記 turn id（不佔 key，key 是父輪的）。"""
+    主輪以 (分區, 對話鍵) 登記（一段對話同時最多一輪：開輪在對話鎖／佇列裡）；子輪只登記 turn id（不佔 key，key 是父輪的）。
+    分區：私訊 loop 與頻道 AI（RoomAgent）各一區，兩邊的鍵撞號也不會互相蓋掉、插話不會插錯輪。"""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._by_key: Dict[object, TurnContext] = {}
+        self._by_key: Dict[tuple, TurnContext] = {}     # (scope, 對話鍵) → 主輪
         self._by_id: Dict[str, TurnContext] = {}
+
+    @staticmethod
+    def _slot(ctx: TurnContext) -> tuple:
+        return (scope_of(ctx.kind), ctx.key)
 
     def begin(self, ctx: TurnContext) -> None:
         with self._lock:
             self._by_id[ctx.turn_id] = ctx
             if ctx.parent is not None:
                 return
-            old = self._by_key.get(ctx.key)
+            slot = self._slot(ctx)
+            old = self._by_key.get(slot)
             if old is not None and old is not ctx:
                 logging.warning("[AGENT] turn %s started while turn %s was still registered for the same chat",
                                 ctx.turn_id, old.turn_id)
-            self._by_key[ctx.key] = ctx
+            self._by_key[slot] = ctx
 
     def end(self, ctx: TurnContext) -> None:
         """只拿掉「這一個」（key 現在登記的不是它就不動）。"""
         with self._lock:
             if self._by_id.get(ctx.turn_id) is ctx:
                 del self._by_id[ctx.turn_id]
-            if ctx.parent is None and self._by_key.get(ctx.key) is ctx:
-                del self._by_key[ctx.key]
+            slot = self._slot(ctx)
+            if ctx.parent is None and self._by_key.get(slot) is ctx:
+                del self._by_key[slot]
 
-    def get(self, key) -> Optional[TurnContext]:
-        """這段對話現在正在跑的主輪。"""
+    def get(self, key, *, scope: str = None) -> Optional[TurnContext]:
+        """這段對話現在正在跑的主輪。scope：SCOPE_CHAT（私訊、網頁、群組裡的這個人；預設）｜SCOPE_ROOM（頻道 AI）——
+        兩種 loop 的對話鍵各自一份，使用者 id 與頻道 id 撞號也不會找錯輪（插話、停只找 SCOPE_CHAT）。"""
         with self._lock:
-            return self._by_key.get(key)
+            return self._by_key.get((scope or SCOPE_CHAT, key))
 
     def by_id(self, turn_id: str) -> Optional[TurnContext]:
         """主輪或子輪。"""
