@@ -163,7 +163,8 @@ def _field(f) -> dict:
 
 
 def _llop_choices(field: dict) -> dict:
-    """LLOP 設定檔：列這台已註冊的（經 ntu_easy_llm；SYNOX 不 import llmop）。註冊在這台的終端機做。"""
+    """LLOP 設定檔：列這台已建好的（經 ntu_easy_llm；SYNOX 不 import llmop）。設定檔在這台的終端機建。
+    LLOP 0.4 沒有帳號：服務提供者（管理員）在他的管理頁建 key，交給你「API 連結＋key」。"""
     try:
         from ntu_easy_llm.catalog import list_llop_profiles
         names = list_llop_profiles()
@@ -171,9 +172,14 @@ def _llop_choices(field: dict) -> dict:
         names = []
     field = dict(field)
     field["choices"] = list(names)
-    field["help"] = ("先在這台電腦的終端機用 LLOP 的 SDK 註冊（服務提供者會給你指令）；註冊好按「重新整理」，"
-                     "這裡只選設定檔名稱。")
+    field["help"] = LLOP_PROFILE_HELP
     return field
+
+
+# 設定頁「LLOP 設定檔」那一格下面的說明（LLOP 0.4 的流程：管理員給 API 連結＋key，在這台的終端機存成設定檔）
+LLOP_PROFILE_HELP = ("服務提供者（管理員）會給你「API 連結＋key」。先在這台電腦的終端機存成設定檔："
+                     "明文用 llmop client add-plain；加密先 llmop client prepare（把印出的公鑰給管理員），"
+                     "拿到 key 後再 llmop client add。存好按「重新整理」，這裡只選設定檔名稱。")
 
 
 def _service(node, auth: str, legacy_ok: bool) -> dict:

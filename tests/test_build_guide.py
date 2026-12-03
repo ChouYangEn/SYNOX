@@ -135,7 +135,10 @@ def test_ai_step_is_a_three_way_fork_that_rejoins_the_main_line():
     for name in ("claude", "own", "own-key", "own-local", "own-llop", "none"):
         assert re.search(rf'"{name}":\s+\{{ label: "[^"]+", from: "ai(-own)?", to: "finish" \}}', src), name
     # LLOP 的指令照 LLOP 的 CLI；模型打錯、選裝套件、訂閱登入的提醒、之後怎麼更新都在
-    assert "llmop client add-plain --profile home --api-link" in src and "llmop client enroll --account-url" in src
+    assert "llmop client add-plain --profile home --api-link" in src
+    # LLOP 0.4 沒有帳號：加密版是 prepare（公鑰給管理員）→ add；舊的 enroll（帳號密碼）不能再出現
+    assert "llmop client prepare --profile home" in src and "llmop client add --profile home --api-link" in src
+    assert "client enroll" not in src and "帳號密碼" not in src.replace("LLOP 沒有帳號密碼", "")
     assert "deps sync --add llop" in src and "模型名稱打錯不會讓 SYNOX 起不來" in src and "訂閱登入只給本人使用" in src
     assert "檢查更新" in src and "回到上一版" in src and "💻 電腦與備份" in src
 
