@@ -149,7 +149,10 @@
   #chat-list li .x { position: absolute; top: 6px; right: 6px; min-height: 0; padding: 2px 7px; font-size: 12px;
                      border-radius: 8px; opacity: 0; background: var(--surface); }
   #chat-list li:hover .x, #chat-list li:focus-within .x, #chat-list li.active .x { opacity: 1; }
-  @media (hover: none) { #chat-list li .x { opacity: 1; } }
+  @media (hover: none) {                       /* 觸控：按鈕一直看得到；標題讓出位置，不被「封存」蓋住 */
+    #chat-list li .x { opacity: 1; }
+    #chat-list li.has-x { padding-right: 58px; }
+  }
   .archive-link { display: block; margin: 6px 6px 0; padding: 6px 8px; font-size: 13px; color: var(--muted);
                   text-decoration: none; border-radius: var(--r); }
   .archive-link:hover { background: var(--sunken); color: var(--text); }
@@ -629,6 +632,9 @@
     #new-chat { width: auto; flex: none; }
     #chat-list { flex-direction: row; overflow-x: auto; gap: 6px; padding: 2px; }
     #chat-list li { min-width: 120px; max-width: 170px; background: var(--surface); border-color: var(--line); }
+    #chat-list li.has-x { min-width: 150px; max-width: 200px; }
+    #chat-list li .x { min-height: 32px; }
+    .archive-link { flex: none; margin: 0; white-space: nowrap; display: flex; align-items: center; min-height: 44px; }
     main { padding: 16px 16px 96px; }
     body[data-view="chat"] main { padding: 10px 10px 84px; height: auto; }
     #chat-main { height: calc(100vh - 210px); height: calc(100dvh - 210px); border-radius: var(--r-lg); }
@@ -775,7 +781,7 @@
         <p><a href="#chat">← 回到對話</a></p>
       </header>
       <div id="archive-list" class="archive-list"></div>
-      <p id="archive-empty" class="muted hidden">沒有封存的對話。在對話的側欄，把滑鼠移到一段對話上按「封存」就會放到這裡。</p>
+      <p id="archive-empty" class="muted hidden">沒有封存的對話。在對話側欄的那一段上按「封存」就會放到這裡（電腦上把滑鼠移過去才看得到按鈕；手機上一直都在）。</p>
     </div>
   </section>
 
@@ -1469,6 +1475,7 @@
         li.setAttribute("data-id", c.id);
         li.addEventListener("click", function () { openChat(c.id); });
         if (c.id !== "mother" && c.id !== "tools") {                       // 固定的兩段不能封存
+          li.classList.add("has-x");
           var x = el("button", "x sm", "封存");
           x.type = "button";
           x.setAttribute("aria-label", "封存這段對話：" + c.title);
@@ -1538,6 +1545,8 @@
             return;
           }
           clearTimeout(armed);
+          armed = null;                                                  // 沒刪成功：回到要按兩次的狀態
+          del.textContent = "徹底刪除";
           api("POST", "/api/chat/" + c.id + "/delete", {}).then(function () { toast("已徹底刪除。"); loadArchive(); })
             .catch(function (e) { toast(e.message); });
         });

@@ -292,7 +292,12 @@ class AgentLoop:
         return out
 
     def reset(self, chat_id: int, user=None, thread=None) -> int:
-        return len(self.history.pop(self.memory_key(chat_id, user, thread), []))
+        """忘掉這一份記憶（/ai_reset、網頁「＋新對話」、徹底刪除、被擠掉的段）。回忘掉了幾則訊息。
+        連同「最後寫入的時間」與「連續叫醒幾次」一起拿掉：同一個鍵之後再用就是乾淨的起點。鎖留著（可能有一輪正拿著）。"""
+        key = self.memory_key(chat_id, user, thread)
+        self._touched.pop(key, None)
+        self._wakes.pop(key, None)
+        return len(self.history.pop(key, []))
 
     def latest_history(self, user_id: int) -> List[Message]:
         """這個人最近有動靜的那一份記憶（私訊或網頁的某一段對話）：常駐助理巡的時候看「他最近交代了什麼」用。"""
