@@ -1,7 +1,7 @@
 # ADR 0048：一輪的核心（turn kernel）——TurnContext、進行中的輪的登記表、有掛點的步驟、追蹤檔
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-kernel-adr`（只有文件）
+- 狀態：已實作（分支 `feat/turn-kernel`；跟契約不一樣的小地方見文末「實作備註」）。插話、中斷、子 agent 照 §8 只有位置
 - 基準：分支 `main`，commit `6bb79e3`；下面的行號都是那個 commit 的 `src/synox/agent/loop.py`（**已查證**，只讀）。
 - 來源：維護者的私有文件（前身專案 agent loop 的盤點與 2026-12-01 的一輪重整計畫）；前身專案的行為只當規格參考，程式不搬。
 - 相關：[0008](0008-completion-guard.md)（證據帳本）、[0009](0009-leaked-tool-call-recovery.md)～[0012](0012-repeat-failure-and-step-limit-summary.md)（停止詞、做不到、連續失敗、步數用完）、
@@ -396,3 +396,17 @@ E05～E18 結束時，`_turn` 的 `finally` 另外會送 context 預算的提醒
 - `agent.trace: false`（或 loop 沒有拿到 `agent` 設定）：`NullTrace`，不建資料夾、不寫任何檔；其他一切照舊。
 - `agent.trace_text: false`（預設）：追蹤只有結構與長度。
 - 掛點沒有 hook 時就是空迴圈；`ActiveTurns` 永遠在（只在記憶體，不影響輸出）。
+
+## 實作備註（2026-12-04，跟上面的契約不一樣的地方）
+
+- `TurnHook`、`StartInfo`／`ModelInfo`／`ToolInfo` 跟 `TurnContext` 放在同一個 `kernel.py`；`TraceHook` 在 `trace.py`（它要 loop 的 app 判斷「內容不寫」）。
+- `StartInfo` 多 `model`（`adapter.name`）、`prompt`（記憶裡那一句，只給 hook；追蹤照 `trace_text` 決定寫不寫）；`ModelInfo` 多 `purpose`（`step`｜`summary`）；
+  步數用完的總結那一次也叫 `after_model`。`TurnContext` 多 `recovered`（這一步的呼叫是從文字救回來的，給 `before_tool` 看）。
+- `step` 欄位從 1 數（跟 `[AGENT] chat … step N` 的 log 一樣）；`turn.end.steps`＝開始了幾步（不含閘門重試）。`ctx.sent` 的種類：`answer`｜`error`｜`note`｜`card`。
+- 例外的出口：`run_turn`／`wake_turn` 在 `finally` 之前多一個 `except BaseException`（寫 `turn.error` where＝`body`，**照樣往外丟**）。
+- 讀的函式要知道資料夾：`turn_events(app 或資料夾, turn_id, days=2)`、`day_totals(app 或資料夾, day)`；`day_totals` 的「出錯」＝出口是
+  `crash`／`adapter_crash`／`llm_error`／`fallback_ask`／`vision_failed`，或有 `turn.error` 那一行。
+- pack.json 的 `agent.trace` 只在有寫的時候才出現在整理過的 `agent` 裡（沒寫的工具，`manifest.agent` 跟以前一模一樣）。
+- config 的 `agent` 區塊這一批只收本 ADR 的三個鍵（0049、0050 的鍵由那兩個任務加）；不認得的鍵忽略、不警告。
+- 評測（`evals/replay.py`）經 `app.build`→`agent.install` 建 loop，所以它的設定明寫 `"agent": {"trace": false}`（評測不寫檔）。
+- **待決**：`TurnLimits.slice` 照 §1 寫「剩 0 的那一項＝0」，但 `tokens`／`seconds` 的 0 也是「不限」——父輪的 token／秒數用完時，子輪會變成不限。這一批不強制這兩項所以沒有影響；接子 agent（之後的 ADR）時要改成別的表示法（例如 -1＝已用完，或用完就把 steps 也設 0）。

@@ -221,6 +221,7 @@ SYNOX 載入完所有工具後，把系統能力（提醒、排程…）和每�
 | `promises` | 哪個指令成功之後，AI 才可以說「會…／到時候…」：`schedule`（排定時間）｜`watch`（持續監看） | **只能指向這個工具宣告過的指令**（kind=cli 對 `commands`、kind=mcp 對 `tools_allow`；kind=python 的指令寫在程式裡，安裝時只看名字格式，載入後對不到的那一條丟掉並記 log）。升級時新增或改了＝升級報告**紅字** |
 | `always` | 每輪都進 AI 提示的一小段（放在行為守則之後） | 200 字內（可以換行）、同上的檢查。**只給系統層與信任選「核心（core）」的工具：第三方寫了＝拒裝**（安裝、升級都拒；手放的／沒鎖的當作第三方，載入時狀態 `rejected`）。新加或改了＝升級報告紅字 |
 | `prefs` | 這個工具讀的使用者習慣（soul.md「習慣與規則」的〔鍵=值〕，[ADR 0031](adr/0031-soul-habits-and-prefs.md)）：`[{"key", "type", "default", "ask"?, "min"?, "max"?, "looser"?}]`。kind=cli 用 `{prefs_file}` 拿值、kind=python 用 `pack.prefs(user, chat_id)` | `key` 小寫英數字與點（至少一個點）；`type`＝`int`｜`number`｜`bool`｜`time`｜`str`｜`regex`｜`list`｜`json`；`default` 必填且合型別；`min`／`max` 只給 int／number；`looser`（`smaller`｜`larger`，越小／越大越寬鬆）只給 int／number／time，網頁與提議卡用它標紅「放寬」；最多 40 個 |
+| `trace` | `"omit"`：這個工具的結果**不寫進 AI 的追蹤檔**（`data/agent_trace/`，[ADR 0048](adr/0048-turn-kernel.md) §6）。使用者打開 `agent.trace_text` 時，追蹤照樣只記「〔不寫：N 字〕」，叫過這個工具的那一輪連 AI 的回答也不寫。結果裡有個人資料、帳務、病歷這類內容的工具建議寫 | 只收 `"omit"`。工具參數的值不管寫不寫這一鍵都不會進追蹤檔。**認得這一鍵的 SYNOX 才裝得進去**（舊版會說「agent 不認得 trace」拒裝），寫了就用 `requires.synox` 擋掉舊版 |
 
 - **能力清單的總量上限 1,500 字**：超過就把每一行的說明從 60 字逐級縮到 40、28、20、12、0（只剩標題）；還是太多才把最後幾行併成「…另有 N 項」。
   每個人看到的清單照權限過濾（他看不到的工具不會出現）。
