@@ -277,6 +277,11 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
         app.dispatcher.fallback = AgentFallback(app, loop)
     app.extras["synox_agent"] = loop
     _deferred_adapter(app, adapter, agent)
+    from synox.agent import deferred as _deferred
+    rel = _deferred.of(app)
+    if rel is not None:                                 # 換了來源：排著的退避與暫停歸零、馬上探測（docs/adr/0053）
+        rel.source_changed()
+        rel.poke()
     rt = getattr(app, "extras", {}).get("synox_runtime")
     if rt is not None:                                  # 常駐助理（母 session）用同一個 adapter
         rt.mother.adapter = adapter

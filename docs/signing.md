@@ -98,7 +98,7 @@
 
 ```
 .venv\Scripts\python.exe scripts\make_zip.py --tools <SYNOX_Libs 的 dist>
-gh release download <tag> -R ChouYangEn0401/SYNOX -p "SYNOX-Setup-*.exe" -D dist        （有安裝程式才有）
+gh release download <tag> -R ChouYangEn/SYNOX -p "SYNOX-Setup-*.exe" -D dist        （有安裝程式才有）
 .venv\Scripts\python.exe scripts\release.py sign --dist dist --key D:\keys\synox-release.pem [--security] [--summary "一句白話"]
 ```
 

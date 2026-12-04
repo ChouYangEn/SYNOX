@@ -159,13 +159,15 @@ def test_rerun_failing_again_asks_instead_of_queueing(setup, owner):
     card = s.tg.sent[-1]
     assert plain(card.text).startswith("⚠️ 重跑你 ") and "還是失敗了" in plain(card.text)
     assert [b["text"] for b in buttons(card)] == ["🔁 再試", "❌ 不用了"]
-    assert s.rel.store.jobs(owner) == []                                  # 沒有再排
+    (kept,) = s.rel.store.jobs(owner)                                     # 沒有再排新的；原本那件留成先問（不再自動跑）
+    assert (kept.mode, kept.state, kept.why) == (ASK, deferred.ASKED, deferred.FAILED_AGAIN)
     again = buttons(card)[0]["callback_data"]
     s.rel.on_button(s.tg, cb(again, owner + 1, card.message_id))
     assert s.tg.answers[-1] == NOT_YOURS                                  # 別人按不動、卡還在
     s.rel.on_button(s.tg, cb(again, owner, card.message_id))
     s.bot.app.tasks.wait(10)
     assert s.tg.texts()[-1] == "這次好了"
+    assert s.rel.store.jobs(owner) == []                                  # 真的跑完了才拿掉
 
 
 # ── 7. ask：做到一半、接著做不重做 ─────────────────────────────────────
@@ -190,7 +192,7 @@ def test_halfway_turn_asks_and_continues_without_redoing(setup, owner):
     card = s.tg.sent[-1]
     assert "做到一半（已經做了：" in plain(card.text) and "要接著做嗎" in plain(card.text)
     assert [b["text"] for b in buttons(card)] == ["▶ 接著做", "❌ 不用了"]
-    assert s.rel.store.jobs(owner) == []
+    assert [j.state for j in s.rel.store.jobs(owner)] == [deferred.ASKED]   # 卡只是畫面：那件留在佇列等他決定
     calls_before = len(s.loop.adapter.calls)
     s.rel.on_button(s.tg, cb(buttons(card)[0]["callback_data"], owner, card.message_id))
     s.bot.app.tasks.wait(10)
@@ -199,6 +201,7 @@ def test_halfway_turn_asks_and_continues_without_redoing(setup, owner):
     assert "⟦SYNOX-TOOL-" in seen[0] and "note__add" in seen[0]          # 做過的包在這一輪的分隔符裡
     assert s.tg.texts()[-1] == "記好了，買牛奶已經在筆記裡"                 # 閘門有證據，不擋
     assert mem(s.loop, owner)[-2:] == [("user", "記買牛奶再幫我想晚餐"), ("assistant", "記好了，買牛奶已經在筆記裡")]
+    assert s.rel.store.jobs(owner) == []                                  # 跑完才拿掉
 
 
 def test_web_thread_rerun_goes_back_to_the_same_conversation(setup, owner):
@@ -326,20 +329,108 @@ def test_failed_probe_backs_off_and_releases_nothing(setup, owner):
     assert job.id == s.rel.store.jobs(owner)[0].id
 
 
-def test_probe_with_a_lasting_error_drops_everything_with_one_note(setup, owner):
+def _probe_says(s, kind, text="出錯了", *, empty=False):
+    """讓探測回一種錯（kind=None＝健康）；回探測次數的清單。"""
+    adapter = s.loop.adapter
+    probes = []
+
+    def probe():
+        probes.append(kind)
+        if kind is None:
+            return None
+        adapter.probe_kind, adapter.probe_empty = kind, empty
+        return text
+    adapter.probe = probe
+    return probes
+
+
+def test_needs_fix_pauses_keeps_and_notifies_once_per_person(setup, owner):
+    """探測說要修（金鑰錯）：暫停、句子全部留著、每個人只通知一次（不是清空）。ADR 0053「探測不丟資料」。"""
     s = setup()
-    _add(s, owner, text="一")
-    _add(s, owner, text="二")
+    one = _add(s, owner, mode=AUTO, text="一")
+    _add(s, owner, mode=AUTO, text="二")
+    _add(s, owner + 1, mode=AUTO, text="別人的")
+    probes = _probe_says(s, "auth_invalid", "金鑰不對")
+    s.now[0] += 300
+    assert s.rel.tick() == "paused"
+    assert sorted(j.text for j in s.rel.store.jobs()) == ["一", "二", "別人的"]
+    until = deferred.clock_text(one.expires)
+    assert sorted(s.tg.quiet) == sorted([
+        f"⚠️ AI 來源現在有問題（金鑰不對或已失效）：你排著的 2 句先幫你留著（{until} 前有效）。"
+        "修好之後會自動接著處理；/ai_retry_list 可以看或取消。",
+        f"⚠️ AI 來源現在有問題（金鑰不對或已失效）：你排著的 1 句先幫你留著（{until} 前有效）。"
+        "修好之後會自動接著處理；/ai_retry_list 可以看或取消。"])
+    assert not any("max_tokens" in t or "context_size" in t for t in s.tg.quiet)
+    assert s.rel.paused["kind"] == "auth_invalid" and s.rel.paused["notified"] == {owner, owner + 1}
+    s.now[0] = s.rel.next_probe_at + 1
+    assert s.rel.tick() == "paused" and len(probes) == 2                 # 一小時後再探測，還是壞的
+    assert len(s.tg.quiet) == 2                                           # 同一次暫停不再通知
+    _add(s, owner + 2, mode=AUTO, text="後來的")                          # 暫停期間才排的人：下一次探測時通知他一次
+    s.now[0] = s.rel.next_probe_at + 1
+    assert s.rel.tick() == "paused" and len(s.tg.quiet) == 3
+    _probe_says(s, None)                                                  # 修好了：照常放、暫停歸零
+    s.now[0] = s.rel.next_probe_at + 1
+    assert release(s) == "released" and s.rel.paused is None
+
+
+def test_key_disabled_counts_as_needs_fix():
+    assert deferred.Releaser.classify(LLMError("這把 API key 已被管理員停用（403）", kind="rate_limited")) == deferred.BROKEN
+    assert deferred.Releaser.classify(LLMError("x", kind="model_not_found")) == deferred.BROKEN
+    assert deferred.Releaser.classify(LLMError("x", kind="connection")) == deferred.TRANSIENT
+    assert deferred.Releaser.classify(LLMError("x", kind="bad_response")) == deferred.UNCLEAR
+    assert deferred.Releaser.classify(LLMError("x")) == deferred.UNCLEAR
+
+
+def test_paused_reprobes_hourly_and_immediately_on_source_change(setup, owner):
+    from synox.agent import set_adapter
+    from synox.llm.fake import FakeAdapter
+    s = setup()
+    _add(s, owner, mode=AUTO, text="等修好")
+    probes = _probe_says(s, "model_not_found", "找不到模型")
+    s.now[0] += 300
+    assert s.rel.tick() == "paused"
+    assert s.rel.next_probe_at == pytest.approx(s.now[0] + 3600)        # 每 60 分鐘（抖動 0.5＝剛好）
+    for _ in range(3):
+        s.now[0] += 15 * 60
+        assert s.rel.tick() == "paused"
+    assert len(probes) == 1
+    s.loop.adapter = FakeAdapter([])                                      # 換了 adapter 物件（指紋不同）：立刻探測
+    probes = _probe_says(s, "model_not_found", "找不到模型")
+    assert s.rel.tick() == "paused" and len(probes) == 1
+    s.now[0] += 60
+    assert s.rel.tick() == "paused" and len(probes) == 1
+    assert len(s.tg.quiet) == 2                                           # 換了來源還是壞的＝新的一次暫停，再通知一次
+    fixed = FakeAdapter(["修好了的答案"])                                   # 設定頁存了新的來源：set_adapter 叫 source_changed
+    set_adapter(s.bot.app, fixed, SimpleNamespace(llm=dict(s.loop.llm), agent=dict(s.loop.agent)))
+    assert s.rel.paused is None and s.rel.next_probe_at == 0.0
+    assert release(s) == "released"
+    assert s.tg.texts()[-1] == "修好了的答案" and s.rel.store.jobs() == []
+
+
+def test_unknown_three_times_then_pause_not_clear(setup, owner):
+    """看不懂的探測結果（格式真的看不懂、沒有種類、探測自己出例外）：先當暫時性退避，連續 3 次才暫停；都不清空。"""
+    s = setup()
+    _add(s, owner, mode=AUTO, text="一")
+    probes = _probe_says(s, "bad_response", "回的格式看不懂")
+    s.now[0] += 300
+    assert s.rel.tick() == "probe-unclear" and s.tg.quiet == []
+    s.now[0] = s.rel.next_probe_at + 1
     adapter = s.loop.adapter
 
-    def broken():
-        adapter.probe_kind = "auth_invalid"
-        return "金鑰不對"
-    adapter.probe = broken
-    s.now[0] += 300
-    assert s.rel.tick() == "broken"
-    assert s.rel.store.jobs() == []
-    assert s.tg.quiet == ["⚠️ AI 來源出錯了（金鑰不對或已失效）：排著的 2 則沒辦法自動做，修好之後請再說一次。"]
+    def crash():
+        raise RuntimeError("壞了")
+    adapter.probe = crash
+    assert s.rel.tick() == "probe-crashed" and s.tg.quiet == []
+    _probe_says(s, "", "不知道為什麼")
+    s.now[0] = s.rel.next_probe_at + 1
+    assert s.rel.tick() == "paused"
+    assert [j.text for j in s.rel.store.jobs()] == ["一"]
+    assert len(s.tg.quiet) == 1 and "先幫你留著" in s.tg.quiet[0] and "（出錯了）" in s.tg.quiet[0]
+    assert len(probes) == 1
+    _probe_says(s, "overloaded", "服務忙碌")                                # 中間有一次暫時性的＝連續次數歸零
+    s.rel.source_changed()
+    s.now[0] += 1
+    assert s.rel.tick() == "probe-failed" and s.rel.unclear == 0
 
 
 def test_probe_answered_but_empty_counts_as_recovered(setup, owner):
@@ -359,19 +450,36 @@ def test_probe_answered_but_empty_counts_as_recovered(setup, owner):
     assert s.tg.texts()[-1] == "明天會下雨" and s.rel.store.jobs() == []
 
 
-def test_probe_bad_response_not_empty_is_still_broken(setup, owner):
-    """格式真的看不懂（bad_response、probe_empty=False）：照舊當持續壞掉，清空、每人一則。"""
+def test_probe_bad_response_not_empty_is_unclear_not_broken(setup, owner):
+    """格式真的看不懂（bad_response、probe_empty=False）：以前清空；現在先退避（看不懂），句子留著、不通知。"""
     s = setup()
     _add(s, owner, text="一")
-    adapter = s.loop.adapter
-
-    def garbled():
-        adapter.probe_kind = "bad_response"
-        return "回的格式看不懂"
-    adapter.probe = garbled
+    _probe_says(s, "bad_response", "回的格式看不懂")
     s.now[0] += 300
-    assert s.rel.tick() == "broken"
-    assert s.rel.store.jobs() == [] and len(s.tg.quiet) == 1 and "AI 來源出錯了" in s.tg.quiet[0]
+    assert s.rel.tick() == "probe-unclear"
+    assert [j.text for j in s.rel.store.jobs()] == ["一"] and s.tg.quiet == []
+
+
+def test_local_server_down_probe_keeps_queue(setup, owner):
+    """kind=local 的伺服器沒開（最常見）：探測是 connection＝暫時性，照退避；佇列還在、沒有任何「清掉」的通知。"""
+    import urllib.error
+    from synox.llm.local import LocalAdapter
+    s = setup()
+    _add(s, owner, mode=AUTO, text="本地模型關著時說的")
+
+    def refused(request, timeout):
+        raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+    s.loop.adapter = LocalAdapter("qwen3.5:9b", opener=refused)
+    s.now[0] += 300
+    seen = []
+    for _ in range(6):                                                    # 2、5、15、30、60、60 分鐘…都只是退避
+        seen.append(s.rel.tick())
+        assert s.rel.next_probe_at > s.now[0]
+        s.now[0] = s.rel.next_probe_at + 1
+    assert seen == ["probe-failed"] * 6
+    assert s.loop.adapter.probe_kind == "connection" and s.rel.paused is None
+    assert [j.text for j in s.rel.store.jobs(owner)] == ["本地模型關著時說的"]
+    assert s.tg.texts() == []
 
 
 def test_probe_falls_back_to_probe_without_health_probe(setup, owner):
@@ -457,7 +565,28 @@ def test_expired_jobs_are_dropped_and_told(setup, owner):
     s.now[0] += 25 * 3600
     s.rel.tick()
     assert s.rel.store.jobs(owner) == []
-    assert s.tg.quiet[0] == f"⌛ 你 {deferred.clock_text(job.created)} 那句排了 24 小時還沒等到 AI 恢復，先收掉了（要做請再說一次）。"
+    assert s.tg.quiet[0] == (f"⌛ 你 {deferred.clock_text(job.created)} 說的這句排了 24 小時還沒等到 AI 恢復，先收掉了。"
+                             "要做的話，把下面這句再傳一次：\n「很久以前」")
+
+
+def test_expiry_note_contains_full_text(setup, owner, monkeypatch):
+    s = setup()
+    long_text = "長" * 1600
+    _add(s, owner, mode=AUTO, text=long_text)
+    asked = _add(s, owner, mode=ASK, text="問過的那句也照樣附回")
+    s.rel.store.settle(asked.id, owner, state=deferred.ASKED)
+    s.now[0] += 25 * 3600
+    s.rel.tick()
+    assert s.rel.store.jobs(owner) == []
+    (long_note,) = [t for t in s.tg.quiet if "長長" in t]
+    assert long_note.endswith("「" + "長" * 1500 + "…」")
+    assert any(t.endswith("「問過的那句也照樣附回」") for t in s.tg.quiet)
+    s2 = setup([boom(rate_limited()), "不該被叫到"])                        # 權限被收回：照舊不跑，通知也附原句
+    s2.loop.run_turn(s2.tg, owner, s2.user, "權限收回前說的整句話")
+    monkeypatch.setattr(s2.rel, "_may_use_ai", lambda *a: False)
+    s2.now[0] += 300
+    release(s2)
+    assert s2.tg.quiet[-1].endswith("把下面這句再傳一次：\n「權限收回前說的整句話」")
 
 
 # ── 14. /ai_retry_list：看、取消、別人、AI 看不到 ───────────────────────
@@ -472,7 +601,7 @@ def test_retry_list_shows_and_cancels(setup, owner):
     text = plain(shown.text)
     assert "#1" in text and "第一件" in text and "等你決定" in text and "別人的" not in text
     labels = [b["text"] for b in buttons(shown)]
-    assert labels == ["❌ 取消 #1", "❌ 取消 #2", "全部取消"]
+    assert labels == ["❌ 取消 #1", "▶ #2 現在做", "❌ 取消 #2", "全部取消"]
     first = buttons(shown)[0]["callback_data"]
     s.rel.on_button(s.tg, cb(first, owner + 1))
     assert s.tg.answers[-1] == NOT_YOURS and len(s.rel.store.jobs(owner)) == 2
@@ -842,3 +971,166 @@ def test_a_successful_rerun_does_not_turn_the_others_into_ask(setup, owner):
     assert s.tg.texts()[-1] == "第一句的答案"
     (left,) = s.rel.store.jobs(owner)
     assert (left.text, left.mode, left.why) == ("第二句", AUTO, "")
+
+
+# ── 2026-12：探測不丟資料（佇列是正本，卡只是畫面；ADR 0053 文末）──────────────
+
+def _cards_on_fake_clock(s):
+    s.rel.cards._clock = lambda: s.now[0]
+
+
+def test_ask_card_expiry_keeps_job_listed_until_expiry(setup, owner):
+    from synox.agent.approve import EXPIRED
+    s = setup(["接著做的答案"])
+    _cards_on_fake_clock(s)
+    job = _add(s, owner, mode=ASK, text="做到一半的事")
+    s.now[0] += 300
+    release(s)
+    card = s.tg.sent[-1]
+    assert "要接著做嗎" in plain(card.text)
+    assert [(j.id, j.state) for j in s.rel.store.jobs(owner)] == [(job.id, deferred.ASKED)]
+    assert s.rel.tick() == "idle"                                         # 在問你的不會再被挑出來
+    s.now[0] += s.rel.ttl() + 1                                           # 卡過期了
+    s.rel.on_button(s.tg, cb(buttons(card)[0]["callback_data"], owner, card.message_id))
+    assert s.tg.texts()[-1] == EXPIRED
+    assert [j.id for j in s.rel.store.jobs(owner)] == [job.id]            # 那件還在
+    s.bot.say(owner, "/ai_retry_list")
+    shown = s.bot.api.sent[-1]
+    assert "等你決定" in plain(shown.text) and "做到一半的事" in plain(shown.text)
+    now_button = buttons(shown)[0]
+    assert now_button["text"] == "▶ #1 現在做"
+    s.rel.on_button(s.tg, cb(now_button["callback_data"], owner))
+    s.bot.app.tasks.wait(10)
+    assert s.tg.texts()[-1] == "接著做的答案" and s.rel.store.jobs(owner) == []
+    late = _add(s, owner, mode=ASK, text="一直沒決定")                      # 一直不決定：到期限才收、附原句
+    s.rel.store.settle(late.id, owner, state=deferred.ASKED)
+    s.now[0] = late.expires + 1
+    s.rel.tick()
+    assert s.rel.store.jobs(owner) == [] and s.tg.quiet[-1].endswith("「一直沒決定」")
+
+
+def test_retry_list_now_button_owner_only_and_expires(setup, owner):
+    from synox.agent.approve import EXPIRED
+    s = setup()
+    _cards_on_fake_clock(s)
+    job = _add(s, owner, mode=ASK, text="等你決定的")
+    text, markup = s.rel.list_text(owner)
+    now_data = markup["inline_keyboard"][0][0]["callback_data"]
+    assert now_data.startswith(deferred.PREFIX + "now:") and len(now_data.encode()) <= 64
+    assert job.id not in now_data                                         # 帶的是有主人、有期限的 token，不是 job id
+    s.rel.on_button(s.tg, cb(now_data, owner + 1))
+    assert s.tg.answers[-1] == NOT_YOURS
+    s.now[0] += s.rel.ttl() + 1
+    s.rel.on_button(s.tg, cb(now_data, owner))
+    assert s.tg.texts()[-1] == EXPIRED
+    assert [j.id for j in s.rel.store.jobs(owner)] == [job.id]
+    _, markup = s.rel.list_text(owner)                                    # 再叫一次列表＝新的 token
+    fresh = markup["inline_keyboard"][0][0]["callback_data"]
+    s.rel.store.cancel(job.id, owner)
+    s.rel.on_button(s.tg, cb(fresh, owner))
+    assert s.tg.texts()[-1] == "這件已經不在了。"
+    registry = s.bot.app.registry
+    node, _handler = registry.callback_for(fresh)                         # 綁在 /ai_retry_list 節點上（同一個 authorize）
+    assert node.path == deferred.NODE and node.ai is False
+
+
+def test_notify_send_failure_keeps_job(setup, owner):
+    s = setup()
+    job = _add(s, owner, mode=NOTIFY, text="〔附件：清單.txt〕")
+    real_post = s.tg.post
+    s.tg.post = lambda method, payload: {"ok": False}                   # 送不出去
+    s.now[0] += 300
+    s.rel.tick()
+    (left,) = s.rel.store.jobs(owner)
+    assert (left.id, left.state, left.tries) == (job.id, deferred.WAITING, 1) and left.due > s.now[0]
+    assert s.rel.hurry is False and s.rel.tick() == "idle"                # 不會每半秒再挑同一件
+    s.tg.post = real_post
+    s.now[0] = left.due + 1
+    s.rel.tick()
+    assert s.tg.quiet[-1].endswith("有附件，請再傳一次。") and s.rel.store.jobs(owner) == []
+
+
+def test_no_reply_api_keeps_job(setup, owner):
+    s = setup()
+    job = s.rel.new_job(person=owner, key="dm", chat_id=owner, channel="discord", text="那支 bot 被拿掉了", mode=AUTO,
+                        kind="rate_limited", wait=None, done=[])
+    job.bot = "removed-bot"
+    s.rel.store.add(job)
+    s.now[0] += 300
+    s.rel.tick()
+    (left,) = s.rel.store.jobs(owner)
+    assert (left.state, left.mode) == (deferred.WAITING, AUTO) and left.due > s.now[0]
+    assert s.rel.tick() == "idle"
+    s.now[0] = left.expires + 1
+    s.rel.tick()
+    assert s.rel.store.jobs(owner) == []                                  # 到期限才收
+
+
+def test_rerun_retryable_failure_keeps_job_as_ask_and_backs_off(setup, owner):
+    s = setup([boom(rate_limited()), boom(rate_limited())])
+    s.loop.run_turn(s.tg, owner, s.user, "幫我查")
+    s.now[0] += 300
+    release(s)
+    assert "還是失敗了" in plain(s.tg.sent[-1].text)
+    (kept,) = s.rel.store.jobs(owner)
+    assert (kept.mode, kept.state, kept.done) == (ASK, deferred.ASKED, [])
+    assert s.rel.probe_failures == 1 and s.rel.next_probe_at > s.now[0] and s.rel.hurry is False
+    assert s.rel.tick() == "backoff"
+    raw = s.rel.store._user_vault(owner).load_json(str(owner))["jobs"][0]
+    assert raw["state"] == "asked" and "keep" not in raw                  # keep 只在記憶體
+
+
+def test_release_failure_counts_as_probe_failure_one_at_a_time(setup, owner):
+    s = setup([boom(rate_limited()), boom(rate_limited()), boom(rate_limited())])
+    s.loop.run_turn(s.tg, owner, s.user, "第一句")
+    s.now[0] += 1
+    s.loop.run_turn(s.tg, owner + 0, s.user, "第二句")
+    calls = len(s.loop.adapter.calls)
+    s.now[0] += 300
+    assert release(s) == "released"
+    assert len(s.loop.adapter.calls) == calls + 1                         # 只放了一件
+    for _ in range(3):
+        s.now[0] += 10
+        assert s.rel.tick() == "backoff"                                  # 不把第二句灌進壞掉的來源
+    assert len(s.loop.adapter.calls) == calls + 1
+    states = sorted((j.text, j.state) for j in s.rel.store.jobs(owner))
+    assert states == [("第一句", deferred.ASKED), ("第二句", deferred.WAITING)]
+
+
+def test_restart_asked_back_to_waiting(tmp_path):
+    vault = _vault(tmp_path)
+    store = DeferredStore(str(tmp_path), vault, clock=lambda: T0)
+    store.add(_job(id="d00000001", mode=ASK, state=deferred.ASKED, why=deferred.STALE))
+    store.add(_job(id="d00000002", mode=AUTO, state=deferred.ASKED))
+    back = {j.id: j for j in DeferredStore(str(tmp_path), vault).jobs(42)}
+    assert (back["d00000001"].state, back["d00000001"].mode, back["d00000001"].why) == (deferred.WAITING, ASK, "stale")
+    assert (back["d00000002"].state, back["d00000002"].mode) == (deferred.WAITING, ASK)
+
+
+def test_store_clear_never_called_by_tick(setup, owner, monkeypatch):
+    s = setup()
+
+    def forbidden():
+        raise AssertionError("Releaser 不准清空佇列")
+    monkeypatch.setattr(s.rel.store, "clear", forbidden)
+    for word in ("一", "二"):
+        _add(s, owner, mode=AUTO, text=word)
+    for kind in ("auth_invalid", "bad_response", "", "connection", "unknown", "unknown", "unknown", "trust"):
+        _probe_says(s, kind, "壞了")
+        s.now[0] = max(s.now[0] + 300, s.rel.next_probe_at + 1)
+        assert s.rel.tick() in ("paused", "probe-failed", "probe-unclear")
+    assert sorted(j.text for j in s.rel.store.jobs(owner)) == ["一", "二"]
+
+
+def test_store_claim_and_cancel_follow_the_new_states(tmp_path):
+    store = DeferredStore(str(tmp_path), None)
+    store.add(_job(id="d00000001", mode=ASK))
+    store.add(_job(id="d00000002", mode=NOTIFY))
+    assert store.claim("d00000001", 42).state == deferred.ASKED
+    assert store.claim("d00000002", 42).state == deferred.WAITING        # 通知：送到了才拿掉
+    assert store.claim("d00000001", 42) is None                           # 在問的不會再被放一次
+    assert store.take("d00000001", 42).state == deferred.RUNNING
+    assert store.cancel("d00000001", 42) is None                          # 在跑的拿不掉
+    store.settle("d00000001", 42, state=deferred.ASKED)
+    assert store.cancel("d00000001", 42) is not None                      # 在問的拿得掉（❌ 不用了）
+    assert store.next_due() == pytest.approx(T0 + 120)

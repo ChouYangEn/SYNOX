@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var ISSUE_NEW = "https://github.com/ChouYangEn0401/SYNOX/issues/new";   // 跟 web/report.py 一樣（tests/test_web_report.py 對）
+  var ISSUE_NEW = "https://github.com/ChouYangEn/SYNOX/issues/new";   // 跟 web/report.py 一樣（tests/test_web_report.py 對）
   var TEMPLATE = "problem.yml";
   var FIELD = "summary";
   var MAX_URL = 6000;

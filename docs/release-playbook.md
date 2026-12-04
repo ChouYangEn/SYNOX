@@ -47,7 +47,7 @@ beta 測試者裝 beta 也用同一招：從 pre-release 頁下載 `SYNOX-<版�
 前提：`gh auth status` 有 SYNOX repo 的寫入權限；`dev` 是乾淨的；SYNOX_Libs 要一起發的話先做第 3 節（ZIP 要帶新的工具庫）。
 
 ```bash
-REPO=ChouYangEn0401/SYNOX
+REPO=ChouYangEn/SYNOX
 git switch dev && git pull
 git switch -c release/0.2.2
 
@@ -149,9 +149,9 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
 | 安裝程式帶的工具庫 | `.github/workflows/build-installer.yml` 的 `LIBS_TAG`＋sha256 | 每次換工具庫 tag 都要改（[release-build.md](release-build.md)「釘住的版本與 sha256」） |
 
 **SYNOX 的 `OFFICIAL_INDEX_URL` 什麼時候要改**：SYNOX_Libs 有一個**不是 pre-release、標成 Latest** 的發佈之後
-（`curl -sI https://github.com/ChouYangEn0401/SYNOX_Libs/releases/latest/download/index.json` 回 302）：
+（`curl -sI https://github.com/ChouYangEn/SYNOX_Libs/releases/latest/download/index.json` 回 302）：
 
-1. `src/synox/packs/catalog.py`：`OFFICIAL_INDEX_URL = "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/latest/download/index.json"`，
+1. `src/synox/packs/catalog.py`：`OFFICIAL_INDEX_URL = "https://github.com/ChouYangEn/SYNOX_Libs/releases/latest/download/index.json"`，
    拿掉上面那段「先釘在這一版」的註解；
 2. `tests/test_pack_library.py::test_constants_are_the_fixed_official_source` 改成新網址（`_web()` 的假網路本來就是「latest → 轉到該版」）；
 3. [versioning.md](versioning.md) §11 的表格那一句；發 SYNOX 的下一版（已經裝了的人要更新 SYNOX 才會換網址）。
@@ -163,7 +163,7 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
 
 ## 3. SYNOX_Libs（工具庫＋衣櫃）發一版
 
-完整步驟在 SYNOX_Libs 的 [`docs/RELEASING.md`](https://github.com/ChouYangEn0401/SYNOX_Libs/blob/links-latest/docs/RELEASING.md)
+完整步驟在 SYNOX_Libs 的 [`docs/RELEASING.md`](https://github.com/ChouYangEn/SYNOX_Libs/blob/links-latest/docs/RELEASING.md)
 （`links-latest` 分支；合進 `main` 之後看 `main` 的同一個檔）。摘要：
 
 1. 改版本：`packs/<name>/pack.json`（＋CHANGELOG）；開新 tag 才改 `VERSION`（tag＝`v`＋VERSION）。
@@ -171,7 +171,7 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
    同時把每個公開頁的連結改成現在的版本）；衣櫃頁有改再 `build_costumes.py page`；`python -m pytest -q`（`test_links.py`、`test_site_pages.py` 一定要過）。
 3. 上傳：先 `sha256sum -c SHA256SUMS`；**先備份發佈頁上現在的 `index.json`**（本機＋發佈頁上帶日期的一份）；
    `gh release upload "$TAG" --clobber` 上傳 `.synoxpack`、tools zip、`SHA256SUMS`；**最後才換 `index.json`**；HEAD 每個連結。
-4. 標成 Latest：`gh release edit "$TAG" -R ChouYangEn0401/SYNOX_Libs --prerelease=false --latest`，
+4. 標成 Latest：`gh release edit "$TAG" -R ChouYangEn/SYNOX_Libs --prerelease=false --latest`，
    `curl -sI …/releases/latest/download/money.synoxpack` 回 302 → `links.py` 改 `LINK_MODE = "latest"` → `python scripts/links.py` → 測試、commit、重新發佈線上頁。
    然後做上面第 2 節「`OFFICIAL_INDEX_URL` 什麼時候要改」。
 
@@ -212,8 +212,8 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
   git 裝的：`git checkout v<上一版>` → `Setup.bat`。工具：`python -m synox packs rollback <名字>`。
 - **發出去的 SYNOX 版本有問題**（tag 不移動、不刪）：
   ```bash
-  gh release edit v0.2.1 -R ChouYangEn0401/SYNOX --prerelease          # Update.bat 不再提供它
-  gh release edit v0.2.0 -R ChouYangEn0401/SYNOX --latest              # 上一個好的正式版當 Latest（有的話）
+  gh release edit v0.2.1 -R ChouYangEn/SYNOX --prerelease          # Update.bat 不再提供它
+  gh release edit v0.2.0 -R ChouYangEn/SYNOX --latest              # 上一個好的正式版當 Latest（有的話）
   ```
   然後修好發下一個 patch（`hotfix/0.2.3`，[versioning.md](versioning.md) §8；版本號不重用、tag 不動，§5），說明寫清楚；安全問題標題加「🔒 安全更新」、
   說明第一句「**強烈建議更新**」、`release.py sign --security`。
@@ -229,16 +229,16 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
 不要自己標 Latest、不要刪或移動 tag：這三件事問擁有者。私鑰永遠不在 session 裡（只有擁有者在自己的電腦上 sign）。
 
 ```
-□ git remote -v 是 ChouYangEn0401/SYNOX；gh auth status 有寫入權限；工作樹乾淨
-□ 現況：gh release list -R ChouYangEn0401/SYNOX；gh release list -R ChouYangEn0401/SYNOX_Libs
-       gh api repos/ChouYangEn0401/SYNOX/releases/latest -q .tag_name（404＝還沒有正式版）
+□ git remote -v 是 ChouYangEn/SYNOX；gh auth status 有寫入權限；工作樹乾淨
+□ 現況：gh release list -R ChouYangEn/SYNOX；gh release list -R ChouYangEn/SYNOX_Libs
+       gh api repos/ChouYangEn/SYNOX/releases/latest -q .tag_name（404＝還沒有正式版）
 □ 擁有者給了版本號（例：0.2.2-alpha.1；規則見 versioning.md §3）與要不要帶新的工具庫
 □ （有新工具庫）SYNOX_Libs 照它的 RELEASING.md 發好；記下 tag，dist/ 在本機
 □ release/<版本> 分支；release.py bump …；CHANGELOG 補白話重點；重組安裝教學與介紹頁（build_guide.py、make_landing.py）；commit
 □ release.py check --tag v<版本> 與 check_version_consistency.py --tag v<版本> 全綠；pytest 只有 14 個已知失敗；prepublish_check.py --worktree-only 綠
 □ （先測）make_update_testkit.py 做測試包，請擁有者在 Windows 照 README 走一次，回報 OK 才往下
 □ git tag -a v<版本> -m "SYNOX <版本>"；git push origin <分支> v<版本>
-□ gh run list -R ChouYangEn0401/SYNOX --workflow build-installer.yml -L 1（等它；失敗記下來，照樣可以發）
+□ gh run list -R ChouYangEn/SYNOX --workflow build-installer.yml -L 1（等它；失敗記下來，照樣可以發）
 □ make_zip.py --tools <Libs dist>；請擁有者 sign（或至少產生 SHA256SUMS.txt）
 □ release.py notes → 改成白話 → dist/notes.md
 □ gh release upload … --clobber；gh release edit … --prerelease --draft=false（一定先 pre-release）

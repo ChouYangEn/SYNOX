@@ -5,7 +5,7 @@
 ---
 
 ## 1. ChatGPTLogin — 需要在真的 `codex` 上驗證
-倉庫：https://github.com/ChouYangEn0401/ChatGPTLogin
+倉庫：https://github.com/ChouYangEn/ChatGPTLogin
 標題：`Needs verification against a real codex CLI (never run on one)`
 
 內容：
@@ -21,7 +21,7 @@
 ---
 
 ## 2. GithubCopilotLogin — 需要在真的 `copilot` 上驗證
-倉庫：https://github.com/ChouYangEn0401/GithubCopilotLogin
+倉庫：https://github.com/ChouYangEn/GithubCopilotLogin
 標題：`Needs verification against a real GitHub Copilot CLI (never run on one)`
 
 內容：
@@ -37,7 +37,7 @@
 ---
 
 ## 3. SYNOX — 本地模型新 harness 需要真實模型驗證
-倉庫：https://github.com/ChouYangEn0401/SYNOX
+倉庫：https://github.com/ChouYangEn/SYNOX
 標題：`Local-model harness (completion guard, tool cap, context budget, vision) is tested only with fakes`
 
 內容：
@@ -51,7 +51,7 @@
 ---
 
 ## 4. SYNOX — keep-awake 在實機的行為需要驗證
-倉庫：https://github.com/ChouYangEn0401/SYNOX
+倉庫：https://github.com/ChouYangEn/SYNOX
 標題：`keep-awake: idle screen-off timer and Modern Standby behaviour not verified on real hardware`
 
 內容：
@@ -63,7 +63,7 @@
 ---
 
 ## 5. SYNOX — 主機台的登入只靠 cookie：同一台電腦上別的程式聽任何一個本機埠就收得到
-倉庫：https://github.com/ChouYangEn0401/SYNOX
+倉庫：https://github.com/ChouYangEn/SYNOX
 標題：`web: console login cookie is sent to any 127.0.0.1 port (cookies ignore ports)`
 
 內容：

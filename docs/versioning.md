@@ -2,7 +2,7 @@
 
 - 狀態：**已採用**（擁有者 2026-11-14；2026-11-19 補齊排序、升級矩陣、錯版補救、通道與相容欄位：[adr/0043](adr/0043-version-order-and-upgrade-matrix.md)）。
   工具：`scripts/release.py`（升號、檢查、發佈說明、簽章）、`scripts/check_version_consistency.py`（發佈前的版本一致檢查）。
-- 目前版本：`0.3.0-alpha.3`（tag `v0.3.0-alpha.3` 跟著這一版打；上一個 tag 是 `v0.3.0-alpha.2`，見 §13）
+- 目前版本：`0.3.0-alpha.4`（tag `v0.3.0-alpha.4` 跟著這一版打；上一個 tag 是 `v0.3.0-alpha.3`，見 §13）
 - 自己會更新：**有**（[adr/0023](adr/0023-updates-and-hotfixes.md)、[adr/0047](adr/0047-web-update-and-deps-sync.md)）：「檢查更新」（按了才查；每週檢查要自己打開）、
   ZIP 裝的在網頁按「更新到 X」（有簽章的版本）或用 `Update.bat`、退回用網頁「回到上一版」或 `Update.bat -Rollback`；換了版本之後啟動時自動補齊套件。
 
@@ -24,7 +24,7 @@
 **我裝的是不是最新版？**
 
 1. 看自己的版本：在 SYNOX 資料夾打 `.venv\Scripts\synox about`（或 `synox doctor`），第一行就是版本，下面一行是發佈頁的網址。
-2. 打開發佈頁 <https://github.com/ChouYangEn0401/SYNOX/releases>，標著 **Latest** 的就是最新正式版。數字一樣＝你是最新的。
+2. 打開發佈頁 <https://github.com/ChouYangEn/SYNOX/releases>，標著 **Latest** 的就是最新正式版。數字一樣＝你是最新的。
 3. 每一版的發佈頁都有三段：**這版改了什麼**、**要不要更新**、**怎麼更新**。寫「強烈建議更新」的是修了安全問題，請盡快更新。
 
 **看有沒有新版最快的方法**：網頁「設定 → 💻 電腦與備份 → 檢查更新」，或在 SYNOX 資料夾打 `.venv\Scripts\synox update --check`。SYNOX **只有你按了才去問 GitHub**；想要它每週自己看一次（只看，不會自己裝），在安裝精靈最後一頁或同一張卡片勾「每週幫我看一次有沒有新版」（預設不勾：沒勾的話，有安全更新也要你自己來按才會知道）。查完會列兩行：**最新正式版**和**最新測試版**（各自說比你裝的新、一樣、還是比較舊；測試版的號碼比同號的正式版小）。「有新版」的提醒預設只算**正式版**；想連測試版也提醒，在同一張卡片勾「也提醒我有測試版」（§7）。更新**一定先問你**，SYNOX 不會自己換掉自己（[adr/0023](adr/0023-updates-and-hotfixes.md)）。
@@ -208,7 +208,7 @@ preview＝也算測試版；`-FromZip`、安裝程式、git 可以裝任何一�
 
 **每次檢查都問兩件事**（只在按「檢查更新」、`synox update --check`、打開的每週檢查時連網；目的地寫死）：
 
-1. 最新**正式版**：`GET api.github.com/repos/ChouYangEn0401/SYNOX/releases/latest`。不是預覽、不是草稿、版本號沒有尾巴才算；
+1. 最新**正式版**：`GET api.github.com/repos/ChouYangEn/SYNOX/releases/latest`。不是預覽、不是草稿、版本號沒有尾巴才算；
    GitHub 的 Latest 指到 alpha／beta（還沒有正式版的現在就是這樣）＝「還沒有正式版」。
 2. 最新**測試版**：`GET …/releases?per_page=20`，草稿不算，只看預覽版（版本號有尾巴或標了 pre-release），**照 §1 的 SemVer 挑最大的**，不看 GitHub 的時間順序。
 

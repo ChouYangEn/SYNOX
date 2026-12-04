@@ -68,7 +68,7 @@ def test_download_names_and_links_are_built_from_the_version():
     release.Version.parse(v)                                          # 是合法的版本號
     assert (info["zip"], info["exe"]) == release.asset_names(v) == (f"SYNOX-{v}.zip", f"SYNOX-Setup-{v}.exe")
     assert info["tag"] == "v" + v and info["prerelease"] is ("-" in v)
-    base = "https://github.com/ChouYangEn0401/SYNOX/releases"
+    base = "https://github.com/ChouYangEn/SYNOX/releases"
     assert info["zip_url"] == f"{base}/download/v{v}/SYNOX-{v}.zip"
     assert info["exe_url"] == f"{base}/download/v{v}/SYNOX-Setup-{v}.exe"
     assert info["page_url"] == f"{base}/tag/v{v}" and info["releases_url"] == base

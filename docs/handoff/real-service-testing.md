@@ -33,7 +33,7 @@ SYNOX 存憑證的地方是**保管箱**：`data\` 底下的 `*.json.enc` 檔，
 
 ```
 cd <你的工作資料夾>
-git clone https://github.com/ChouYangEn0401/SYNOX.git
+git clone https://github.com/ChouYangEn/SYNOX.git
 cd SYNOX
 git checkout dev
 dir scripts\smoke_real.py

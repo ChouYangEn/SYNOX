@@ -2,7 +2,7 @@
 
 ## 創始維護者
 
-**ChouYangEn**（GitHub：ChouYangEn0401）是 SYNOX 的創始者與**創始維護者（Founding Maintainer）**。
+**ChouYangEn**（GitHub：ChouYangEn）是 SYNOX 的創始者與**創始維護者（Founding Maintainer）**。
 
 創始維護者的地位：
 

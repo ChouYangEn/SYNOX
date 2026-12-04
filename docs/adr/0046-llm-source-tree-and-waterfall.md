@@ -114,3 +114,7 @@ key 被停用回 403 `key_disabled`。SYNOX 在自己的層（`llm/kinds.py` 的
 - 代價：手改 `config.json` 把全域設得小於 4096、又沒填來源那一格的人，用這些來源時會被拉到 4096；
   要更小請填來源「細節」那一格。測試來源 `local/fake` 也是 `local/` 開頭，一起適用（它代表本地模型）。
 - 排隊重跑的探測把「接得通但回空白」當成恢復，見 [ADR 0053](0053-deferred-ai-work.md) 的 2026-12-04 段。
+
+### 2026-12-04：釘 ntu_easy_llm 0.6.0a5
+
+`pyproject.toml` 的 `llm`、`llop` 兩行一起改釘 ntu_easy_llm 0.6.0a5（同一個 wheel）。差別只有它的 `[llop]` extra 改帶 LLOP SDK 0.4.0a3（SDK 自己補了 `key_disabled`、`tokens_limit_exceeded` 的錯誤碼，訊息不再叫人 enroll）；SYNOX 自己這一層的錯誤說明不用改。上一節「釘 0.6.0a4」保留當當時的紀錄。

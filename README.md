@@ -6,7 +6,7 @@
 
 **👉 [先看介紹頁：SYNOX 長什麼樣、能做什麼、怎麼裝](https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox)**
 （網頁版的真實畫面、支援哪些平台、哪些還沒做完都在上面；同一份也在 repo 裡：[docs/landing/index.html](docs/landing/index.html)，下載後雙擊就能開）
-**🧰 [工具庫說明頁：有哪些工具、每個做什麼、怎麼裝](https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL)**（工具在另一個專案 [SYNOX_Libs](https://github.com/ChouYangEn0401/SYNOX_Libs)）
+**🧰 [工具庫說明頁：有哪些工具、每個做什麼、怎麼裝](https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL)**（工具在另一個專案 [SYNOX_Libs](https://github.com/ChouYangEn/SYNOX_Libs)）
 
 > ⚠️ **目前是 alpha，請先別拿來放重要資料。**
 > - 工具庫的工具目前**全部標成 🧪 alpha**（早期版）；接外面服務的（Notion、Todoist、Google 日曆、Apple 提醒事項）與 Discord 通道都**只用假傳輸測過**，還沒對真實服務驗證。
@@ -33,9 +33,9 @@
 
 - **安裝程式** `SYNOX-Setup-<版本>.exe`：雙擊、照畫面按（不要系統管理員，裝在 `%LOCALAPPDATA%\Programs\SYNOX`）。
   Python、套件、工具庫都附在裡面，**不用上網**；最後一步自動跑下面的第 1 步。
-- **發佈 ZIP** `SYNOX-<版本>.zip`（[發佈頁](https://github.com/ChouYangEn0401/SYNOX/releases)；工具庫 `tools\` 已附在裡面）：解開到任何資料夾，然後照下面做。
+- **發佈 ZIP** `SYNOX-<版本>.zip`（[發佈頁](https://github.com/ChouYangEn/SYNOX/releases)；工具庫 `tools\` 已附在裡面）：解開到任何資料夾，然後照下面做。
   安裝程式和 ZIP 都在同一個發佈頁，每一版各一份；現在都是預覽版（alpha），下載最新的那一版。
-- **git clone** 到任何資料夾，然後照下面做（工具庫不在 repo 裡：到 [工具庫的發佈頁](https://github.com/ChouYangEn0401/SYNOX_Libs/releases) 下載 `tools-<版本>.zip`，
+- **git clone** 到任何資料夾，然後照下面做（工具庫不在 repo 裡：到 [工具庫的發佈頁](https://github.com/ChouYangEn/SYNOX_Libs/releases) 下載 `tools-<版本>.zip`，
   解開成 SYNOX 資料夾裡的 `tools\`（`SYNOX\tools\index.json`），或之後在網頁「設定 → 🧩 功能與安裝 → 工具庫」直接下載）。
 
 1. **雙擊 `Setup.bat`**。第一次會花幾分鐘準備 Python 和套件（會出現一個顯示進度的視窗，不用打任何字；
@@ -232,7 +232,7 @@ pack 放在別的地方（例如另一個 repo 裡、要用那個 repo 自己的
   到另一台電腦用真的帳號測（含 Discord）：[docs/handoff/](docs/handoff/README.md)（教學＋煙霧測試 `scripts/smoke_real.py`）。
   Apple 提醒事項要注意：iCloud 升級過的提醒事項 Apple 不開放 CalDAV，見工具庫的 `packs/apple-reminders/README.md`。
 - macOS／Linux 的安裝器（程式本身跨平台，但 `Setup.bat` 只有 Windows）。Windows 安裝程式（`SYNOX-Setup-<版本>.exe`）每一版由 GitHub Actions 建好、
-  放在[發佈頁](https://github.com/ChouYangEn0401/SYNOX/releases)，但**還沒在空白電腦上完整試過**（[docs/handoff/clean-machine-test.md](docs/handoff/clean-machine-test.md)）。
+  放在[發佈頁](https://github.com/ChouYangEn/SYNOX/releases)，但**還沒在空白電腦上完整試過**（[docs/handoff/clean-machine-test.md](docs/handoff/clean-machine-test.md)）。
 - AI 的對話紀錄只放在記憶體（重開 bot 就忘了），每個聊天留最近 6 輪。
 - 工具目錄（`index.json`）的簽章與撤銷清單、官方工具庫以外的線上目錄、評分、從介紹頁一鍵安裝：都還是提案（[docs/ecosystem.md](docs/ecosystem.md)「之後的路」）。每個 `.synoxpack` 的簽章與標章、官方工具庫的線上清單已經有了（[docs/adr/0028](docs/adr/0028-pack-signatures-official-badge.md)）。
 

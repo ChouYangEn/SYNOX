@@ -37,7 +37,7 @@ AI 叫不動時（訂閱的 5 小時額度用完、限流、服務過載、網�
 | 5 | 同一個入口 | 四個叫 AI 的地方（一輪裡的每一步與總結、看圖模型、常駐助理的聊天、常駐助理的巡邏）都經 `aicall.call()`：分類、記「AI 現在能不能用」。只有**一輪**會排進佇列 |
 | 6 | 什麼樣的輪排什麼 | **還沒執行任何工具**的純文字輪＝`auto`（恢復後自動重跑一次）；做到一半的＝`ask`（恢復後送「要接著做嗎」卡）；帶圖／附件／引用的＝`notify`（恢復後通知重傳）。叫醒輪、子輪、頻道 AI 不排 |
 | 7 | 存檔 | `data/agent_deferred/<人的 id>.json.enc`（保管箱、那個人自己的金鑰，跟 0049 同一種放法）＋一份不含任何字的索引；`schema_version`、讀時遷移、原子寫入、24 小時期限。沒有保管箱＝只在記憶體 |
-| 8 | 恢復怎麼知道 | runtime 任務 `agent_deferred`：有 `retry_after` 就排在那個時間（加一點抖動）；沒有就退避（2、5、15、30、60 分鐘…）。到時先用 `adapter.probe()` 便宜地試一次，成功才放，**一次放一件**。**接得通但回空白＝恢復**（會先思考的模型；2026-12-04 起用 `health_probe()`）；格式看不懂、金鑰錯才清空 |
+| 8 | 恢復怎麼知道 | runtime 任務 `agent_deferred`：有 `retry_after` 就排在那個時間（加一點抖動）；沒有就退避（2、5、15、30、60 分鐘…）。到時先用 `adapter.probe()` 便宜地試一次，成功才放，**一次放一件**。**接得通但回空白＝恢復**（會先思考的模型；2026-12-04 起用 `health_probe()`）。**探測壞了也不清空**：要修的錯暫停、看不懂的先退避（見文末「探測不丟資料」） |
 | 9 | 放出來 | `auto`：先送一則不響的「🔁 AI 恢復了，重跑你 HH:MM 那句」，再照常跑那一輪；`ask`：卡片；排太久（`deferred_ask_after_min`，預設 60 分鐘）的 `auto` 也改成先問；同一段對話之後有成功的新一輪＝舊的改成先問 |
 | 10 | 只自動一次 | 自動重跑那一輪又失敗＝不再自動，改送「還是失敗，要再試嗎」卡 |
 | 11 | 跟備援的先後 | Claude Code 內建重試 →（有設的話）備援 waterfall：`auto` 換得成就沒有錯誤、不排；`ask` 出原本的卡，**卡上多一顆「⏰ 恢復後自動重跑」** → 延後佇列 |
@@ -250,7 +250,8 @@ runtime.of(app).loop.register("agent_deferred", "AI 恢復後重跑", fn=release
 5. 探測：`aicall.call(app, PROBE, loop.adapter.probe)`（`probe()` 回字串＝失敗）。2026-12-04 起改用 `adapter.health_probe()`（沒有就 `probe()`）：
    接得通但回空白算成功（見文末「2026-12-04：接得通但回空白＝恢復」）。
    - 失敗而且可排＝`tries += 1`、`due = now + backoff(tries)`（2、5、15、30、60、60…分鐘，±20% 抖動；有 `retry_after` 用它），回；
-   - 失敗而且**不可排**（例如金鑰壞了）＝這個來源的全部排著的改成 `notify`、送「⚠️ AI 來源出錯了（{種類的短標籤}）：排著的 N 則沒辦法自動做，修好之後請再說一次。」、清掉，回。
+   - ~~失敗而且**不可排**（例如金鑰壞了）＝這個來源的全部排著的改成 `notify`、送「⚠️ AI 來源出錯了…修好之後請再說一次。」、清掉，回。~~
+     **2026-12 改掉**：不可排＝分成「要修」（暫停、全部留著、每人通知一次、每小時再探）與「看不懂」（先退避，連續 3 次才暫停），**絕不清空**。見文末「探測不丟資料」。
 6. 成功＝放這一件（`inflight = job.id`、`state = "running"`）：
 
 | mode／情況 | 做什麼 |
@@ -335,7 +336,7 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 8. **notify**：網頁附件那一輪失敗 → 排 `notify`、檔裡沒有附件內容；恢復 → 「請再傳一次」。
 9. **不排的**：`auth_invalid`、`context_too_long`、`unknown`、`aborted`、金鑰被停用 → 照 E08 原樣、沒有排；叫醒輪、子輪、頻道 AI 失敗 → 沒有排；終端機 → 沒有排。
 10. **一次放一件、探測便宜**：三個人各排一件 → 每次 tick 最多一次 `probe`、最多放一件；`probe` 失敗 → 照退避排下一次、全部都沒放；有 `retry_after` → 第一次探測在那個時間之後。
-11. **探測遇到不可排的錯**：`probe` 回金鑰錯（或格式真的看不懂）→ 全部排著的改成通知一則、清空。**接得通但回空白**（`bad_response`＋`probe_empty`，會先思考的模型）
+11. **探測遇到不可排的錯**（2026-12 改斷言，見文末「探測不丟資料」）：`probe` 回金鑰錯、模型找不到 → **暫停、全部留著**、每人通知一次、一小時後才再探、換來源立刻探；格式真的看不懂／沒有種類／探測出例外 → 先退避、連續 3 次才暫停；任何情況 `_tick` 都不呼叫 `store.clear()`。**接得通但回空白**（`bad_response`＋`probe_empty`，會先思考的模型）
     → 算恢復、照常放，不清、不通知（`tests/test_ai_deferred.py`、`tests/test_llm_sources.py` 的 health_probe 測試）。
 12. **排太久、有新一輪**：排了 2 小時的 `auto` → 放出來是卡不是自動跑；排了之後同一段對話有一輪成功 → 那件改成 `ask`。
 13. **期限**：假時鐘過 24 小時 → 拿掉、送「⌛ …先收掉了」（不響）。
@@ -432,5 +433,52 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 - `RouterAdapter.health_probe` 轉給主要來源（主要來源沒有就退回 `probe()`）。
 - `Releaser._probe` 用 `health_probe`（沒有就 `probe()`）；靠「空白算恢復」成功時記一行 info log（不寫內容）。
 - **不變的**：設定頁「測一下」照舊用 `probe()`（回 `PROBE_EMPTY` 那段說明、`probe_kind` 仍是 `bad_response`）；`kinds.RETRYABLE`／`NEVER` 不改；
-  格式真的看不懂、金鑰錯照舊清空並每人通知一則；探測時不放大 `max_tokens`。
+  格式真的看不懂、金鑰錯照舊清空並每人通知一則（**後來改掉了**：不再清空，見下一節「探測不丟資料」）；探測時不放大 `max_tokens`。
 - 放出來的那一輪如果還是空白，照 loop 原本的自動放大重試處理；LLOP 與 local/* 沒填上限時已經用 4096（[ADR 0046](0046-llm-source-tree-and-waterfall.md) 的 2026-12-04 段）。
+
+### 2026-12-04：探測不丟資料
+
+原則：**佇列是正本，卡片只是畫面。** 只有四種情況會從佇列拿掉一件：使用者自己決定（〔❌ 不用了〕、取消）；那一輪真的跑完了；
+期限到了（**原句全文附回**，超過 1500 字截斷加「…」）；權限被收回（也附原句）。以前探測遇到不可排的錯會 `store.clear()` 清掉所有人排著的句子，
+最常見的觸發是 `kind=local` 的伺服器沒開：`LocalAdapter.probe()` 在 `inspect()` 裡把 `kind=connection` 吃成一行字，探測就當成 `unknown`、清空。
+
+**`Releaser._tick` 的固定檢查順序**：
+
+1. 收過期的：送一則不響的通知，附原句全文，然後刪除。
+2. 有一件正在放（`RUNNING`）且未超過 45 分鐘：什麼都不做；超過照 M1 改成先問。
+3. 來源有沒有換過：指紋＝`(kind, source, model, base_url, id(loop.adapter))`；不同＝退避、看不懂次數、暫停歸零，立刻探測（`hurry`）。
+   `agent.set_adapter()` 存完設定後呼叫 `deferred.of(app).source_changed()` 再 `poke()`。
+4. 退避或暫停中：還沒到 `next_probe_at` 就回 `backoff`／`paused`。
+5. 只挑 `WAITING`（`ASKED`、`RUNNING` 不挑）。
+6. `AiHealth` 是 down 且 `until` 未到：等（照舊）。
+7. loop 或 adapter 不在：照退避（照舊）。
+8. 探測（`health_probe`，沒有就 `probe`）分四類：**健康**（None 或接得通但回空白）；**暫時性**（`aicall.retryable`）全體共用退避 2、5、15、30、60 分鐘 ±20%；
+   **看不懂**（`unknown`、沒有種類、非空白的 `bad_response`、探測自己出例外）先當暫時性退避，**連續 3 次**才升級成要修；
+   **要修**（`auth_invalid`、`permission`、`model_not_found`、`link_changed`、`trust`、`tools_unsupported`、`bad_request`、`context_too_long`、金鑰被停用）：
+   **暫停**（`paused={kind, since, notified}`），每 60 分鐘 ±20% 才再探測，**每個人每次暫停只通知一次**（送不到的下次再試），句子全部留著。
+   換了來源還是壞的＝新的一次暫停（會再通知一次）。
+9. 健康：失敗次數、看不懂次數、暫停歸零；`claim` 一件放出去，一次只放一件（照舊 `hurry`／`inflight`）。
+10. 熔斷：放出去那一輪又碰到可排的錯（`still_failed`）＝算一次探測失敗（`probe_failures += 1`、設 `next_probe_at`、`hurry=False`），剩下的不灌進壞掉的來源。
+
+**行為改變清單**：
+
+| 情況 | 以前 | 現在 |
+|---|---|---|
+| 探測遇到要修的錯 | 清空、每人「修好之後請再說一次」 | 暫停、全部留著、每人每次暫停通知一次「⚠️ AI 來源現在有問題（…）：你排著的 N 句先幫你留著（HH:MM 前有效）…」 |
+| 探測看不懂（unknown 等） | 清空 | 先退避，連續 3 次才暫停 |
+| 本地伺服器沒開 | `unknown` → 清空 | `LocalAdapter.probe` 保留 `probe_kind=connection`（`inspect()` 多 `problem_kinds`，跟 `problems` 一一對應；模型不在＝`model_not_found`）→ 退避 |
+| ask／排太久／中斷 送卡 | 卡送出時就從佇列拿掉，卡過期＝那件沒了 | 不刪，改 `state=ASKED`；卡過期後那件仍在 `/ai_retry_list`（「等你決定」＋〔▶ #i 現在做〕），直到使用者決定或期限 |
+| 按〔▶ 接著做〕〔▶ 重跑〕〔🔁 再試〕〔▶ 現在做〕 | 直接跑 | 先 `store.take()`（不在了＝「這件已經不在了」），跑完才刪 |
+| 按〔❌ 不用了〕 | 只回一句 | 從佇列刪除 |
+| notify | 送了就算 | **先送、送到才刪**（`quiet_send` 回值不是 None 也不是 `{"ok": false}`）；送不到留著、照那件自己的退避再送 |
+| 找不到送去哪裡（沒有 reply api） | 刪掉、記 log | 留著、記 log、照那件自己的退避；到期限才刪 |
+| 自動重跑又失敗 | 送「還是失敗」卡、那件刪掉 | 照舊送卡；那件改 `mode=ask`、`state=ASKED`、`done`＝這一輪做成功的、`why=failed`（沒做到東西時卡上寫「上次自動重跑又失敗了」）；`Job.keep` 只在記憶體、不存檔，`_finished` 看到就改狀態不刪。改 ask 後不會再自動跑，仍是「只自動一次」 |
+| Host 重開 | `RUNNING`→中斷先問（M1） | 照舊；**`ASKED` 改回 `WAITING`＋ask**（卡只在記憶體），下次健康時再問 |
+| 期限到 | 「先收掉了（要做請再說一次）」 | 附原句全文 |
+| 權限被收回 | 「沒有重跑」 | 照舊不跑，通知附原句全文 |
+
+- 索引的 `due`：只看在等的；全部在問／在跑時用最早的期限（不然 `next_hint` 會一直回「現在」）。
+- `DeferredStore.clear()` 留給測試與維護；`Releaser` 不呼叫（`test_store_clear_never_called_by_tick`）。
+- 新按鈕〔▶ #i 現在做〕：`agent_rt:now:<token>`，token 在 `Releaser.cards`（主人、`timing.confirm_ttl` 期限、用一次），綁在 `agent.ai_retry_list`（同一個 authorize；ADR 0037 的卡片規則）。
+- `kinds.RETRYABLE`／`NEVER`、探測的 `max_tokens`、`SourceAdapter.probe`（種類不明時 `probe_kind` 本來就是空字串）都沒改。
+- 測試：`tests/test_ai_deferred.py` 的「2026-12：探測不丟資料」一節與改過斷言的第 11 條、`tests/test_local_llm.py::test_probe_keeps_connection_kind`。

@@ -22,7 +22,7 @@ from conftest import OTHER_ID
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REAL_INDEX = os.path.join(HERE, "fixtures", "libs_index_v0.2.0.json")     # 真的 v0.2.0 發佈的目錄（抓一次存下來）
-GH = "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/"
+GH = "https://github.com/ChouYangEn/SYNOX_Libs/releases/"
 ASSETS = "https://release-assets.githubusercontent.com/github-production-release-asset/1/abc?sig=x"
 
 
@@ -96,9 +96,9 @@ def _staged(bot):
 
 def test_constants_are_the_fixed_official_source():
     assert catalog.OFFICIAL_INDEX_URL == \
-        "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/download/v0.3.1/index.json"
-    assert catalog.DOWNLOAD_PREFIX == "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/download/"
-    assert catalog.RELEASES_PAGE == "https://github.com/ChouYangEn0401/SYNOX_Libs/releases"
+        "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/index.json"
+    assert catalog.DOWNLOAD_PREFIX == "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/"
+    assert catalog.RELEASES_PAGE == "https://github.com/ChouYangEn/SYNOX_Libs/releases"
     assert set(catalog.REDIRECT_HOSTS) == {"github.com", "objects.githubusercontent.com",
                                            "release-assets.githubusercontent.com"}
 
@@ -203,7 +203,7 @@ def test_get_refuses_redirects_elsewhere(location):
 
 def test_get_refuses_a_start_url_outside_the_library():
     web = FakeWeb()
-    for url in ("https://evil.example.com/index.json", "http://github.com/ChouYangEn0401/SYNOX_Libs/releases/x"):
+    for url in ("https://evil.example.com/index.json", "http://github.com/ChouYangEn/SYNOX_Libs/releases/x"):
         with pytest.raises(catalog.CatalogError):
             catalog.get(url, 1024, opener=web)
     assert web.calls == []

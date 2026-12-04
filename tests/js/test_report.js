@@ -11,7 +11,7 @@ function test(name, fn) { tests.push([name, fn]); }
 test("the issue link always uses the plain-Chinese form", () => {
   const url = R.issueUrl("");
   assert.strictEqual(url, R.ISSUE_NEW + "?template=" + R.TEMPLATE);
-  assert.ok(R.ISSUE_NEW.indexOf("https://github.com/ChouYangEn0401/SYNOX/issues/new") === 0);
+  assert.ok(R.ISSUE_NEW.indexOf("https://github.com/ChouYangEn/SYNOX/issues/new") === 0);
 });
 
 test("a short summary is prefilled into the summary field, fully encoded", () => {

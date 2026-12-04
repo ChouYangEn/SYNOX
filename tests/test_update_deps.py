@@ -18,7 +18,7 @@ from synox.update import deps, prepare
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
-URL = ("https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a2/"
+URL = ("https://github.com/ChouYangEn/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a2/"
        "ntu_easy_llm-0.6.0a2-py3-none-any.whl")
 PYPROJECT = f"""
 [project]

@@ -39,12 +39,12 @@ from synox.packs.admin import MAX_UPLOAD
 from synox.packs.manifest import STAGES, stage_label, stage_text
 from synox.wizard.tools import MAX_INDEX_BYTES
 
-REPO_PATH = "/ChouYangEn0401/SYNOX_Libs/releases/"
+REPO_PATH = "/ChouYangEn/SYNOX_Libs/releases/"
 # 工具庫的發佈（v0.2.0、v0.3.0、v0.3.1）都標成「預先發行」，latest/download 會 404，所以先釘在這一版（v0.3.1）；
 # 之後有正式發佈（不是 pre-release、標成 Latest）就改回 releases/latest/download/index.json。
-OFFICIAL_INDEX_URL = "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/download/v0.3.1/index.json"
+OFFICIAL_INDEX_URL = "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/index.json"
 DOWNLOAD_PREFIX = "https://github.com" + REPO_PATH + "download/"
-RELEASES_PAGE = "https://github.com/ChouYangEn0401/SYNOX_Libs/releases"
+RELEASES_PAGE = "https://github.com/ChouYangEn/SYNOX_Libs/releases"
 OVERVIEW_URL = "https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL"          # 工具庫介紹（線上）
 WARDROBE_URL = "https://claude.ai/artifact/USzGNERZ2477E7XzPaPCsR"          # SYNOX 衣櫃的公開頁（完整預覽；只給人點的連結）
 ASSET_HOSTS = ("objects.githubusercontent.com", "release-assets.githubusercontent.com")
