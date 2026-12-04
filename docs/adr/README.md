@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0054，下一份是 **0055**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0055，下一份是 **0056**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -84,5 +84,6 @@
 | [0052](0052-subagent-delegation.md) | 子 agent 派工：內部工具 `system__delegate`、子輪全新 context、工具只能收窄（每次仍過 `ai_decision`）、不發核准卡、深度預設 2 上限 3、每輪最多 3 次、循序、預算從父輪切、結果包分隔符、證據併回父輪帳本；`agent.subagents`（預設關） | 已實作（分支 `feat/sub-agents`） |
 | [0053](0053-deferred-ai-work.md) | AI 不可用時的延後工作：`ClaudeCodeAdapter` 帶錯誤種類與 `retry_after`（逾時也是一種）、只在一層重試、可排的才排、四個叫 AI 的地方同一個入口、佇列存保管箱、恢復後零工具的輪自動重跑一次／做到一半的先問、`/ai_retry_list`；`agent.deferred` | 已實作 |
 | [0054](0054-agent-loop-a-pack.md) | 一輪的幾個小改（前身專案 agent loop 的 A 包）：工具呼叫前寫的字不掉、停在核准卡那一輪先說話再出卡、使用者原話裡偽造的分隔符不交給 AI（E21）、未知例外只給固定一句、系統提示多答案的兩條要求、AI 發的卡過期記進 AI 記憶；loop 清理；`agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired` | 已實作（分支 `feat/agent-loop-a-pack`） |
+| [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

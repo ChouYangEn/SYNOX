@@ -1864,11 +1864,11 @@
       if (!localListed) { localListed = true; listLocalModels(true); }   // 一打開就列出這台伺服器上的模型
     }
   }
-  function fillContext(rows, pick) {                 // 建議表 → 下拉選單（0＝伺服器預設，放最後）
+  function fillContext(rows, pick) {                 // 建議表 → 下拉選單（0＝自動，docs/adr/0055，放最後）
     var sel = $("llm-local-ctx");
     var keep = pick !== undefined && pick !== null ? String(pick) : sel.value;
     clear(sel);
-    rows.concat([{ ctx: 0, label: "0（用伺服器預設，可能被截斷）" }]).forEach(function (r) {
+    rows.concat([{ ctx: 0, label: "0（自動：SYNOX 照記憶體選）" }]).forEach(function (r) {
       var o = el("option", "", r.label || String(r.ctx)); o.value = String(r.ctx); sel.appendChild(o);
     });
     if (keep && !Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) {

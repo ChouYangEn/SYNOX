@@ -3,6 +3,30 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "context-window-detect-learn",
+      "what": "本地與 LLOP 來源一次能讀多長：偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、猜值、從錯誤學、縮小只重送一次、人話不露參數名、只在知道上限時夾回覆上限（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_context_window.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
+    },
+    {
+      "id": "context-window-local-ollama-auto",
+      "what": "kind=local：Ollama 模型載入後重問長度、沒填長度時依記憶體自動選 num_ctx（只選建議等級）、llama.cpp /props、讀不到用猜值（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_local_llm.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
+    },
+    {
+      "id": "context-window-router-toolpick",
+      "what": "備援取成員裡最小的長度；長度 ≤ 16384 時即使不是弱來源工具也限 12（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_router.py", "tests/test_toolpick.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
+    },
+    {
       "id": "subagent-delegation",
       "what": "子 agent 派工（ADR 0052）：關著逐字照舊、子輪全新 context、工具只能收窄且每次過 decide、不發核准卡（要確認的回父輪）、深度預設 2 上限 3、每輪最多 3 次、步數算回父輪、秒數上限、證據併回父輪（Evidence.via）、結果包父輪分隔符且限 1500 字、取消到孫輪與強制停、插話只給根輪、子輪不送東西給人也不寫記憶、追蹤帶 parent、用量同一個人、頻道 AI 與叫醒輪沒有派工工具；TurnLimits 的 SPENT(-1)；評測派工題",
       "run": ["python", "-m", "pytest", "-q", "tests/test_subagents.py", "tests/test_turn_kernel.py", "tests/test_evals.py"],

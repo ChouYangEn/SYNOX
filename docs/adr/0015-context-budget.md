@@ -22,3 +22,10 @@
 - 規格的 limit 寫 `llm.num_ctx`／`llm.context_tokens`；SYNOX 已有 `llm.context_size`（ADR 0007），沿用它，不另開鍵。
 - 第 (4) 步規格寫「裁 soul block」；soul 包在分隔符裡，從中間裁會弄壞結尾的分隔符，所以整段拿掉換成一行說明。
 - 沒做 Qwen-Agent「system 佔滿預算直接拒」：照送並告訴使用者（拒絕＝整輪沒回應，對個人助理更糟）。
+
+### 2026-12-04：預算可以來自猜值或學到的值（[ADR 0055](0055-context-window-auto.md)）
+
+`llm.context_size` 沒寫時，預算照舊先問 `adapter.loaded_context()` 再問 `adapter.server_context()`，但現在 LLOP 與 `local/*` 來源、
+`kind=local` 的所有伺服器都會回數字：`loaded_context()` 只回確切值（伺服器回報、錯誤解析出的數字），`server_context()` 回保守的
+猜值或從錯誤／成功學到的上下限（例如 LLOP 讀不到時 8192）。所以「沒設 `context_size`＝不裁」對這些來源不再成立；雲端與 Claude Code
+照舊回 None、不裁。loop 本身沒改。
