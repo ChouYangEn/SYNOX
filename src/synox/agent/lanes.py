@@ -26,6 +26,7 @@ LANE_KINDS = (LANE_USER, LANE_WAKE, LANE_LEFTOVER, LANE_RERUN)
 SPOKEN = (LANE_USER, LANE_LEFTOVER, LANE_RERUN)     # 人話的票（停的時候要列出來、記進記憶的）
 LABEL_MAX = 24
 WAIT_TICK = 5.0                                      # 等的時候每隔幾秒醒來再看一次（保險；正常靠 notify）
+UNCLAIMED_MAX = 120.0                                # 佔了位、這麼久都沒有執行緒來拿（開執行緒失敗之類）＝放掉，不讓整段對話卡住
 
 
 def label_of(text: str) -> str:
@@ -44,6 +45,7 @@ class LaneTicket:
     created: float = 0.0
     cancelled: str = ""         # 被取消的原因（""＝沒有）
     text: str = ""              # 記憶那一整句（停的時候記進記憶用；不寫 log）
+    claimed: bool = False       # 執行緒已經拿著這張票進 slot 了（沒拿的頭票太久＝放掉）
 
 
 class TurnLane:
@@ -87,10 +89,16 @@ class TurnLane:
             if ticket is None:
                 ticket = self._add(key, kind, user_id, label, seq, text)
                 self._cond.notify_all()
+            ticket.claimed = True
             while not ticket.cancelled:
                 queue = self._waiting.get(key) or []
                 if key not in self._running and queue and queue[0] is ticket:
                     break
+                if key not in self._running and queue and self._stale(queue[0]):
+                    queue[0].cancelled = "unclaimed"             # 沒人來拿的頭票：放掉，換下一張
+                    self._drop(key, queue[0])
+                    self._cond.notify_all()
+                    continue
                 self._cond.wait(WAIT_TICK)
             if ticket.cancelled:
                 self._drop(key, ticket)
@@ -110,6 +118,20 @@ class TurnLane:
                     if self._running.get(key) is ticket:
                         del self._running[key]
                     self._cond.notify_all()
+
+    @staticmethod
+    def _stale(ticket: LaneTicket) -> bool:
+        return not ticket.claimed and (time.time() - ticket.created) > UNCLAIMED_MAX
+
+    def drop(self, ticket: Optional[LaneTicket]) -> None:
+        """佔了位卻不會有執行緒來拿（開執行緒失敗、進 slot 之前出錯）：放掉這張票、叫醒下一張。"""
+        if ticket is None:
+            return
+        with self._cond:
+            if not ticket.cancelled:
+                ticket.cancelled = "dropped"
+            self._drop(ticket.key, ticket)
+            self._cond.notify_all()
 
     def _drop(self, key, ticket: LaneTicket) -> None:
         queue = self._waiting.get(key)

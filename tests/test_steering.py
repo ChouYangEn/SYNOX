@@ -707,3 +707,54 @@ def test_message_id_entry_passes_through():
     assert entry.dispatch(None, {"callback_query": {}}) == "route"
     assert seen == [(5, 9, "typed"), (None, None, "typed")] and steer.inbound_message_id() is None
     assert entry.dispatcher == "d"
+
+
+# ── 審核後的修正（M1、S1、S2、S3、S5、N1）────────────────────────────────
+
+def test_failed_thread_start_releases_the_reserved_place(make_bot, owner):
+    """S1：佔了位卻開不了執行緒：放掉那張票，下一句照常處理（不會整段對話卡死）。"""
+    bot, loop, ends = setup(make_bot, ["好"])
+    real = bot.app.tasks.run
+    calls = []
+
+    def broken(fn, name="task"):
+        calls.append(name)
+        raise RuntimeError("開不了執行緒")
+    bot.app.tasks.run = broken
+    with pytest.raises(RuntimeError):
+        bot.say(owner, "第一句")
+    assert calls and loop._lanes.waiting(owner) == []
+    bot.app.tasks.run = real
+    bot.talk(owner, "第二句")
+    assert bot.api.last(owner) == "好"
+
+
+def test_error_before_the_slot_releases_the_ticket(make_bot, owner, monkeypatch):
+    bot, loop, ends = setup(make_bot, ["好"])
+    user = bot.app.users.get_or_create(owner)
+    ticket = loop.reserve(bot.api, owner, user, "第一句")
+
+    def boom(*a, **k):
+        raise ValueError("壞了")
+    monkeypatch.setattr(loop, "_lane_said", boom)
+    with pytest.raises(ValueError):
+        loop.run_turn(bot.api, owner, user, "第一句", ticket=ticket)
+    assert loop._lanes.waiting(owner) == [] and ticket.cancelled
+    monkeypatch.undo()
+    loop.run_turn(bot.api, owner, user, "第二句")
+    assert bot.api.last(owner) == "好"
+
+
+def test_unclaimed_head_ticket_is_dropped_after_a_while():
+    lane = lanes.TurnLane()
+    ghost = lane.enqueue("k", lanes.LANE_USER, user_id=1, label="ghost")
+    ghost.created -= lanes.UNCLAIMED_MAX + 1                             # 很久以前佔的位、一直沒有執行緒來拿
+    ran = []
+
+    def run():
+        with lane.slot("k", lanes.LANE_USER, user_id=1) as ok:
+            ran.append(ok)
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(3)
+    assert ran == [True] and ghost.cancelled == "unclaimed" and not lane.busy("k")

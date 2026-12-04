@@ -529,15 +529,23 @@ class AgentLoop:
         quote（agent/quote.py）：使用者在回覆哪一則——原文包進分隔符放在這一輪 user 訊息前面，記憶只留一行記號。
         seq／lane／ticket（docs/adr/0051，只限關鍵字；agent.steering 開著才用）：這一輪在佇列裡的到達序號／種類／
         收訊端先佔好的位（reserve）。舊的呼叫端不用給。"""
-        self._ctx.thread = getattr(api, "thread", None)        # 網頁：這是哪一段對話（WebChannel.thread）
         try:
+            self._ctx.thread = getattr(api, "thread", None)    # 網頁：這是哪一段對話（WebChannel.thread）
             self._wakes.pop(self.memory_key(chat_id, user), None)  # 人說了話：叫醒 AI 的次數重新算（規劃 11.10）
+            if self.steering:
+                said = self._lane_said(text, images, files)
+                key = self.memory_key(chat_id, user)
+        except BaseException:
+            if ticket is not None and self._lanes is not None:
+                self._lanes.drop(ticket)                   # 進 slot 之前出錯：放掉佔好的位，不讓這段對話卡住
+            self._ctx.thread = None
+            raise
+        try:
             if not self.steering:
                 with self._locks[self.memory_key(chat_id, user)]:
                     self._run_turn_inner(api, chat_id, user, text, images, files, quote)
                 return
-            said = self._lane_said(text, images, files)
-            with self._lanes.slot(self.memory_key(chat_id, user), lane, user_id=int(getattr(user, "tg_id", 0) or 0),
+            with self._lanes.slot(key, lane, user_id=int(getattr(user, "tg_id", 0) or 0),
                                   label=lanes_mod.label_of(said), seq=seq, ticket=ticket, text=said) as ok:
                 if ok:                                     # False＝排隊時被叫停取消了：什麼都不送（停的回報已經送了）
                     self._run_turn_inner(api, chat_id, user, text, images, files, quote)
@@ -716,18 +724,29 @@ class AgentLoop:
         if self.steering:                        # 佇列（docs/adr/0051）：在按卡的這一刻佔位，照到達順序跟人話排
             kw["ticket"] = self._lanes.enqueue(key, lanes_mod.LANE_WAKE, user_id=int(getattr(user, "tg_id", 0) or 0),
                                                label=WAKE_LABEL)
-        self.app.tasks.run(guard_origin.carry(lambda: policy.run_as(bot, self.wake_turn, api, chat_id, user, outcome,
-                                                                    **kw)),
-                           name="agent-wake")
+        try:
+            self.app.tasks.run(guard_origin.carry(lambda: policy.run_as(bot, self.wake_turn, api, chat_id, user,
+                                                                        outcome, **kw)),
+                               name="agent-wake")
+        except BaseException:
+            if kw.get("ticket") is not None:
+                self._lanes.drop(kw["ticket"])             # 開不了執行緒：放掉佔好的位，不讓這段對話卡住
+            raise
 
     def wake_turn(self, api, chat_id: int, user, outcome, *, seq=None, ticket=None) -> None:
         """叫醒的那一輪：自己的一輪（拿這段對話的鎖——agent.steering 開著時是佔佇列的一個位子——跟人話不混），
         使用者訊息是 wake.event_text，證據帳本先放卡片執行的那一筆。"""
-        self._ctx.thread = getattr(api, "thread", None)
-        seed = []
-        if outcome.executed:
-            seed.append(claims_mod.Evidence(outcome.tool or "card", outcome.effect, bool(outcome.ok), False, {},
-                                            (outcome.result or "")[:200], list(outcome.receipts or [])))
+        try:
+            self._ctx.thread = getattr(api, "thread", None)
+            seed = []
+            if outcome.executed:
+                seed.append(claims_mod.Evidence(outcome.tool or "card", outcome.effect, bool(outcome.ok), False, {},
+                                                (outcome.result or "")[:200], list(outcome.receipts or [])))
+        except BaseException:
+            if ticket is not None and self._lanes is not None:
+                self._lanes.drop(ticket)                   # 進 slot 之前出錯：放掉佔好的位
+            self._ctx.thread = None
+            raise
         try:
             if not self.steering:
                 with self._locks[self.memory_key(chat_id, user)]:

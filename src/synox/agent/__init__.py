@@ -69,18 +69,20 @@ class AgentFallback:
             from synox.llm import vision
             loader = media.telegram_loader(api, [file_id], vision.limits_of(self.loop.llm))
             tk = self._ticket(api, inbound.chat_id, user, "", images=loader)
-            self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, "",
-                                                     images=loader, **qkw, **tk), name="agent-turn")
+            self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, "",
+                                              images=loader, **qkw, **tk), tk)
             return route
         tk = self._ticket(api, inbound.chat_id, user, text)
-        self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw,
-                                                 **tk), name="agent-turn")
+        self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw, **tk), tk)
         return route
 
     def _ticket(self, api, chat_id: int, user, text: str, **kw) -> dict:
         """佇列（docs/adr/0051）：在收訊的這一刻佔位，執行緒誰先起來都照到達順序跑。插話關著＝{}（呼叫跟以前一字不差）。"""
         ticket = self.loop.reserve(api, chat_id, user, text, **kw)
         return {"ticket": ticket} if ticket is not None else {}
+
+    def _start(self, fn, tk: dict) -> None:
+        start_turn(self.app, self.loop, fn, tk)
 
 
     def _attached(self, api, inbound, user, text: str, items, bot, route, **qkw) -> Route:
@@ -103,13 +105,25 @@ class AgentFallback:
         if loader is None and not blocks:
             if not text.startswith("（使用者只傳了附件"):
                 tk = self._ticket(api, inbound.chat_id, user, text)
-                self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
-                                                         **qkw, **tk), name="agent-turn")
+                self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
+                                                  **qkw, **tk), tk)
             return route
         tk = self._ticket(api, inbound.chat_id, user, text, images=loader, files=blocks)
-        self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
-                                                 images=loader, files=blocks, **qkw, **tk), name="agent-turn")
+        self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
+                                          images=loader, files=blocks, **qkw, **tk), tk)
         return route
+
+
+def start_turn(app, loop, fn, tk: dict) -> None:
+    """app.tasks.run(fn)；開不了執行緒就放掉佔好的位（docs/adr/0051：不然這段對話之後的每一句都卡在它後面），再往外丟。"""
+    try:
+        app.tasks.run(fn, name="agent-turn")
+    except BaseException:
+        ticket = tk.get("ticket")
+        lane = getattr(loop, "_lanes", None)
+        if ticket is not None and lane is not None:
+            lane.drop(ticket)
+        raise
 
 
 def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
