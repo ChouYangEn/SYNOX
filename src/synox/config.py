@@ -34,6 +34,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                ＋ "keep_text": true, "forged_marks": true, "plain_errors": true, "answer_rules": true,
                  "note_expired": true        一輪的幾個小改（工具呼叫前寫的字不掉、先說話再出卡、擋偽造的分隔符、
                                                未知例外只給固定一句、答案的兩條要求、卡過期記進 AI 記憶；docs/adr/0054）
+               ＋ "subagents": false, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
+                 "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -198,6 +200,11 @@ AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (
 # 一輪的幾個小改（docs/adr/0054）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝用的地方（AgentLoop.opt）套這些值。
 AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": True, "answer_rules": True,
                        "note_expired": True}
+# 子 agent 派工（docs/adr/0052 §7）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/delegate.py 套這些值（預設關）。
+AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
+                           "subagent_seconds": 180}
+AGENT_SUBAGENT_RANGES = {"subagent_depth": (1, 3), "subagents_per_turn": (1, 5), "subagent_steps": (1, 20),
+                         "subagent_seconds": (0, 3600)}
 AGENT_STOP_PHRASES_MAX = 20
 AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
@@ -541,6 +548,23 @@ def parse_agent(value) -> "tuple[dict, list]":
                 out[key] = value[key]
             else:
                 problems.append(f"config.json 的 agent.{key} 只能是 true 或 false，先用預設 {str(default).lower()}。")
+    # 子 agent 派工（docs/adr/0052 §7）：只有寫了才放進來；開關寫錯＝不放（預設關）＋一句；數字超出範圍＝夾到邊界＋一句
+    if "subagents" in value:
+        if isinstance(value["subagents"], bool):
+            out["subagents"] = value["subagents"]
+        else:
+            problems.append("config.json 的 agent.subagents 只能是 true 或 false，先用預設 false。")
+    for key, (low, high) in AGENT_SUBAGENT_RANGES.items():
+        if key not in value:
+            continue
+        number = value[key]
+        if not isinstance(number, int) or isinstance(number, bool):
+            problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，先用預設 {AGENT_SUBAGENT_DEFAULTS[key]}。")
+        elif not low <= number <= high:
+            out[key] = min(max(number, low), high)
+            problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，先用 {out[key]}。")
+        else:
+            out[key] = number
     return out, problems
 
 

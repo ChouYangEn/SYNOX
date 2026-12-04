@@ -127,7 +127,8 @@ class Claim:
 @dataclass
 class Evidence:
     """這一輪的一次工具呼叫（loop._turn 記）。ok＝真的執行成功、或走到確認卡；第 4 關拒絕、失敗信封、不認得的工具＝False。
-    args 只在記憶體（評測用來比對參數），不寫 log。"""
+    args 只在記憶體（評測用來比對參數），不寫 log。
+    via：這一筆是哪一個子輪做的（子 agent 的 turn id，docs/adr/0052；""＝這一輪自己做的）。閘門的判斷不看它。"""
     tool: str
     effect: str = "read"
     ok: bool = False
@@ -135,6 +136,7 @@ class Evidence:
     args: Dict[str, object] = field(default_factory=dict)
     result: str = ""
     receipts: List[object] = field(default_factory=list)      # 這次呼叫交來的排程回執（schedule.receipt.ScheduleReceipt）
+    via: str = ""
 
 
 @dataclass
