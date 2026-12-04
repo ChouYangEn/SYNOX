@@ -282,6 +282,14 @@ class MultiHome:
         return call
 
 
+def _message_id(d) -> Optional[int]:
+    """原始 MESSAGE_CREATE 事件裡那則訊息的 id（parse_event 不帶）；沒有或不是數字＝None。"""
+    try:
+        return int((d or {}).get("id")) if isinstance(d, dict) and d.get("id") else None
+    except (TypeError, ValueError):
+        return None
+
+
 class DiscordEntry:
     """Gateway 事件 → Inbound → dispatcher.handle(DiscordChannel, …)。按鈕沒被回應的話自動默默確認（Discord 要 3 秒內回）。
     channel 是「收到這個事件的 bot」：回覆一律用它的 token。
@@ -380,7 +388,13 @@ class DiscordEntry:
         if self.bots is not None:
             self.bots.saw_dm(inbound.user_id, self.name)
         if inbound.button is None:
-            return self._handle(inbound)
+            from synox.agent import steer
+            token = steer.set_inbound(None, _message_id(d)) if event == "MESSAGE_CREATE" else None
+            try:                                   # 這則訊息的 id（輪中插話按 👀 用，docs/adr/0051）：dispatch 完就清
+                return self._handle(inbound)
+            finally:
+                if token is not None:
+                    steer.reset_inbound(token)
         cq_id = inbound.button.cq_id
         try:
             return self._handle(inbound)

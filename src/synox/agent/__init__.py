@@ -6,6 +6,7 @@ AI 助理：
   /ai_reset      忘掉這個聊天的對話紀錄
   /ai_approve    確認卡按鈕綁的節點（不用自己打）；備援「先問我」卡（agent/fallback_card.py）的按鈕也綁在這裡
   /ai_budget     伺服器版、管理員：替某個人設每月 AI 額度（美元）
+  /ai_stop       叫 AI 停下正在做的事（再打一次＝強制停）；config agent.steering 開著才有（docs/adr/0051，agent/stop.py）
 
 誰能用：個人版只有擁有者（群組 agent 是 owner_only）；伺服器版成員以上（群組 role=成員，訪客看不到）。
 只能在私訊用（agent 群組 private_only）：Telegram 群組裡打 /ai、/ai_reset 一律被 SDK 擋（Discord 頻道 AI 另走 agent/room.py）。
@@ -54,19 +55,32 @@ class AgentFallback:
         attached = getattr(api, "attachments", None)   # 網頁對話的附件（web/uploads.py；只有網頁的 channel 有）
         quote = getattr(api, "reply_quote", None)      # 在回覆哪一則（agent/quote.py；目前只有網頁的 channel 有）
         qkw = {"quote": quote} if quote else {}
+        from synox.agent import media, steer
+        # 輪中插話與中斷（docs/adr/0051）：驗證碼已經在最前面攔過了；AI 在跑時這一句接進那一輪（或叫停），不另開一輪。
+        # 有附件、圖、引用的不插（排進佇列，下一輪才看）。agent.steering 關＝START，下面照舊。
+        has_media = bool(attached) or bool(quote) or str(text or "").startswith(media.MEDIA_PREFIX)
+        if steer.offer(self.loop, api, inbound.chat_id, user, text, has_media=has_media) in (steer.STOPPED,
+                                                                                            steer.INJECTED):
+            return route
         if attached:
             return self._attached(api, inbound, user, text, list(attached), bot, route, **qkw)
-        from synox.agent import media
         file_id = media.telegram_image(inbound, text)
         if file_id is not None:                      # 私訊傳的照片（docs/adr/0021）：file_id 不當文字給 AI
             from synox.llm import vision
             loader = media.telegram_loader(api, [file_id], vision.limits_of(self.loop.llm))
+            tk = self._ticket(api, inbound.chat_id, user, "", images=loader)
             self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, "",
-                                                     images=loader, **qkw), name="agent-turn")
+                                                     images=loader, **qkw, **tk), name="agent-turn")
             return route
-        self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw),
-                           name="agent-turn")
+        tk = self._ticket(api, inbound.chat_id, user, text)
+        self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw,
+                                                 **tk), name="agent-turn")
         return route
+
+    def _ticket(self, api, chat_id: int, user, text: str, **kw) -> dict:
+        """佇列（docs/adr/0051）：在收訊的這一刻佔位，執行緒誰先起來都照到達順序跑。插話關著＝{}（呼叫跟以前一字不差）。"""
+        ticket = self.loop.reserve(api, chat_id, user, text, **kw)
+        return {"ticket": ticket} if ticket is not None else {}
 
 
     def _attached(self, api, inbound, user, text: str, items, bot, route, **qkw) -> Route:
@@ -88,11 +102,13 @@ class AgentFallback:
             loader.count = len(pics)
         if loader is None and not blocks:
             if not text.startswith("（使用者只傳了附件"):
+                tk = self._ticket(api, inbound.chat_id, user, text)
                 self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
-                                                         **qkw), name="agent-turn")
+                                                         **qkw, **tk), name="agent-turn")
             return route
+        tk = self._ticket(api, inbound.chat_id, user, text, images=loader, files=blocks)
         self.app.tasks.run(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text,
-                                                 images=loader, files=blocks, **qkw), name="agent-turn")
+                                                 images=loader, files=blocks, **qkw, **tk), name="agent-turn")
         return route
 
 
@@ -125,7 +141,13 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
             api.send_message(chat_id, "跟我說人話就好，例如：/ai 幫我記一筆 80 元咖啡\n（私訊裡直接打字也可以）")
             return
         bot = policy.current_bot()
-        app.tasks.run(lambda: policy.run_as(bot, loop.run_turn, api, chat_id, user, " ".join(args)), name="agent-turn")
+        text = " ".join(args)
+        from synox.agent import steer
+        if steer.offer(loop, api, chat_id, user, text) in (steer.STOPPED, steer.INJECTED):   # AI 在跑：接進那一輪
+            return
+        ticket = loop.reserve(api, chat_id, user, text)
+        tk = {"ticket": ticket} if ticket is not None else {}
+        app.tasks.run(lambda: policy.run_as(bot, loop.run_turn, api, chat_id, user, text, **tk), name="agent-turn")
 
     def line(label, b):
         return f"{label}：{b.get('calls', 0)} 次，輸入 {b.get('input', 0):,} / 輸出 {b.get('output', 0):,} token"
@@ -155,6 +177,14 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
     def cmd_approve(api, chat_id, user, args):
         api.send_message(chat_id, "這是 AI 確認卡的按鈕用的，不用自己打。")
 
+    def cmd_stop(api, chat_id, user, args):
+        from synox.agent import stop
+        loop = cur()
+        if loop is None or not getattr(loop, "steering", False):
+            api.send_message(chat_id, stop.NOTHING)
+            return
+        stop.request(loop, api, chat_id, user, source="command")
+
     def cmd_budget(api, chat_id, user, args):
         if len(args) != 2 or not args[0].isdigit():
             api.send_message(chat_id, "用法：/ai_budget <使用者 id> <每月美元>（例如 /ai_budget 12345 5；"
@@ -180,6 +210,12 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
     g.leaf("ai_usage", cmd_usage, "AI 用了多少")
     g.leaf("ai_reset", cmd_reset, "忘掉這裡的對話紀錄", effect=WRITE)
     g.leaf("ai_approve", cmd_approve, "（確認卡的按鈕，不用自己打）", effect=DANGER, ai=False)
+    from synox.agent import steer as steer_mod
+    if steer_mod.enabled(agent_settings(config)):   # 輪中插話與中斷（docs/adr/0051）：關著時 /help 逐字照舊
+        from synox.agent import stop as stop_mod
+        g.leaf("ai_stop", cmd_stop, "叫 AI 停下正在做的事（再打一次＝強制停）", effect=WRITE, ai=False,
+               interactive=True)
+        registry.bind_callback(stop_mod.STOP_PREFIX, "agent.ai_stop", stop_mod.on_button(cur, app))
     if server:
         g.leaf("ai_budget", cmd_budget, "設某個人每月的 AI 額度（美元）", usage="<id> <美元|default>",
                effect=WRITE, role=app.users.top_role, ai=False)

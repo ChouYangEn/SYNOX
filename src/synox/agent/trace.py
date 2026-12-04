@@ -40,6 +40,7 @@ STAGE_FIELDS = {
     "gate.claim": ("step", "reason", "action", "retries"),
     "turn.end": ("exit", "detail", "ms", "steps", "retries", "tool_calls", "usage", "sent"),
     "turn.error": ("where", "type"),
+    "turn.stop": ("force", "source", "dropped"),       # 使用者叫停／強制停（docs/adr/0051）：不寫誰、不寫排掉的字
 }
 TEXT_FIELDS = {"turn.start": "prompt", "tool.result": "text", "turn.end": "reply"}
 ERROR_EXITS = ("crash", "adapter_crash", "llm_error", "fallback_ask", "vision_failed")

@@ -27,6 +27,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                docs/tool-health.md）
       "agent": {"trace": true, "trace_text": false, "trace_days": 30}   AI 助理一輪的追蹤檔 data/agent_trace/（選填；
                                                預設只記結構、不記內容；壞的值＝預設＋doctor 一行警告；docs/adr/0048）
+               ＋ "steering": true, "stop_phrases": ["停", …], "steer_ack": "react"   AI 在跑時再說一句＝接進這一輪、
+                                               /ai_stop 與整句停用詞＝停（只在啟動時讀；docs/adr/0051）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -168,6 +170,12 @@ DEFAULT_MEMBER_USD = 2.0
 DEFAULT_PRESENTATION = {"enabled": False}
 DEFAULT_AGENT = {"trace": True, "trace_text": False, "trace_days": 30}
 AGENT_TRACE_DAYS_MAX = 3650
+# 輪中插話與中斷（docs/adr/0051）的預設：parse_agent 只在 config 有寫時才放進 agent 區塊（DEFAULT_AGENT 不變），
+# 沒寫＝用的地方（agent/steer.py、agent/stop.py）套這些值。
+AGENT_STEERING_DEFAULTS = {"steering": True, "stop_phrases": ["停", "停止", "算了", "不用了", "stop"], "steer_ack": "react"}
+AGENT_STEER_ACKS = ("react", "reply", "off")
+AGENT_STOP_PHRASES_MAX = 20
+AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
 
 
@@ -469,6 +477,25 @@ def parse_agent(value) -> "tuple[dict, list]":
         else:
             problems.append(f"config.json 的 agent.trace_days 要是 0–{AGENT_TRACE_DAYS_MAX} 的整數（0＝不刪），"
                             f"先用預設 {DEFAULT_AGENT['trace_days']}。")
+    # 輪中插話與中斷（docs/adr/0051）：只有寫了才放進來（沒寫＝用的地方套 AGENT_STEERING_DEFAULTS），寫錯＝不放＋一句
+    if "steering" in value:
+        if isinstance(value["steering"], bool):
+            out["steering"] = value["steering"]
+        else:
+            problems.append("config.json 的 agent.steering 只能是 true 或 false，先用預設 true。")
+    if "stop_phrases" in value:
+        phrases = value["stop_phrases"]
+        if (isinstance(phrases, list) and len(phrases) <= AGENT_STOP_PHRASES_MAX
+                and all(isinstance(p, str) and p.strip() and len(p) <= AGENT_STOP_PHRASE_CHARS for p in phrases)):
+            out["stop_phrases"] = [p.strip() for p in phrases]
+        else:
+            problems.append(f"config.json 的 agent.stop_phrases 要是字串的清單（最多 {AGENT_STOP_PHRASES_MAX} 個、"
+                            f"每個最多 {AGENT_STOP_PHRASE_CHARS} 字；[]＝只用 /ai_stop），先用預設。")
+    if "steer_ack" in value:
+        if value["steer_ack"] in AGENT_STEER_ACKS:
+            out["steer_ack"] = value["steer_ack"]
+        else:
+            problems.append("config.json 的 agent.steer_ack 只能是 react、reply 或 off，先用預設 react。")
     return out, problems
 
 

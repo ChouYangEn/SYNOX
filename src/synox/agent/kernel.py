@@ -6,8 +6,9 @@
     TurnHook      掛點：on_turn_start、before_model、after_model、before_tool、after_tool、on_turn_end（全部選填）。
     EXIT_*        出口代號（ADR 0048 §5）：每個出口在原地送完、寫完記憶之後 ctx.finish(代號)。
 
-這一批**只放位置與欄位**：沒有人呼叫 CancelFlag.request、TurnInbox.put、TurnContext.child（之後的 ADR 才接）；
-token／秒數的限制欄位在、值是 0（不強制）。hook 的錯不會讓一輪壞掉（loop 的 _hooks 包 try/except）。
+插話與中斷（docs/adr/0051，agent/steer.py、agent/stop.py、agent/lanes.py）用 TurnInbox.put、CancelFlag.request；
+TurnContext.child 留給之後的子 agent（0052）。token／秒數的限制欄位在、值是 0（不強制）。
+hook 的錯不會讓一輪壞掉（loop 的 _hooks 包 try/except）。
 """
 
 from __future__ import annotations
@@ -41,16 +42,17 @@ EXIT_CARDED = "carded"                      # E15：出了核准卡（頻道 AI�
 EXIT_REPEAT_FAIL = "repeat_fail"            # E16：同一個呼叫連續失敗 3 次
 EXIT_OUT_OF_STEPS = "out_of_steps"          # E17：步數用完（detail：summary｜fallback｜blocked）
 EXIT_CRASH = "crash"                        # E18：沒接住的例外（_close_turn 時 exit 還是空的）
-# 保留給之後的（這一批不會出現）
+# E19／E20：使用者叫停／強制停（docs/adr/0051）；sub_limit 保留給之後的子 agent
 EXIT_CANCELLED, EXIT_FORCED, EXIT_SUB_LIMIT = "cancelled", "forced", "sub_limit"
 EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION_FAILED, EXIT_BUDGET_MID,
          EXIT_FALLBACK_ASK, EXIT_LLM_ERROR, EXIT_ADAPTER_CRASH, EXIT_WAKE_QUIET, EXIT_CLAIM_BLOCKED, EXIT_CLAIM_NUDGED,
-         EXIT_ANSWERED, EXIT_CANNOT_DO, EXIT_CARDED, EXIT_REPEAT_FAIL, EXIT_OUT_OF_STEPS, EXIT_CRASH)
+         EXIT_ANSWERED, EXIT_CANNOT_DO, EXIT_CARDED, EXIT_REPEAT_FAIL, EXIT_OUT_OF_STEPS, EXIT_CRASH,
+         EXIT_CANCELLED, EXIT_FORCED)
 
 # ctx.sent 的種類（給追蹤看「這一輪送了哪幾種東西」）
 SENT_ANSWER, SENT_ERROR, SENT_NOTE, SENT_CARD = "answer", "error", "note", "card"
 
-# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051；這一批不會出現）
+# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051）
 TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped")
 
 
@@ -82,7 +84,7 @@ class TurnLimits:
 
 
 class CancelFlag:
-    """之後的中斷用（這一批沒有人呼叫 request；細節 docs/adr/0051）。執行緒安全。
+    """中斷用（docs/adr/0051，agent/stop.py 呼叫 request）。執行緒安全。
     on_force 登記「強制停時要做的事」（例如殺掉正在跑的模型程序）；link 把子輪接到父輪：父輪被要求停（含強制）子輪也算，
     父輪強制停時子輪登記的動作也會被叫。"""
 
@@ -183,7 +185,7 @@ class CancelFlag:
 
 
 class TurnInbox:
-    """之後的插話用（這一批沒有人呼叫 put；細節 docs/adr/0051）。執行緒安全的先進先出；輪收尾時 close。"""
+    """插話用（docs/adr/0051，agent/steer.py 呼叫 put）。執行緒安全的先進先出；輪收尾時 close。"""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -245,13 +247,17 @@ class TurnContext:
     tool_calls: int = 0             # 處理了幾個工具呼叫（含 system__cannot_do）
     usage: dict = field(default_factory=dict)        # 這一輪 adapter 回的 usage 加總
     recovered: bool = False         # 這一步的呼叫是從文字裡救回來的（docs/adr/0009；給 before_tool 的 hook 看）
-    # docs/adr/0051（插話、中斷）、0052（子 agent）補的欄位：這一批只有 kernel 設 phase／nonce／ledger_view，其他沒人用
+    # docs/adr/0051（插話、中斷）、0052（子 agent）補的欄位
     phase: str = "idle"             # "model"｜"tool"｜"idle"（kernel 在掛點旁設；給強制停回覆用）
     nonce: str = ""                 # 這一輪的分隔符 nonce（_prepare 設；hook 包插話用。不進追蹤檔）
     ledger_view: Callable[[], list] = list   # 讀這一輪的證據帳本（_prepare 設成 lambda: st.ledger）
-    dropped: List[str] = field(default_factory=list)   # 叫停時一起取消的排隊輪
+    dropped: List[str] = field(default_factory=list)   # 叫停時一起取消的排隊輪（label：記憶那句的前 24 字）
+    dropped_said: List[str] = field(default_factory=list)   # 同上的整句（記進記憶用；不寫 log、不進追蹤檔）
     steered: List[str] = field(default_factory=list)   # 已經接進這一輪的補充（照順序；記憶用）
     stop_ack: Optional[int] = None  # 「⏹ 收到」那一則的 message id（沒有＝None）
+    said: str = ""                  # 這一輪記進記憶的那一句（_prepare 設；有補充時記憶換成「原句＋途中補充」）
+    steer_note: Optional[int] = None  # 「👀 收到」那一則短回覆的 message id（0＝送了但沒有 id；None＝還沒送）
+    steer_notes: int = 0            # 這一輪收到幾則補充（短回覆上的數字）
     delegations: int = 0            # 這一輪派過幾次子 agent（0052）
     restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）
 

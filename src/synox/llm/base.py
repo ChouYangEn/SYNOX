@@ -16,10 +16,22 @@ Reply.text 一律是「給人看的字」：思考段（<think>…</think>）由
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 SYSTEM, USER, ASSISTANT, TOOL = "system", "user", "assistant", "tool"
+
+
+class Abortable(Protocol):
+    """強制停（docs/adr/0051 §8）時 adapter 看得到的最小介面：登記「強制停時要做的事」，回取消登記的函式。
+    adapter 不認識 agent（invariant 2）：agent 在叫 chat 之前把這一輪的取消旗標放進 ABORT。"""
+    def on_force(self, fn: Callable[[], None]) -> Callable[[], None]: ...
+
+
+# 這一次 chat 能不能被強制停：None＝不能（照舊）；agent.steering 開著時 AgentLoop._send 設、結束時 reset。
+ABORT: ContextVar[Optional[Abortable]] = ContextVar("synox_llm_abort", default=None)
+ABORTED = "aborted"          # LLMError.kind：只有強制停殺掉的那一次會丟（不在 kinds.HINTS，不給人看那句話）
 
 
 @dataclass
