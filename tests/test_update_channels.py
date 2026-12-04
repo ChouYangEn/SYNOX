@@ -319,9 +319,10 @@ def test_cli_prepare_uses_the_channel(tmp_path, capsys):
     with open(cfg, "w", encoding="utf-8") as f:
         json.dump({"owner_id": 1, "updates": {"channel": "preview"}}, f)
     ns = _ns(cli, cfg, check=False, prepare=True, allow_unsigned=True)
-    assert cli.cmd_update(ns, opener=served_preview()) == 0
+    # 版本號要比這台裝的新（不管這台現在是哪一版），測試才不會一升號就壞
+    assert cli.cmd_update(ns, opener=served_preview(stable="99.0.0", preview="99.0.1-beta.1")) == 0
     assert json.load(open(os.path.join(root, "data", "update", "ready.json"), encoding="utf-8"))["version"] == \
-        "0.2.2-beta.1"
+        "99.0.1-beta.1"
 
 
 def test_update_ps1_include_prerelease_goes_to_check_and_prepare():
