@@ -192,11 +192,26 @@ self._dirty: Set[int] = set()                   # 要寫的人
   沒經 `run_turn` 的「detached」輪在 `_turn_body` 的 finally 寫。
 - `reset`：先 `_ensure`（檔裡的那段也要忘）、拿掉記憶體那段，**有拿掉東西或這個人本來就 dirty** 才當場寫（「＋新對話」的新段本來就空＝不寫、不建資料夾）。
 - `_flush` 先從 `_dirty` 拿掉再存（存的同時又記一筆＝又是 dirty，不漏）；存失敗＝放回 `_dirty`，下一輪收尾再寫。沒讀過檔的人不寫（不然會蓋掉檔裡還沒讀進來的段）。
-- 讀檔：`upgrade_file` 回 `failed`（解不開、步驟失敗）跟解得開但形狀不對一樣當壞檔：改名 `.corrupt-<時間>`、從空的開始，**不 frozen**（之後照常寫新的檔；
+- 讀檔：先 `inspect_file`（只看、不拿鎖）。**真的解不開、不是 JSON、形狀不對**＝改名 `.corrupt-<時間>`、從空的開始，**不 frozen**（之後照常寫新的檔；
   §4 寫的「失敗＝frozen」跟 §7 的「改名、從空的開始」以 §7 為準，跟 0053 的佇列同一種做法）。`too_new` 才 frozen（不讀不寫，位元組不動）。
-  `Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），所以 `upgrade_file` 外面再包一層，一律當壞檔。
-- 讀進來的卡片結果併進 `_card_results` 之後照 `wake.KEEP_RESULTS` 裁（跟 `note_card` 同一條）。
+  舊版才 `upgrade_file`；它回 `failed`（別的程序拿著鎖＝`BusyError`，或步驟出錯）＝**BUSY：不改名、這次不算讀過、也不寫**（免得蓋掉檔裡的段），下次碰到再讀；
+  之後讀到時，這段時間記的接在檔裡那段的後面（不是同一份的重複）。`Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），一律當壞檔。
+- 卡片結果的上限 `wake.KEEP_RESULTS` **每個人各自計**（`_card_owner` 記每個記號屬於誰；`note_card` 與讀檔都經 `_cap_cards`）：伺服器版讀進 A 的舊結果不會擠掉 B 的。
+  只有一個人時跟以前的全體上限一樣。`_ensure` 的合併在 `_mem_guard` 底下、包 try（不往外丟）。
 - `memory_days`／`persist_memory` 跟 0051／0053／0054 一樣「只有寫了才放進 agent 區塊」（`config.AGENT_MEMORY_DEFAULTS`），寫錯＝預設＋doctor 一行。
 - doctor：`.synox.key` 在但保管箱打不開時印「AI 對話記憶不會存檔（保管箱打不開），重開會忘」（跟 0053 那一行同一個條件）。
 - 一起存得起來、重開讀得回來的（都有測試）：0051 插話的「原句＋（途中補充）＋補充」、0054 `note_expired` 的那一筆與 `keep_text` 合成的整則回答、
   0053 延後重跑的那一輪；0052 子輪不寫（檔裡沒有子輪的字）。
+- 審核修正（同日）：
+  - **存檔關著時的「忘掉」也刪檔**：有保管箱、檔也在，`reset` 一律從檔裡刪掉那段（不管開關）。關著時 `set_adapter` 給 loop 一個只會刪段的 store
+    （`set_scrubber`，`MemoryStore.forget`：讀、拿掉那段與它引用的卡片結果、寫回，一段不剩＝刪檔）；不讀別的段進記憶體、不寫別的。
+    這樣「關 → `/ai_reset` → 開」不會把忘掉的那段讀回來。
+  - **`/ai_reset` 刪不成就照實說**：存檔是較新版本寫的（frozen）、或當下寫不進去，回覆多一行（`loop.RESET_FROZEN`／`RESET_RETRY`）；寫不進去的排背景再試一次
+    （一輪收尾寫不進去也一樣），那次再失敗就留在 dirty 等下一輪收尾，不會一直重排。平常的回覆字一字不改。`reset()` 照舊回 int，`reset_with_note()` 多回那一行。
+  - **`memory_days` 真的從磁碟清掉**：接上存檔時（啟動、設定頁打開）背景做一次 `sweep`，之後每輪收尾看一下、最多每天一次：每個人的檔拿掉過期的段（全部過期＝刪檔），
+    `.corrupt-` 證據檔與 `agent_memory/_migration_backups/` 裡超過天數的刪掉。`memory_days: 0`＝都不清。資料夾不在＝不排。
+  - `datastore/packdata.py` 的 `RESERVED_DIRS` 補 `agent_memory`、`agent_deferred`、`agent_trace`（工具剛好同名時不當成它的資料夾）。
+  - `RoomAgent.set_memory`／`set_scrubber` 覆寫成什麼都不做（第二道防線）。
+  - 讀檔的時機照實寫：重開後第一次碰到某個人的地方（一輪、按鈕的 `note_card`、`/ai_reset`、常駐助理）就在那條執行緒上解他的檔，約幾十毫秒（一次 scrypt）；寫才一律排開。
+  - 網頁對話紀錄檔重建時段號從 c1 重來：新段一律經「＋新對話」（`/api/chats`），那裡先 `reset` 同號的舊記憶（`_forget_thread`），所以不會接上舊的 `thread:cN`
+    （有測試）；固定的兩段（工具頁、常駐助理）照舊接著用。

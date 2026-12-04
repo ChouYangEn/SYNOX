@@ -343,11 +343,15 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     子輪的證據併回父輪帳本（`Evidence.via`，閘門不看它；派工本身那一筆是 read，不能背書寫入）；子輪用掉的步數算回父輪（整棵樹一個上限）；取消沿 `cancel.link` 往下、
     插話只給根輪、追蹤每一行帶 `parent`。`TurnLimits` 的 `SPENT`（-1）＝已經用完，0 是不限。新的子輪出口記在 `ctx.sub`，不准在子輪裡送字或 `remember`。
 32. **AI 對話記憶存檔**（[adr/0049](adr/0049-agent-memory-store.md)，`agent/memory_store.py`）：`agent.persist_memory`（有 `agent` 區塊而沒寫＝開）**而且有保管箱**
-    才由 `agent.set_adapter` 接上 `MemoryStore`；`AgentLoop.__init__` 永遠 `memory=None`（測試、評測、頻道 AI 不寫檔）。**沒有保管箱＝只在記憶體，絕不寫明文**。
+    才由 `agent.set_adapter` 接上 `MemoryStore`；`AgentLoop.__init__` 永遠 `memory=None`（測試、評測不寫檔），頻道 AI 的 `set_memory` 什麼都不做。**沒有保管箱＝只在記憶體，絕不寫明文**。
     一個人一個檔、那個人自己的金鑰；只存「人話 → 最後回答」（user／assistant、只有字）＋還被引用的卡片結果，**圖、附件內容、引用原文、工具過程不存**。
-    讀記憶的地方先 `_ensure`（懶讀、記憶體裡已有的段優先）；`remember` 只標 dirty（在這個人的一輪裡＝`_close_turn` 寫，一輪以外＝排 `app.tasks` 寫，
-    **不在按鈕／收訊的執行緒上跑 scrypt**）；`reset` 當場寫（`/ai_reset`、＋新對話、被擠掉、徹底刪除之後檔裡沒有那段字）。新的「忘掉」路徑一律經 `reset`。
-    壞檔改名 `.corrupt-<時間>`、太新不讀不寫；任何錯誤都不往外丟。版本 `MEMORY` 鏈（不進 `DATA_FILES`，讀時升級）。
+    讀記憶的地方先 `_ensure`（懶讀、記憶體裡已有的段優先）：**重開後第一次碰到某個人的地方就在那條執行緒上解他的檔**（一輪、按鈕的 `note_card`、
+    `/ai_reset`、常駐助理；約幾十毫秒：每個檔一次 scrypt）。**寫**才排開：`remember` 只標 dirty（在這個人的一輪裡＝`_close_turn` 寫，一輪以外＝排 `app.tasks` 寫，
+    按鈕／收訊的執行緒不跑存檔的 scrypt）；寫不進去＝排背景再試一次、之後留著等下一輪。**忘掉一律經 `reset`**（`/ai_reset`、＋新對話、被擠掉、徹底刪除），
+    當場把檔裡那段刪掉——**存檔關著也一樣**（有保管箱時 `set_scrubber` 接一個只會刪段的 store）；刪不成（較新版本的檔、寫不進去）`/ai_reset` 多一行照實說。
+    `memory_days` 過期：讀寫時裁＋接上時與之後每天一次的背景清理（`sweep`：過期的段、`.corrupt-` 證據檔、這個資料夾的升級前備份）。
+    真的解不開才改名 `.corrupt-<時間>`；鎖忙不改名、下次再讀（讀不到的人不寫）；太新不讀不寫；任何錯誤都不往外丟。卡片結果每人各自最多 `wake.KEEP_RESULTS` 份。
+    版本 `MEMORY` 鏈（不進 `DATA_FILES`，讀時升級）。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；
@@ -470,7 +474,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
 
 - AI 對話記憶（每段對話最近 `llm.history_turns`＝6 輪）有保管箱時存進 `data/agent_memory/<id>.json.enc`，重開還記得（[adr/0049](adr/0049-agent-memory-store.md)）；
   還沒做的：沒有保管箱（金鑰壞了、換了電腦）時只在記憶體、重開就忘（刻意不寫明文）；頻道 AI 的記憶不存；`agent.memory_days`（30）天沒動的段會丟掉；
-  不做摘要、不做「閒置太久自動開新對話」；網頁看不到記憶內容（要忘用 `/ai_reset` 或刪檔）。重開之後接著問那一條還沒在真機驗過（HumanTestList）。
+  不做摘要、不做「閒置太久自動開新對話」；網頁看不到記憶內容（要忘用 `/ai_reset`，存檔關著也會刪檔裡那段；或刪檔）。網頁對話紀錄檔若重建（段號從 c1 重來），新段一律經「＋新對話」，那裡先忘掉同號的舊記憶，不會接上舊的 `thread:cN`；固定的兩段（工具頁、常駐助理）照舊接著用。重開之後接著問那一條還沒在真機驗過（HumanTestList）。
 - 經 AI 呼叫的 kind=cli 一般指令已改成同步（`api.via_ai`），結果交回 AI。仍然例外：`background: true` 的 cli 指令（AI 只拿到「開始了」，
   結果之後直接送給使用者），以及 python pack 自己丟背景執行緒回覆的指令（同樣的問題，要 pack 自己看 `api.via_ai` 改成同步）。
 - 核准卡（AI 發的）按了之後：結果寫進 AI 記憶、開一輪叫醒 AI（`agent/wake.py`，同一段對話連續最多 3 次）。還沒做的：卡片過期的計時與叫醒（卡過期就是按不動，沒有計時器）；`background: true` 的 cli 指令按 ✅ 之後 AI 只拿到「開始了」；kind=python 的 pack 沒有交結構化結果的介面（AI 拿到的是它送出的字）；kind=mcp 的 `structuredContent` 還沒給 AI（只給 content 的字）。人自己打的指令出的確認卡不叫醒 AI。
