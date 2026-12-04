@@ -730,7 +730,8 @@ class LocalAdapter(ChatAdapter):
         out = {"server": self.server, "base_url": self.root, "model": self.model, "reachable": False,
                "model_found": None, "models": [], "model_size": 0, "max_context": None,
                "loaded_context": None, "loaded": None,
-               "context_size": self.context_size, "capabilities": [], "model_info": {}, "problems": [], "notes": []}
+               "context_size": self.context_size, "capabilities": [], "model_info": {}, "problems": [],
+               "problem_kinds": [], "notes": []}
         warn = url_warning(self.base_url)
         if warn:
             out["notes"].append(warn)
@@ -742,9 +743,10 @@ class LocalAdapter(ChatAdapter):
             else:
                 self._inspect_openai(out)
         except _HTTPProblem as p:
-            out["problems"].append(self._http_text(p))
+            _problem(out, self._http_text(p), http_kind(p.status, p.body))
         except LLMError as e:
-            out["problems"].append(str(e))
+            _problem(out, str(e), str(getattr(e, "kind", "") or ""))
+        _problem(out, None)
         return out
 
     def _inspect_ollama(self, out: dict) -> None:
@@ -760,8 +762,8 @@ class LocalAdapter(ChatAdapter):
         out["model_found"] = found is not None
         if found is None:
             names = "、".join(m["name"] for m in out["models"][:8]) or "（一個都沒有）"
-            out["problems"].append(f"模型 {self.model} 不在這台 Ollama 上：先在終端機跑 `ollama pull {self.model}`"
-                                   f"（已下載的：{names}）。")
+            _problem(out, f"模型 {self.model} 不在這台 Ollama 上：先在終端機跑 `ollama pull {self.model}`"
+                          f"（已下載的：{names}）。", "model_not_found")
             return
         out["model_size"] = int(found.get("size") or 0)
         try:
@@ -804,7 +806,7 @@ class LocalAdapter(ChatAdapter):
         out["model_found"] = found is not None
         if found is None:
             names = "、".join(m["name"] for m in out["models"][:8]) or "（一個都沒有）"
-            out["problems"].append(f"伺服器上沒有模型 {self.model}（有的：{names}）。")
+            _problem(out, f"伺服器上沒有模型 {self.model}（有的：{names}）。", "model_not_found")
             return
         if self.server == "lmstudio":                 # 「模型最多多長」跟「現在載入成多長」是兩件事，分開回報
             self._inspect_lmstudio(out)
@@ -869,9 +871,14 @@ class LocalAdapter(ChatAdapter):
             out["notes"].append(f"context_size={ctx} 偏小：工具一多、對話一長就可能被截斷。")
 
     def probe(self) -> Optional[str]:
-        """唯讀（不載入模型）：None＝模型在、設定合理；否則第一個問題。細節看 inspect()。"""
+        """唯讀（不載入模型）：None＝模型在、設定合理；否則第一個問題（它的錯誤種類放在 probe_kind，例如伺服器沒開＝
+        connection；不知道＝""）。細節看 inspect()。"""
+        self.probe_kind, self.probe_retry_after, self.probe_empty = "", None, False
         report = self.inspect()
-        return report["problems"][0] if report["problems"] else None
+        if not report["problems"]:
+            return None
+        self.probe_kind = (report.get("problem_kinds") or [""])[0] or ""
+        return report["problems"][0]
 
     def smoke_test(self, report: Optional[dict] = None) -> dict:
         """「測一下」的第二步：模型已經載入才真的送一句很短的話。report：剛剛 inspect() 的結果（沒給就自己讀）。
@@ -984,6 +991,16 @@ def _close(resp) -> None:
         resp.close()
     except Exception:
         pass
+
+
+def _problem(out: dict, text: Optional[str], kind: str = "") -> None:
+    """inspect() 記一條問題與它的錯誤種類（problem_kinds 跟 problems 一一對應；直接 append 進 problems 的補 ""）。
+    text=None＝只補齊。"""
+    kinds_ = out.setdefault("problem_kinds", [])
+    kinds_ += [""] * (len(out["problems"]) - len(kinds_))
+    if text is not None:
+        out["problems"].append(text)
+        kinds_.append(kind or "")
 
 
 class _HTTPProblem(Exception):
