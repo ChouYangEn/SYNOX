@@ -1,6 +1,9 @@
 # Changelog
 
-## 未發佈
+## 0.3.0-alpha.5（2026-12-04）
+
+這版重點：AI 可以把事情拆給「小幫手」（子 agent）做、小幫手也能再往下拆（預設關）；重開 SYNOX 之後 AI 還記得剛剛在聊什麼；AI 跑的時候可以有一張不響的狀態卡（預設關）；本地與 LLOP 模型的 context 長度自動判斷。
+怎麼更新：從 0.3.0-alpha.4 來的人用「檢查更新」或 `Update.bat -IncludePrerelease`（這版沒有簽章時加 `-AllowUnsigned`）；更早的版本先照 0.3.0-alpha.4 那一節用 `-FromZip` 換一次。設定、資料、工具都不動。
 
 - **AI 跑的時候，聊天最下面有一張不響的狀態卡（預設關）**：`config.json` 的 `agent` 區塊寫 `"status_card": true` 之後，
   Telegram、Discord 私訊與網頁上 AI 每跑一輪，最下面會出現一張**不響**的小卡，用一句人話寫它現在在做什麼
