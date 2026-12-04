@@ -892,9 +892,13 @@ class Releaser:
 
     def still_failed(self, loop, api, chat_id: int, user, ctx, error) -> None:
         job = self.active.get(ctx.rerun)
-        created = job.created if job is not None else self._clock()
-        payload = {"kind": "again", "job": job, "text": getattr(job, "text", "") or "",
-                   "resume": bool(job is not None and job.done)}
+        if job is None:                           # 找不到那一件（不該發生）：用這一輪記憶裡那句做一件，〔🔁 再試〕照樣能用
+            person = int(getattr(user, "tg_id", 0) or ctx.user_id or 0)
+            job = self.new_job(person=person, key=key_name(ctx.key, person), chat_id=int(chat_id),
+                               channel=str(getattr(api, "channel_name", "") or ""), text=ctx.said or "", mode=AUTO,
+                               kind=aicall.kind_of(error), wait=None, done=[])
+        created = job.created
+        payload = {"kind": "again", "job": job}
         ttl = self.ttl()
         token = self.cards.put(payload, int(getattr(user, "tg_id", 0) or ctx.user_id), ttl)
         api.send_message(chat_id, STILL_FAILED.format(at=clock_text(created), error=error,
