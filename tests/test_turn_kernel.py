@@ -184,7 +184,8 @@ def test_tool_outcomes(make_bot, owner):
 # ── hook 出錯不影響這一輪 ────────────────────────────────────────────
 
 def _run_story(make_bot, owner, with_broken):
-    bot = make_bot([{"tool": "note__add", "args": {"text": "買牛奶"}}, "記好了"])
+    bot = make_bot([{"tool": "note__add", "args": {"text": "買牛奶"}}, "記好了"],
+                   raw={"agent": {"persist_memory": False}})  # 同一個資料夾 build 兩次：記憶存檔（ADR 0049）關掉，兩次都從空的記憶開始
     loop = bot.app.extras["synox_agent"]
     if with_broken:
         loop.add_hook(Broken())
@@ -459,7 +460,8 @@ def test_odd_model_and_tool_info_do_not_crash(make_bot, owner, monkeypatch):
     from synox.agent import loop as loop_mod
 
     def story(broken):
-        bot, loop, rec, user = _setup(make_bot, owner, [{"tool": "note__add", "args": {"text": "一"}}, "記好了"])
+        bot, loop, rec, user = _setup(make_bot, owner, [{"tool": "note__add", "args": {"text": "一"}}, "記好了"],
+                                      raw={"agent": {"persist_memory": False}})  # 同一個資料夾 build 兩次：記憶存檔（ADR 0049）關掉，兩次都從空的記憶開始
         if broken:
             def boom(*a, **k):
                 raise TypeError("怪的值")

@@ -144,7 +144,7 @@ def test_on_by_default_registers_the_pieces(make_bot, owner):
 def test_single_message_is_the_same_on_and_off(make_bot, owner, script):
     """只有一句話的輪：開著跟關著送出的、記憶記的一字不差（新路徑只在第二句來的時候走）。"""
     def run(agent):
-        bot = make_bot(list(script), raw={"agent": agent})
+        bot = make_bot(list(script), raw={"agent": {**agent, "persist_memory": False}})  # 同一個資料夾 build 兩次：記憶存檔（ADR 0049）關掉，兩次都從空的記憶開始
         loop = bot.app.extras["synox_agent"]
         loop.run_turn(bot.api, owner, bot.app.users.get_or_create(owner), "幫我做一件事")
         return ([(m.chat_id, m.text, bool(m.reply_markup)) for m in bot.api.sent], mem(loop, owner))
