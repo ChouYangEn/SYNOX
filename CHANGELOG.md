@@ -1,10 +1,15 @@
 # Changelog
 
-## 未發佈（ntu_easy_llm 0.6.0a3）
+## 0.3.0-alpha.1（2026-12-04）
 
-怎麼更新：照舊更新 SYNOX；啟動時會自動把 `.venv` 的 ntu_easy_llm 補到 0.6.0a3（或手動 `.venv\Scripts\python.exe -m synox deps sync`）。
+這版重點：AI 在做事的時候可以**補一句**、也可以**叫它停**（`/ai_stop` 或整句「停／算了」）；AI 每一輪有只記結構的追蹤檔；
+AI 助理換上新的一輪核心（ADR 0048），之後的子 agent、失敗自動重跑、記憶存檔、狀態卡都接在它上面（設計在 ADR 0049–0053，還沒做）。
+怎麼更新：從 0.2.2-alpha.4 來的人照舊更新（這版是預覽版：`Update.bat -IncludePrerelease`；沒有簽章時加 `-AllowUnsigned`，或 `Update.bat -FromZip <ZIP> -AllowUnsigned`）。
+啟動時會自動把 `.venv` 的 ntu_easy_llm 補到 0.6.0a4（或手動 `.venv\Scripts\python.exe -m synox deps sync`）。設定、資料、工具都不動。
 
-- 選用套件組 `llm`、`llop` 改指 ntu_easy_llm **0.6.0a3**（之前 0.6.0a2）。LLOP 的 SDK 版本不變（0.3.0a3）；SYNOX 用到的介面沒有改名或拿掉。
+### AI 助理、LLM 來源與介面
+
+- 選用套件組 `llm`、`llop` 改指 ntu_easy_llm **0.6.0a4**（之前 0.6.0a2；中間的 0.6.0a3 沒有單獨發版）。LLOP 的 SDK 版本不變（0.3.0a3）；SYNOX 用到的介面沒有改名或拿掉。
 - 設定 → AI 的「訂閱登入」來源（Claude／GitHub Copilot／ChatGPT）在這台還不能用時，原因只顯示一句中文；
   0.6.0a3 改了提示的寫法，之前會中英文連在一起。
 - **LLOP 0.4**：LLOP 沒有帳號了，key 由服務提供者在他的管理頁建好、給你「API 連結＋key」。設定 → AI 的「LLOP 設定檔」說明與安裝教學「接 LLOP」改成新的做法：明文 `llmop client add-plain`；加密先 `llmop client prepare`（把公鑰給服務提供者），拿到 key 後 `llmop client add`。舊的 `llmop client enroll`（帳號密碼）不能用了；舊帳號底下的 key 不會延續，要請服務提供者重新建。
@@ -42,6 +47,7 @@
   假 DOM 的測試看不出來（它的 `children` 是陣列）：`tests/js/test_apps.js` 多一條，把那一列換成跟瀏覽器一樣的 HTMLCollection。
 - 正式版 `0.2.1-beta.2` 沒有這個問題，但它沒有 0.2.2-alpha.1 的「打開」修正（主機台 CSP 的 `form-action` 擋掉轉到 `127.0.0.2` 的那一步，
   新分頁空白）；兩個版本各壞一半，要等下一個正式版才兩個都好。
+
 
 ## 0.2.2-alpha.4（2026-11-23）
 
