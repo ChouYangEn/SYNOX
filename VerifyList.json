@@ -3,6 +3,30 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "context-window-detect-learn",
+      "what": "本地與 LLOP 來源一次能讀多長：偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、猜值、從錯誤學、縮小只重送一次、人話不露參數名、只在知道上限時夾回覆上限（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_context_window.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "context-window-local-ollama-auto",
+      "what": "kind=local：Ollama 模型載入後重問長度、沒填長度時依記憶體自動選 num_ctx（只選建議等級）、llama.cpp /props、讀不到用猜值（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_local_llm.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "context-window-router-toolpick",
+      "what": "備援取成員裡最小的長度；長度 ≤ 16384 時即使不是弱來源工具也限 12（ADR 0055）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_router.py", "tests/test_toolpick.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pending", "last_run": null, "last_result": null
+    },
+    {
       "id": "deferred-probe-no-loss",
       "what": "AI 延後工作：探測不丟資料（ADR 0053 文末）——要修的錯暫停、句子全留、每人每次暫停通知一次、每小時再探、換來源立刻探；看不懂的連 3 次才暫停；本地伺服器沒開（connection）只退避；ask 卡過期那件仍在 /ai_retry_list 並可〔▶ 現在做〕；notify 送到才刪；找不到送去哪裡就留著；重跑又失敗留成 ask 並算一次探測失敗；重開 ASKED 改回等；過期與權限收回附原句；tick 不呼叫 store.clear；LocalAdapter.probe 保留 probe_kind",
       "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_local_llm.py"],

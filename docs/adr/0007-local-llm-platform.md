@@ -110,3 +110,14 @@ SYNOX 的 context 預算也照 `llm.context_size` 算，跟 LM Studio 實際載�
 API 依據：LM Studio 官方文件 REST `POST /api/v1/models/load`（`model`、`context_length`）、`GET /api/v1/models`
 （`max_context_length`＝模型層級上限、`loaded_instances[].config.context_length`＝實例載入的長度）、CLI
 `lms load <model_key> --context-length N`／`lms unload <model_key>`。沒有在真機上測過（只有假的 LM Studio）。
+
+### 2026-12-04：`context_size = 0` 改成 SYNOX 自動選（[ADR 0055](0055-context-window-auto.md)）
+
+以前 `context_size = 0`＝「用伺服器預設」：Ollama 不帶 `num_ctx`，多半是 4096，SYNOX 的提示加工具說明一超過就被**靜默截掉最前面**。
+現在 Ollama 沒填時，SYNOX 唯讀 `inspect()`＋量這台的可用記憶體，用 `local_advice.auto_ollama_ctx` 選一個：推薦值夾在 8192～16384
+（與模型本身的上限）、只選「建議」等級（估計 ≤ 可用記憶體的 60%）；量不到記憶體＝8192；連 8192 都不夠＝不送（照舊用 Ollama 的預設）；
+inspect 失敗＝這次不送、30 秒後再試。選定後每次都送、agent 的預算也用同一個值（`LocalAdapter.num_ctx()`）。
+代價：Ollama 會用新的長度重新載入模型、多吃記憶體（記憶體估算擋著）。有填 `context_size` 照填的；LM Studio／vLLM／其他照舊由伺服器決定，
+SYNOX 改用唯讀偵測（`detect_context()`：LM Studio 載入的長度、vLLM `max_model_len`、llama.cpp `/props`），讀不到用猜值（LM Studio
+沒載入 4096、其他 8192），`server_context()` 不再回 None。Ollama 問 `/api/ps` 也不再「只問一次」：模型還沒載入就 30 秒後再問。
+設定頁、doctor、init、CLI 說明裡的「0＝伺服器預設」改寫成「0＝自動」。
