@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import defaultdict
@@ -116,6 +117,10 @@ FORGED_INPUT = ("⚠️ 這句話裡有像 SYNOX 內部分隔符的字（⟦SYNO
 CRASH_TEXT = "⚠️ AI 出錯了（程式內部的錯誤，細節記在紀錄檔裡）。可以再說一次；一直這樣，請看設定頁的 AI 來源或回報問題。"
 VISION_CRASH = "⚠️ 看圖模型沒有回應：出錯了（細節記在紀錄檔裡）"
 EXPIRED_NOTE = "確認卡過期了，沒有執行：{shown}（使用者沒有在時限內按；還要做的話，請他再說一次）"
+RESET_FROZEN = ("（存檔裡的這段還沒刪掉：那個檔是比較新版本的 SYNOX 寫的，這一版不改它。"
+                "換回新版再忘一次，或刪掉 data/agent_memory/ 裡你的檔。）")
+RESET_RETRY = "（存檔裡的這段還沒刪掉：現在寫不進去，稍後會在背景再試一次；一直這樣請看紀錄檔。）"
+SWEEP_EVERY = 86400                  # 記憶存檔的過期清理最多每天一次（docs/adr/0049）
 ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
@@ -297,6 +302,11 @@ class AgentLoop:
         self._saving: set = set()                        # 已經排了背景寫的人（同一個人併成一次）
         self._mem_guard = threading.Lock()               # 管上面三個與 _mem_locks
         self._mem_locks: Dict[int, threading.Lock] = {}  # 每個人一把：讀檔與寫檔不交錯
+        self._scrub = None                               # 存檔關著但有保管箱：reset 用它從檔裡刪那段（set_scrubber）
+        self._swept_at = 0.0                             # 上次過期清理的時間
+        self._sweeping = False
+        self._busy: set = set()                          # 檔讀不到（別的程序在升級）的人：之後讀到時接在後面
+        self._card_owner: Dict[str, object] = {}         # 卡片結果記號 → 屬於誰（每人各自的上限，_cap_cards）
         # 輪中插話與中斷（docs/adr/0051）：只在這裡讀一次（set_adapter 不改它；換值要重開），頻道 AI 永遠關。
         # 關＝每段對話一把 threading.Lock（照舊）；開＝每段對話一條先進先出的佇列（TurnLane）＋插話的 hook。
         self.steering: bool = steer_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
@@ -342,13 +352,21 @@ class AgentLoop:
     # self.memory 是 None（沒有保管箱、關掉、測試與評測自己建的 loop、頻道 AI）＝下面每一個都什麼都不做。
 
     def set_memory(self, store: Optional[memory_mod.MemoryStore]) -> None:
-        """接上（或拿掉）存檔。換了＝之後碰到的人重新讀檔（記憶體裡已經有的段以記憶體為準）；拿掉＝檔不刪、只是不再讀寫。"""
+        """接上（或拿掉）存檔。換了＝之後碰到的人重新讀檔（記憶體裡已經有的段以記憶體為準）；拿掉＝檔不刪、只是不再讀寫
+        （`/ai_reset` 還是會從檔裡刪掉那段，見 set_scrubber）。新接上＝背景做一次過期清理。"""
         with self._mem_guard:
             if store is self.memory:
                 return
             self.memory = store
             self._loaded.clear()
             self._dirty.clear()
+            self._busy.clear()
+        if store is not None:
+            self._sweep_soon(force=True)
+
+    def set_scrubber(self, store: Optional[memory_mod.MemoryStore]) -> None:
+        """記憶存檔關著、但有保管箱：忘掉（reset）時用它從檔裡刪掉那段（不讀別的、不寫別的）。開著時不用它。"""
+        self._scrub = store
 
     def _mem_lock(self, person: int) -> threading.Lock:
         with self._mem_guard:
@@ -358,7 +376,8 @@ class AgentLoop:
             return lock
 
     def _ensure(self, key=None, *, person: Optional[int] = None) -> None:
-        """第一次碰到某個人的記憶：讀他的檔、合併進記憶體（記憶體裡已經有的段以記憶體為準：同一次執行剛記的比檔新）。"""
+        """第一次碰到某個人的記憶：讀他的檔、合併進記憶體（記憶體裡已經有的段以記憶體為準：同一次執行剛記的比檔新）。
+        檔現在讀不到（別的程序在升級）＝這次不算讀過，下次再讀（也不會寫，免得蓋掉檔裡的段）。不往外丟。"""
         store = self.memory
         if store is None:
             return
@@ -366,20 +385,44 @@ class AgentLoop:
             person = memory_mod.person_of(key)
         if person is None or person <= 0 or person in self._loaded:
             return
-        with self._mem_lock(person):
-            if person in self._loaded or self.memory is not store:
-                return
-            history, touched, cards = store.load(person)
-            for k, messages in history.items():
-                if self.history.get(k):
-                    continue
-                self.history[k] = messages
-                self._touched[k] = touched.get(k, 0.0)
-            for token, result in cards.items():
-                self._card_results.setdefault(token, result)
-            while len(self._card_results) > wake_mod.KEEP_RESULTS:
-                self._card_results.pop(next(iter(self._card_results)))
-            self._loaded.add(person)
+        try:
+            with self._mem_lock(person):
+                if person in self._loaded or self.memory is not store:
+                    return
+                status, history, touched, cards = store.load_status(person)
+                if status == memory_mod.BUSY:
+                    with self._mem_guard:
+                        self._busy.add(person)
+                    return
+                with self._mem_guard:
+                    late = person in self._busy           # 之前讀不到、這段時間記的接在檔裡的後面（不是同一份的重複）
+                    self._busy.discard(person)
+                    keep = 2 * self.history_turns
+                    for k, messages in history.items():
+                        mine = self.history.get(k)
+                        if mine and late:
+                            joined = list(messages) + list(mine)
+                            self.history[k] = joined[len(joined) - keep:] if keep and len(joined) > keep else joined
+                            continue
+                        if mine:
+                            continue
+                        self.history[k] = messages
+                        self._touched[k] = touched.get(k, 0.0)
+                    for token, result in cards.items():
+                        if token not in self._card_results:
+                            self._card_results[token] = result
+                            self._card_owner[token] = person
+                    self._cap_cards(person)
+                    self._loaded.add(person)
+        except Exception:
+            logging.exception("[AGENT] could not merge the saved AI memory (kept what is in memory)")
+
+    def _cap_cards(self, owner) -> None:
+        """卡片結果每個人各自最多 wake.KEEP_RESULTS 份（丟那個人最舊的）：讀進 A 的舊結果不會擠掉 B 的。"""
+        mine = [t for t in list(self._card_results) if self._card_owner.get(t) == owner]
+        for token in mine[:max(0, len(mine) - wake_mod.KEEP_RESULTS)]:
+            self._card_results.pop(token, None)
+            self._card_owner.pop(token, None)
 
     def _mark(self, key) -> None:
         """這份記憶改了：這個人要寫檔。在這個人的一輪裡＝收尾時寫（_close_turn）；一輪以外（核准卡的按鈕、叫停、
@@ -396,7 +439,16 @@ class AgentLoop:
             return
         self._save_soon(person)
 
+    def _later(self, fn, name: str = "agent-memory") -> bool:
+        try:
+            self.app.tasks.run(fn, name=name)
+            return True
+        except Exception:
+            logging.exception("[AGENT] could not schedule an AI memory job (it is retried after the next turn)")
+            return False
+
     def _save_soon(self, person: int) -> None:
+        """排到背景寫一次（同一個人已經排了就不再排）。背景那次再失敗＝留在 _dirty，下一輪收尾再寫（不會一直重排）。"""
         with self._mem_guard:
             if person in self._saving:
                 return
@@ -406,15 +458,12 @@ class AgentLoop:
             with self._mem_guard:
                 self._saving.discard(person)
             self._flush(person)
-        try:
-            self.app.tasks.run(job, name="agent-memory")
-        except Exception:
+        if not self._later(job):
             with self._mem_guard:
                 self._saving.discard(person)
-            logging.exception("[AGENT] could not schedule the AI memory save (it is written after the next turn)")
 
     def _flush(self, person: int) -> bool:
-        """把這個人的記憶寫進檔（讀過檔才寫：不然會蓋掉檔裡還沒讀進來的段）。寫失敗＝留在 _dirty，下次再寫。不往外丟。"""
+        """把這個人的記憶寫進檔（讀過檔才寫：不然會蓋掉檔裡還沒讀進來的段）。寫失敗＝留在 _dirty。不往外丟。"""
         store = self.memory
         if store is None:
             return False
@@ -435,12 +484,77 @@ class AgentLoop:
             return False
 
     def _flush_turn(self, ctx) -> None:
-        """一輪收尾：這一輪的人記憶改了就當場寫（一輪在背景執行緒，可以等 scrypt）。子輪不寫（根輪收尾時一起寫）。"""
+        """一輪收尾：這一輪的人記憶改了就當場寫（一輪在背景執行緒，可以等 scrypt）；寫不進去＝排背景再試一次。
+        子輪不寫（根輪收尾時一起寫）。順便看要不要做每天一次的過期清理。"""
         if self.memory is None or ctx is None or getattr(ctx, "parent", None) is not None:
             return
         person = memory_mod.person_of(ctx.key)
         if person is not None and person in self._dirty:
-            self._flush(person)
+            store = self.memory
+            if not self._flush(person) and store is not None and not store.frozen(person):
+                self._save_soon(person)
+        self._sweep_soon()
+
+    def _sweep_soon(self, force: bool = False) -> None:
+        """過期清理（memory_days）：接上存檔時一次、之後最多每天一次，排到背景；資料夾不在＝不排。"""
+        store = self.memory
+        if store is None or not store.days:
+            return
+        now = time.time()
+        with self._mem_guard:
+            if self._sweeping or (not force and now - self._swept_at < SWEEP_EVERY):
+                return
+            self._swept_at = now
+            if not os.path.isdir(store.folder):
+                return
+            self._sweeping = True
+
+        def job():
+            try:
+                store.sweep(self._mem_lock)
+            except Exception:
+                logging.exception("[AGENT] AI memory sweep failed (ignored)")
+            finally:
+                with self._mem_guard:
+                    self._sweeping = False
+        if not self._later(job, "agent-memory-sweep"):
+            with self._mem_guard:
+                self._sweeping = False
+
+    def _forget_saved(self, key, changed: bool) -> str:
+        """reset 之後：檔裡的那段也拿掉。回給人看的一句（空字串＝沒事）。存檔開著＝把記憶體寫回去；
+        關著但有保管箱＝用 scrubber 從檔裡刪那段（不管開關，檔在就刪）。寫不進去＝排背景再試一次並照實說。"""
+        person = memory_mod.person_of(key)
+        if person is None:
+            return ""
+        store = self.memory
+        if store is not None:
+            if not changed and person not in self._dirty and person in self._loaded:
+                return ""
+            if self._flush(person):
+                return ""
+            if store.frozen(person):
+                return RESET_FROZEN
+            self._save_soon(person)
+            return RESET_RETRY
+        scrub = getattr(self, "_scrub", None)
+        if scrub is None:
+            return ""
+        try:
+            name = memory_mod.key_name(key, person)
+        except (ValueError, TypeError):
+            return ""
+
+        def scrub_once() -> str:
+            with self._mem_lock(person):
+                return scrub.forget(person, name)
+        status = scrub_once()
+        if status == memory_mod.OK:
+            return ""
+        if status == memory_mod.FROZEN:
+            return RESET_FROZEN
+        self._later(scrub_once)
+        return RESET_RETRY
 
     def offer_fallback(self, api, chat_id: int, user, error, text: Optional[str], *, later=None) -> None:
         """備援的「先問我」（docs/adr/0046）：出按鈕卡（agent/fallback_card.py）。text＝這一輪還沒做任何事、
@@ -476,8 +590,9 @@ class AgentLoop:
             import secrets as _secrets
             token = _secrets.token_hex(8)
             self._card_results[token] = outcome.result
-            while len(self._card_results) > wake_mod.KEEP_RESULTS:
-                self._card_results.pop(next(iter(self._card_results)))
+            owner = memory_mod.person_of(self.memory_key(chat_id, user, thread))
+            self._card_owner[token] = owner
+            self._cap_cards(owner)                         # 每個人各自最多 KEEP_RESULTS 份（docs/adr/0049）
         self.remember(chat_id, wake_mod.NOTE_SAID, wake_mod.note_text(outcome, token), user, thread)
 
     def note_expired(self, payload: dict, user) -> None:
@@ -525,7 +640,11 @@ class AgentLoop:
         return out
 
     def reset(self, chat_id: int, user=None, thread=None) -> int:
-        """忘掉這一份記憶（/ai_reset、網頁「＋新對話」、徹底刪除、被擠掉的段）。回忘掉了幾則訊息。
+        return self.reset_with_note(chat_id, user, thread)[0]
+
+    def reset_with_note(self, chat_id: int, user=None, thread=None) -> Tuple[int, str]:
+        """reset，另外回一句給人看的話：存檔裡的那段沒刪成（較新版本的檔、寫不進去）時照實說；沒事＝""。
+        忘掉這一份記憶（/ai_reset、網頁「＋新對話」、徹底刪除、被擠掉的段）。回忘掉了幾則訊息。
         連同「最後寫入的時間」「連續叫醒幾次」、那份記憶裡的卡片結果一起拿掉：同一個鍵之後再用就是乾淨的起點。
         鎖：沒人拿著才拿掉（有一輪正拿著就留著；docs/adr/0054）。"""
         key = self.memory_key(chat_id, user, thread)
@@ -535,10 +654,8 @@ class AgentLoop:
         gone = self.history.pop(key, [])
         self._forget_card_results(gone)
         self._drop_lock(key)
-        person = memory_mod.person_of(key) if self.memory is not None else None
-        if person is not None and (gone or person in self._dirty):
-            self._flush(person)                           # 當場寫：之後檔裡沒有那一段的字、也沒有它引用的卡片結果
-        return len(gone)
+        note = self._forget_saved(key, bool(gone))     # 當場寫：之後檔裡沒有那一段的字、也沒有它引用的卡片結果
+        return len(gone), note
 
     def _forget_card_results(self, messages: List[Message]) -> None:
         """忘掉的那份記憶裡的卡片結果記號（wake.mark）：對應的結果一起拿掉。記號一張卡一個，只在一份記憶裡。"""
@@ -547,6 +664,7 @@ class AgentLoop:
         for m in messages or ():
             for token in wake_mod.MARK_RE.findall(m.content or ""):
                 self._card_results.pop(token, None)
+                self._card_owner.pop(token, None)
 
     @contextmanager
     def _key_lock(self, key):

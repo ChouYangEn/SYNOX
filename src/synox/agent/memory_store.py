@@ -9,7 +9,10 @@ AI 對話記憶存檔（docs/adr/0049）：重開 SYNOX 之後 AI 還記得上�
 - 每段的鍵在檔裡寫成名字：私訊＝`dm`；網頁的一段＝`thread:<段>`；群組＝`chat:<群組 id>`。頻道 AI（負號 id、很多人共用）不存。
 - 裁切：讀與寫都照 `history_turns`（每段最多幾輪）、`days`（多少天沒動的段丟掉；0＝不丟）、`MAX_KEYS`（一個人最多幾段，丟最久沒動的）。
 - 版本：`MEMORY` 鏈（ADR 0044）；讀的時候 `upgrade_file(..., VaultCodec(那個人的保管箱))`，寫的一律是目前格式。
-  太新的檔＝這個人這次執行不讀也不寫（frozen）；解不開／不是 JSON／形狀不對＝改名 `.corrupt-<時間>` 留證據、從空的開始。
+  太新的檔＝這個人這次執行不讀也不寫（frozen）；真的解不開／不是 JSON／形狀不對＝改名 `.corrupt-<時間>` 留證據、從空的開始；
+  別的程序正拿著升級的鎖（或升級步驟出錯）＝不改名、這次不讀，下次再讀（BUSY）。
+- 不經記憶體改檔：`forget`（忘掉一段；存檔關著時 `/ai_reset` 也用它）、`prune`／`sweep`（memory_days 過期清理，
+  連同 `.corrupt-` 證據檔與這個資料夾的升級前備份）。
   **任何錯誤都不往外丟**：存檔只是讓重開還記得，絕不讓一輪壞掉、絕不讓 SYNOX 起不來。
 - 不放進 `datastore/core.py` 的 `DATA_FILES`：每個人用自己的金鑰，啟動時的整批升級拿不到；改在讀的時候升（同一個 `upgrade_file`）。
 """
@@ -25,8 +28,11 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from synox.agent import wake as wake_mod
 from synox.config import AGENT_MEMORY_DAYS_MAX, AGENT_MEMORY_DEFAULTS
-from synox.datastore.migrate import FAILED, TOO_NEW, Chain, VaultCodec, upgrade_file
-from synox.datastore.versioned import atomic_write_bytes
+from synox.datastore.migrate import CURRENT, FAILED, PLANNED, TOO_NEW, UPGRADED, Chain, VaultCodec, \
+    inspect_file, upgrade_file
+from synox.datastore.migrate import MISSING as MIGRATE_MISSING
+from synox.datastore.versioned import BACKUP_DIR, atomic_write_bytes
+from synox.vault.vault import SUFFIX
 from synox.llm.base import ASSISTANT, USER, Message
 
 FOLDER = "agent_memory"
@@ -36,6 +42,9 @@ DAYS_MAX = AGENT_MEMORY_DAYS_MAX
 DM = "dm"
 THREAD = "thread:"
 CHAT = "chat:"
+CORRUPT_MARK = ".corrupt-"
+# MemoryStore.read／forget 的狀態
+MISSING, OK, FROZEN, CORRUPT, BUSY = "missing", "ok", "frozen", "corrupt", "busy"
 
 MEMORY = Chain("agent_memory", current=1, title="AI 對話記憶 agent_memory")
 
@@ -184,46 +193,80 @@ class MemoryStore:
         logging.warning("[AGENT] AI memory file %s could not be read (%s); starting with an empty memory",
                         os.path.basename(path), why)
 
-    def load(self, person: int) -> Tuple[Dict[object, List[Message]], Dict[object, float], Dict[str, str]]:
-        """(每段的訊息, 每段最後寫入的時間, 卡片結果)。沒有檔＝三個空的。壞檔＝改名、記 log、三個空的。
-        太新＝記 log、三個空的，而且這個人這次執行不寫（frozen）。讀完照 history_turns、days、MAX_KEYS 裁。"""
-        empty: Tuple[Dict[object, List[Message]], Dict[object, float], Dict[str, str]] = ({}, {}, {})
+    def read(self, person: int) -> Tuple[str, Optional[dict]]:
+        """這個人的檔（已經升到目前版本、解開的 JSON）。回 (狀態, 內容)：
+        MISSING＝沒有檔；OK；FROZEN＝較新版本寫的（之後不讀不寫）；CORRUPT＝真的解不開或格式不對（已改名 .corrupt-<時間>）；
+        BUSY＝別的程序正拿著升級的鎖、或升級步驟出錯（檔原封不動、不改名，下次再讀）。不往外丟。"""
+        person = int(person)
+        if not self.enabled:
+            return MISSING, None
+        if self.frozen(person):
+            return FROZEN, None
+        path = self.path(person)
+        if not os.path.exists(path):
+            return MISSING, None
+        vault = self._user_vault(person)
+        codec = VaultCodec(vault)
         try:
-            person = int(person)
-            if not self.enabled or self.frozen(person):
-                return empty
-            path = self.path(person)
-            if not os.path.exists(path):
-                return empty
-            vault = self._user_vault(person)
+            seen = inspect_file(path, MEMORY, codec)       # 只看不改、不拿鎖：解不開／不是 JSON／太新
+        except Exception as e:                              # 解得開但不是 JSON（VaultCodec 只把 VaultError 轉成 DataError）
+            self._corrupt(path, type(e).__name__)
+            return CORRUPT, None
+        if seen.action == MIGRATE_MISSING:
+            return MISSING, None
+        if seen.action == TOO_NEW:
+            self._freeze(person)
+            logging.warning("[AGENT] AI memory of %s is from a newer SYNOX: not read, not written", person)
+            return FROZEN, None
+        if seen.action == FAILED:
+            self._corrupt(path, "unreadable")
+            return CORRUPT, None
+        if seen.action == PLANNED:                          # 舊版：升級（有備份、有鎖）
             try:
-                out = upgrade_file(path, MEMORY, VaultCodec(vault))
-            except Exception as e:                      # 解得開但不是 JSON 之類（VaultCodec 只把 VaultError 轉成 DataError）
-                self._corrupt(path, type(e).__name__)
-                return empty
+                out = upgrade_file(path, MEMORY, codec)
+            except Exception as e:
+                logging.warning("[AGENT] AI memory of %s could not be upgraded now (%s); will try again later",
+                                person, type(e).__name__)
+                return BUSY, None
             if out.action == TOO_NEW:
                 self._freeze(person)
-                logging.warning("[AGENT] AI memory of %s is from a newer SYNOX: not read, not written", person)
-                return empty
-            if out.action == FAILED:
-                self._corrupt(path, "unreadable")
-                return empty
-            try:
-                with open(path, "rb") as f:
-                    data = vault.decrypt(f.read(), where=os.path.basename(path))
-                if not isinstance(data, dict) or not isinstance(data.get("keys"), dict):
-                    raise ValueError("not a memory file")
-                if data.get("person") is not None and int(data.get("person")) != person:
-                    raise ValueError("person does not match the file name")
-                if not isinstance(data.get("card_results", {}), dict):
-                    raise ValueError("card_results is not an object")
-            except Exception as e:
-                self._corrupt(path, type(e).__name__)
-                return empty
-            return self._trim_loaded(person, data)
+                return FROZEN, None
+            if out.action not in (UPGRADED, CURRENT):       # 鎖忙（BusyError）或步驟出錯：檔不動、不改名
+                logging.warning("[AGENT] AI memory of %s could not be upgraded now; will try again later", person)
+                return BUSY, None
+        try:
+            with open(path, "rb") as f:
+                data = vault.decrypt(f.read(), where=os.path.basename(path))
+            if not isinstance(data, dict) or not isinstance(data.get("keys"), dict):
+                raise ValueError("not a memory file")
+            if data.get("person") is not None and int(data.get("person")) != person:
+                raise ValueError("person does not match the file name")
+            if not isinstance(data.get("card_results", {}), dict):
+                raise ValueError("card_results is not an object")
+        except FileNotFoundError:
+            return MISSING, None
+        except Exception as e:
+            self._corrupt(path, type(e).__name__)
+            return CORRUPT, None
+        data.setdefault("card_results", {})
+        return OK, data
+
+    def load_status(self, person: int):
+        """(狀態, 每段的訊息, 每段最後寫入的時間, 卡片結果)。狀態見 read；不是 OK 時三個都是空的。讀完照 history_turns、days、MAX_KEYS 裁。"""
+        try:
+            status, data = self.read(person)
+            if status != OK:
+                return status, {}, {}, {}
+            history, touched, cards = self._trim_loaded(int(person), data)
+            return OK, history, touched, cards
         except Exception:
-            logging.exception("[AGENT] could not load the AI memory (starting empty)")
-            return empty
+            logging.exception("[AGENT] could not load the AI memory (will try again later)")
+            return BUSY, {}, {}, {}
+
+    def load(self, person: int) -> Tuple[Dict[object, List[Message]], Dict[object, float], Dict[str, str]]:
+        """(每段的訊息, 每段最後寫入的時間, 卡片結果)。沒有檔、壞檔（改名）、太新（frozen）、讀不到＝三個空的。"""
+        _status, history, touched, cards = self.load_status(person)
+        return history, touched, cards
 
     def _trim_loaded(self, person: int, data: dict):
         history: Dict[object, List[Message]] = {}
@@ -304,6 +347,110 @@ class MemoryStore:
             logging.exception("[AGENT] could not save the AI memory (kept in memory)")
             return False
 
+    # ── 不經記憶體改檔：忘掉一段、過期清理（docs/adr/0049 實作備註）──────────────
+    # 呼叫端（AgentLoop）拿著這個人的鎖；記憶存檔關著時 /ai_reset 也走 forget（檔在就一定刪掉那段）。
+
+    def _rewrite(self, person: int, data: dict) -> None:
+        """改過的內容寫回（只留還被引用的卡片結果）；一段都不剩＝刪檔。"""
+        keys = data.get("keys") or {}
+        used = set()
+        for row in keys.values():
+            for m in (row.get("messages") if isinstance(row, dict) else None) or ():
+                if isinstance(m, dict) and isinstance(m.get("content"), str):
+                    used.update(wake_mod.MARK_RE.findall(m["content"]))
+        data["card_results"] = {t: v for t, v in (data.get("card_results") or {}).items() if t in used}
+        path = self.path(person)
+        if not keys:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        atomic_write_bytes(path, self._user_vault(person).encrypt(MEMORY.upgrade_data(data)))
+
+    def forget(self, person: int, name: str) -> str:
+        """從檔裡拿掉一段（名字見 key_name）。回 OK（拿掉了，或本來就沒有／沒有檔）、FROZEN（較新版本的檔，不動）、
+        FAILED（現在讀不到或寫不進去，稍後再試）。不往外丟。"""
+        try:
+            person = int(person)
+            status, data = self.read(person)
+            if status in (MISSING, CORRUPT):
+                return OK
+            if status == FROZEN:
+                return FROZEN
+            if status != OK:
+                return FAILED
+            if name not in data["keys"]:
+                return OK
+            del data["keys"][name]
+            self._rewrite(person, data)
+            return OK
+        except Exception:
+            logging.exception("[AGENT] could not remove a segment from the AI memory file")
+            return FAILED
+
+    def prune(self, person: int) -> bool:
+        """過期清理：檔裡超過 days 天沒動的段拿掉（全部過期＝刪檔）。days＝0＝不清。回有沒有改檔。"""
+        if not self.days:
+            return False
+        try:
+            person = int(person)
+            status, data = self.read(person)
+            if status != OK:
+                return False
+            cut = self._clock() - self.days * 86400
+            old = []
+            for name, row in data["keys"].items():
+                try:
+                    at = float(row.get("touched") or 0.0) if isinstance(row, dict) else 0.0
+                except (TypeError, ValueError):
+                    at = 0.0
+                if at < cut:
+                    old.append(name)
+            if not old:
+                return False
+            for name in old:
+                del data["keys"][name]
+            self._rewrite(person, data)
+            return True
+        except Exception:
+            logging.exception("[AGENT] could not prune the AI memory file")
+            return False
+
+    def sweep(self, lock_for: Callable[[int], object]) -> int:
+        """整個資料夾的過期清理（啟動時、之後每天一次，在背景）：每個人的檔照 days 拿掉過期的段；
+        壞檔留下的證據（.corrupt-<時間>）與這個資料夾的升級前備份（_migration_backups）超過 days 天的刪掉。回改了幾個人的檔。"""
+        if not self.days or not os.path.isdir(self.folder):
+            return 0
+        cut = self._clock() - self.days * 86400
+        changed = 0
+        try:
+            names = os.listdir(self.folder)
+        except OSError:
+            return 0
+        for name in names:
+            path = os.path.join(self.folder, name)
+            base = name[:-len(SUFFIX)] if name.endswith(SUFFIX) else ""
+            if base.isdigit():
+                person = int(base)
+                with lock_for(person):
+                    changed += 1 if self.prune(person) else 0
+            elif CORRUPT_MARK in name:
+                _remove_if_older(path, cut)
+        backups = os.path.join(self.folder, BACKUP_DIR)
+        try:
+            for name in os.listdir(backups):
+                _remove_if_older(os.path.join(backups, name), cut)
+        except OSError:
+            pass
+        return changed
+
+
+def _remove_if_older(path: str, cut: float) -> None:
+    try:
+        if os.path.isfile(path) and os.path.getmtime(path) < cut:
+            os.remove(path)
+    except OSError:
+        pass
+
 
 def days_of(agent) -> int:
     """config 的 agent.memory_days（沒寫或寫錯＝預設 30；0＝不丟）。"""
@@ -320,5 +467,5 @@ def enabled(agent) -> bool:
     return agent.get("persist_memory", AGENT_MEMORY_DEFAULTS["persist_memory"]) is True
 
 
-__all__ = ["FOLDER", "MAX_KEYS", "MEMORY", "MemoryStore", "clean_messages", "days_of", "enabled", "key_name", "key_of",
+__all__ = ["BUSY", "CORRUPT", "FOLDER", "FROZEN", "MAX_KEYS", "MEMORY", "MISSING", "MemoryStore", "OK", "clean_messages", "days_of", "enabled", "key_name", "key_of",
            "person_of"]

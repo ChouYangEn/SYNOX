@@ -58,7 +58,9 @@ CLI_TIMEOUT = 600
 USERS_DIR = "users"
 # data/ 底下核心自己的資料夾：工具剛好同名時，data/<名字>/ 不當成工具的資料夾
 RESERVED_DIRS = frozenset({"packs", "users", "envs", "prefs", "tour", "job_logs", "web_uploads", "web_chats",
-                           "claude_workspace", "_migration_backups"})
+                           "claude_workspace", "_migration_backups",
+                           # AI 的記憶存檔、延後工作、追蹤檔（docs/adr/0049、0053、0048）：核心自己的資料夾
+                           "agent_memory", "agent_deferred", "agent_trace"})
 
 
 # ── pack.json 的 data_schema ──────────────────────────────────────────

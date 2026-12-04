@@ -156,6 +156,13 @@ class RoomAgent(AgentLoop):
         """頻道 AI 的記憶是頻道的（同頻道所有人共用；PERM-6 的設計），不分人。"""
         return chat_id
 
+    def set_memory(self, store) -> None:
+        """頻道 AI 的記憶永遠不存檔（docs/adr/0049 §9）：接不上（第二道防線；set_adapter 本來就不替它接）。"""
+        return None
+
+    def set_scrubber(self, store) -> None:
+        return None
+
     def decision(self, user, node: Node, chat_id: int):
         if node is None or needs_dm(self.app, node):
             return None

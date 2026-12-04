@@ -496,3 +496,151 @@ def test_another_persons_file_is_separate(make_bot, owner, tmp_path):
     assert bot.app.tasks.wait(10)
     assert set(_file(tmp_path, OTHER)["keys"]) == {"dm"} and "我的話" not in _plain(_file(tmp_path, OTHER))
     assert "別人的話" not in _plain(_file(tmp_path))
+
+
+# ── 11. 審核修正：關掉時忘掉也刪檔、過期清理、照實說、每人各自的卡片上限、鎖忙不改名 ─────────
+
+def test_off_then_reset_then_on_never_brings_the_segment_back(make_bot, owner, tmp_path):
+    first = make_bot(["記住了"])
+    first.talk(owner, "要被忘掉的一句-澤塔")
+    assert "澤塔" in _plain(_file(tmp_path))
+    off = make_bot(["好"], raw={"agent": {"persist_memory": False}})          # 關著重開
+    assert _loop(off).memory is None and _loop(off)._scrub is not None
+    off.talk(owner, "/ai_reset")
+    assert off.last(owner) == "🤖 好，忘掉這裡的對話紀錄了（0 輪）。"
+    saved = _file(tmp_path)
+    assert saved is None or "澤塔" not in _plain(saved)                      # 關著也從檔裡刪掉
+    on = make_bot(["不知道"])                                                 # 再打開
+    on.talk(owner, "我剛剛說了什麼？")
+    assert _sent(_loop(on).adapter) == [(USER, "我剛剛說了什麼？")]
+
+
+def test_off_in_the_same_run_reset_also_scrubs_the_file(make_bot, owner, tmp_path):
+    from synox.agent import set_adapter
+    bot = make_bot(["好"])
+    c = Client(ui_of(bot))
+    c.login(owner)
+    keep = c.post("/api/chats")[1]["id"]
+    c.say(keep, "留著的那段")
+    bot.talk(owner, "私訊裡要忘的-伊塔")
+    config = bot.app.config
+    config.agent = dict(config.agent, persist_memory=False)
+    set_adapter(bot.app, _loop(bot).adapter, config)
+    bot.talk(owner, "/ai_reset")
+    saved = _file(tmp_path)
+    assert "伊塔" not in _plain(saved) and f"thread:{keep}" in saved["keys"]    # 別段不動
+    config.agent = dict(config.agent, persist_memory=True)
+    set_adapter(bot.app, _loop(bot).adapter, config)
+    assert not _loop(bot).history.get(owner)
+
+
+def test_reset_says_so_when_the_file_is_from_a_newer_synox(make_bot, owner, tmp_path):
+    from synox.agent.loop import RESET_FROZEN
+    _write(tmp_path, {"schema_version": 99, "person": owner, "keys": {}})
+    bot = make_bot(["好"])
+    bot.talk(owner, "嗨")
+    bot.talk(owner, "/ai_reset")
+    assert bot.last(owner) == "🤖 好，忘掉這裡的對話紀錄了（1 輪）。\n" + RESET_FROZEN
+
+
+def test_reset_retries_in_the_background_when_the_write_fails(make_bot, owner, tmp_path):
+    from synox.agent.loop import RESET_RETRY
+    bot = make_bot(["好"])
+    loop = _loop(bot)
+    c = Client(ui_of(bot))
+    c.login(owner)
+    keep = c.post("/api/chats")[1]["id"]
+    c.say(keep, "留著的")
+    bot.talk(owner, "要忘的-西塔")
+    real, calls = loop.memory.save, []
+
+    def flaky(*a, **kw):
+        calls.append(1)
+        return False if len(calls) == 1 else real(*a, **kw)
+    loop.memory.save = flaky
+    bot.talk(owner, "/ai_reset")
+    assert bot.last(owner) == "🤖 好，忘掉這裡的對話紀錄了（1 輪）。\n" + RESET_RETRY
+    assert bot.app.tasks.wait(10) and len(calls) >= 2
+    assert "西塔" not in _plain(_file(tmp_path))
+
+
+def test_startup_sweep_drops_expired_segments_evidence_and_backups(make_bot, owner, tmp_path):
+    import time as _time
+    now = _time.time()
+    _write(tmp_path, {"schema_version": 1, "person": owner, "card_results": {}, "keys": {
+        "dm": _rows(1, now), "thread:old": _rows(1, now - 40 * 86400)}})
+    _write(tmp_path, {"schema_version": 1, "person": OTHER, "card_results": {}, "keys": {
+        "dm": _rows(1, now - 40 * 86400)}}, person=OTHER)
+    folder = _folder(tmp_path)
+    old_evidence = os.path.join(folder, f"{owner}.json.enc.corrupt-20200101-000000")
+    new_evidence = os.path.join(folder, f"{owner}.json.enc.corrupt-20991231-000000")
+    backups = os.path.join(folder, "_migration_backups")
+    os.makedirs(backups)
+    old_backup = os.path.join(backups, f"{owner}.json.enc.v0.20200101-000000.bak")
+    for path in (old_evidence, new_evidence, old_backup):
+        with open(path, "wb") as f:
+            f.write(b"x")
+    for path in (old_evidence, old_backup):
+        os.utime(path, (now - 40 * 86400, now - 40 * 86400))
+    bot = make_bot(["好"])
+    assert bot.app.tasks.wait(10)
+    assert set(_file(tmp_path)["keys"]) == {"dm"}
+    assert _file(tmp_path, OTHER) is None                                   # 全部過期＝刪檔
+    assert not os.path.exists(old_evidence) and os.path.exists(new_evidence)
+    assert not os.path.exists(old_backup)
+
+
+def test_card_results_are_capped_per_person(make_bot, owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(wake_mod, "KEEP_RESULTS", 2)
+    a1, a2 = "a" * 16, "b" * 16
+    _write(tmp_path, {"schema_version": 1, "person": owner, "keys": {"dm": {"touched": 9e9, "messages": [
+        {"role": "user", "content": wake_mod.NOTE_SAID}, {"role": "assistant", "content": f"〔卡片結果 {a1}〕〔卡片結果 {a2}〕"}]}},
+        "card_results": {a1: "A 的一", a2: "A 的二"}})
+    bot = make_bot(["好"])
+    loop = _loop(bot)
+    for i in range(2):
+        loop.note_card(OTHER, CardOutcome("/x", True, True, result=f"B 的{i}"), OTHER)
+    assert bot.app.tasks.wait(10)
+    loop._ensure(person=owner)
+    values = set(loop._card_results.values())
+    assert {"B 的0", "B 的1", "A 的一", "A 的二"} <= values                    # 讀進 A 的不擠掉 B 的
+
+
+def test_a_busy_lock_skips_without_renaming_and_reads_later(make_bot, owner, tmp_path, monkeypatch):
+    from synox.datastore.migrate import FAILED, Outcome
+    _write(tmp_path, {"person": owner, "keys": {"dm": {"touched": 9e9, "messages": [      # 舊版：要升級、要拿鎖
+        {"role": "user", "content": "舊的一句"}, {"role": "assistant", "content": "舊的回答"}]}}})
+    before = _raw(tmp_path)
+    monkeypatch.setattr(M, "upgrade_file", lambda path, chain, codec: Outcome(path, chain.label, FAILED,
+                                                                             message="busy"))
+    bot = make_bot(["好", "接上了"])
+    bot.talk(owner, "嗨")
+    assert not any(".corrupt-" in n for n in os.listdir(_folder(tmp_path)))  # 不當壞檔
+    assert _raw(tmp_path) == before                                         # 沒讀到就不寫
+    monkeypatch.undo()
+    bot.talk(owner, "還在嗎")
+    assert _sent(_loop(bot).adapter)[:4] == [(USER, "舊的一句"), (ASSISTANT, "舊的回答"), (USER, "嗨"), (ASSISTANT, "好")]
+
+
+def test_web_chat_store_rebuilt_new_c1_does_not_pick_up_old_memory(make_bot, owner, tmp_path):
+    _write(tmp_path, {"schema_version": 1, "person": owner, "card_results": {}, "keys": {
+        "thread:c1": {"touched": 9e9, "messages": [{"role": "user", "content": "舊 c1 的話-卡帕"},
+                                                   {"role": "assistant", "content": "x"}]}}})
+    bot = make_bot(["新的"])
+    c = Client(ui_of(bot))
+    c.login(owner)
+    new = c.post("/api/chats")[1]["id"]
+    assert new == "c1"
+    c.say(new, "新的一段")
+    assert _sent(_loop(bot).adapter) == [(USER, "新的一段")]
+    assert "卡帕" not in _plain(_file(tmp_path))
+
+
+def test_room_agent_refuses_a_store_and_reserved_dirs():
+    from synox.agent.room import RoomAgent
+    from synox.datastore.packdata import RESERVED_DIRS
+    room = RoomAgent.__new__(RoomAgent)
+    room.set_memory(object())
+    room.set_scrubber(object())
+    assert room.memory is None and getattr(room, "_scrub", None) is None
+    assert {"agent_memory", "agent_deferred", "agent_trace"} <= RESERVED_DIRS
