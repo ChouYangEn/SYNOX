@@ -2,7 +2,11 @@
 
 ## [狀態]
 
-**待做**。設計已合併（`docs/adr/0052-subagent-delegation.md`），程式還沒寫。地基都在 `main`：一輪的核心（ADR 0048，`src/synox/agent/kernel.py`）、輪中插話與停止（ADR 0051）、AI 不可用時的延後工作（ADR 0053）。
+**做完，等驗收**（2026-12-04）：分支 `feat/sub-agents`（基底 `main` 1b6954d），程式、測試、評測題、文件都在這條分支上；還沒合併、沒推送。
+跟 ADR 契約不一樣的地方寫在 `docs/adr/0052-subagent-delegation.md` 最後的「實作備註」（最重要的：子輪叫清單外的工具一律拒、子輪也套每輪工具數上限、
+`SubCaptureApi` 攔得更多、狀態卡那一行等 0050）。真機要試的在 `HumanTestList.md`（五條「子 agent」）。驗收照下面的驗證清單集逐項跑。
+
+（原本的狀態：待做。設計已合併（`docs/adr/0052-subagent-delegation.md`），程式還沒寫。地基都在 `main`：一輪的核心（ADR 0048，`src/synox/agent/kernel.py`）、輪中插話與停止（ADR 0051）、AI 不可用時的延後工作（ADR 0053）。）
 
 ## [前情提要]
 
@@ -31,7 +35,7 @@
 3. 設 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`、`SYNOX_NO_BANNER=1`、`SYNOX_NO_BROWSER=1`。
 4. 開分支 `feat/sub-agents`（若用 worktree：`git worktree add ../SYNOX-wt/sub-agents -b feat/sub-agents main`）。
 5. 開工前跑一次全套記基準：`python -m pytest -q -p no:cacheprovider --deselect tests/test_web.py::test_port_already_in_use_is_a_bind_failure`。Windows 上已知會失敗的只有 `test_check_version_consistency::test_this_repo`（發版前才會綠）；`test_envs.py::test_build_python_success` 偶爾不穩，單獨重跑會過。Linux 的基準以 `docs/development.md` 第 3 節為準。
-6. 評測基準：`python scripts/eval_assistant.py --split all --json <暫存檔>`（目前 42/42）。
+6. 評測基準：`python scripts/eval_assistant.py --split all --json <暫存檔>`（`main` 上 42/42；這條分支加了 delegate 類之後是 44/44）。
 7. 不需要任何密鑰：測試一律用假的 AI adapter、假通道，不連網、不開埠、不叫真的 `claude`。
 8. 必讀：`AGENTS.md`、`docs/HANDOFF.md`、`docs/development.md`、`docs/AGENT.md`、`docs/adr/0048`、`0051`、`0052`、`0053`。
 
@@ -39,7 +43,7 @@
 
 | # | 檢查 | 指令／做法 | 預期 |
 |---|---|---|---|
-| 1 | 子輪拿不到父輪沒有的工具 | `pytest -q tests/test_sub_agents.py -k narrow`（或同名測試） | 過；另讀程式確認每次呼叫都過 `ai_decision` |
+| 1 | 子輪拿不到父輪沒有的工具 | `pytest -q tests/test_sub_agents.py -k narrow`（或同名測試；實作的檔名是 `tests/test_subagents.py`） | 過；另讀程式確認每次呼叫都過 `ai_decision` |
 | 2 | 深度與次數超限回錯誤給父輪、不拋例外 | 對應測試 | 過；出口 `sub_limit` |
 | 3 | 取消傳到孫輪；強制停殺得到子輪的子程序（假的） | 對應測試 | 過 |
 | 4 | 子輪結果裡像指令的文字不被當指令 | 分隔符測試 | 過 |
