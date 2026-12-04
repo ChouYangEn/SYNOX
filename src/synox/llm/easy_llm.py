@@ -588,7 +588,7 @@ def context_for(source: str, model: str = "", *, base_url: str = "", api_key: st
             ctx = 0
         probe = LocalAdapter(model, server=server, base_url=(base_url or "").strip() or CONTEXT_URLS.get(source)
                              or DEFAULT_URLS[server], context_size=ctx, timeout=DETECT_TIMEOUT, tools=False,
-                             opener=opener, clock=clock, vision="off", api_key=api_key)
+                             opener=opener, clock=clock, vision="off", api_key=api_key, auto_context=False)
         return context_window.ContextWindow(probe.detect_context, clock=clock)
     if source == LLOP_SOURCE and inner is not None and callable(getattr(inner, "list_models", None)):
         return context_window.ContextWindow(lambda: llop_context(inner, model), ttl=context_window.LIST_TTL,

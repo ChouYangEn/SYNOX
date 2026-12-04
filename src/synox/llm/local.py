@@ -5,7 +5,8 @@
      "context_size": 8192, "timeout": 450, "max_total_timeout": 1800, "tools": true, "max_tokens": 1024}
 
 - server：ollama（預設，原生 /api/chat）｜vllm｜lmstudio｜other（後三種走 OpenAI 相容的 /v1/chat/completions）。
-- context_size：ollama 用 options.num_ctx 帶過去（0＝伺服器預設）；其他三種客戶端設不了，忽略（probe 會說明）。
+- context_size：ollama 用 options.num_ctx 帶過去；0（沒填）＝SYNOX 照這台的記憶體自己選 8192～16384（docs/adr/0055，
+  num_ctx()）；其他三種客戶端設不了，忽略（probe 會說明），一次能讀多長改用唯讀偵測（detect_context()）。
 - timeout：**無進展逾時**（秒；0＝自動 450）。每一次 socket 讀取最多等這麼久——第一個字出來之前也算（CPU 上長提示要很久），
   只要模型還在吐字就不砍。max_total_timeout：很寬的總上限（預設 1800 秒），在兩次讀取之間檢查（最多再多等一個無進展逾時）。
 - 只用標準函式庫（urllib）、不走系統 proxy；`opener(request, timeout) -> response` 可以換掉（測試用假的，不開 port、不連網）。
@@ -99,15 +100,15 @@ def _number(value, name: str, *, allow_zero: bool = True) -> float:
 
 
 def parse_context(value) -> int:
-    """context_size：整數；0＝用伺服器預設；其他要在 512～1048576。字串的數字也收（表單送來的）。"""
+    """context_size：整數；0＝自動（Ollama 由 SYNOX 照記憶體選，docs/adr/0055）；其他要在 512～1048576。字串的數字也收（表單送來的）。"""
     if isinstance(value, str) and value.strip().isdigit():
         value = int(value.strip())
     if value in (None, ""):
         return 0
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"llm.context_size 要是整數（0＝用伺服器預設，或 {CONTEXT_MIN}～{CONTEXT_MAX}）。")
+        raise ValueError(f"llm.context_size 要是整數（0＝自動，或 {CONTEXT_MIN}～{CONTEXT_MAX}）。")
     if value != 0 and not CONTEXT_MIN <= value <= CONTEXT_MAX:
-        raise ValueError(f"llm.context_size 要是 0（用伺服器預設）或 {CONTEXT_MIN}～{CONTEXT_MAX}。")
+        raise ValueError(f"llm.context_size 要是 0（自動）或 {CONTEXT_MIN}～{CONTEXT_MAX}。")
     return value
 
 
@@ -292,7 +293,8 @@ class LocalAdapter(ChatAdapter):
     def __init__(self, model: str = "", *, server: str = "ollama", base_url: str = "", context_size: int = 0,
                  timeout: float = 0, max_total_timeout: float = DEFAULT_MAX_TOTAL, tools: bool = True,
                  max_tokens: int = 1024, opener: Optional[Opener] = None, clock: Optional[Callable[[], float]] = None,
-                 sampling: str = "auto", options: Optional[dict] = None, vision: str = "auto", api_key: str = ""):
+                 sampling: str = "auto", options: Optional[dict] = None, vision: str = "auto", api_key: str = "",
+                 auto_context: bool = True, ram: Optional[Callable[[], tuple]] = None):
         if server not in SERVERS:
             raise LLMError(f"不認得的本地模型伺服器 {server}（只能是 {'、'.join(SERVERS)}）。")
         self.server = server
@@ -312,6 +314,12 @@ class LocalAdapter(ChatAdapter):
         self.server_ctx: Optional[int] = None        # 從伺服器讀到的 context（Ollama /api/ps、vLLM max_model_len）
         self._guess_ctx: Optional[int] = None        # 讀不到時的猜值（LM Studio 模型沒載入＝4096，其他＝8192；docs/adr/0055）
         self._ask_ctx = True                          # False＝不另外問伺服器 context（smoke_test 的一次性測試）
+        # Ollama 沒填 context_size：SYNOX 照這台的記憶體自己選 num_ctx（docs/adr/0055、0007）。auto_context=False＝不選
+        #（smoke_test、只拿來問 context 的偵測器）；ram：(可用, 總共) 的量法，測試傳假的
+        self.auto_context = bool(auto_context)
+        self._ram = ram
+        self._auto_ctx: Optional[int] = None          # 選好的值（0＝決定不送，照 Ollama 的預設）
+        self._auto_at: Optional[float] = None         # 上次試著選的時間（連不上就 30 秒後再試）
         self._ctx_asked_at: Optional[float] = None   # Ollama 上次問 /api/ps 的時間（問不到時 30 秒後再問）
         self._loaded_at: Optional[float] = None      # loaded_context() 上次問伺服器的時間
         self._think = True                            # 送 think=false；伺服器不認得就拿掉再試一次
@@ -427,10 +435,46 @@ class LocalAdapter(ChatAdapter):
 
     # ── chat ─────────────────────────────────────────────────────────
 
+    def num_ctx(self) -> int:
+        """Ollama 每次請求帶的 num_ctx（docs/adr/0055）：llm.context_size 有填就是它；沒填＝SYNOX 自己選一次
+        （唯讀 inspect＋這台的記憶體，local_advice.auto_ollama_ctx：8192～16384、只選「建議」等級），選好之後每次都送、
+        預算也用同一個值。連不上或模型不在＝這次不送（30 秒後再試）；記憶體不夠＝不送（照 Ollama 的預設）。
+        不是 Ollama＝0（context 是伺服器決定的）。不丟例外。"""
+        if self.server != "ollama":
+            return 0
+        if self.context_size:
+            return self.context_size
+        if not self.auto_context or not self.model:
+            return 0
+        if self._auto_ctx is not None:
+            return self._auto_ctx
+        now = self._clock()
+        if self._auto_at is not None and now - self._auto_at < LOADED_CONTEXT_TTL:
+            return 0
+        self._auto_at = now
+        from synox.llm import local_advice
+        try:
+            report = self.inspect()
+        except Exception:
+            return 0
+        if not (report.get("reachable") and report.get("model_found")):
+            return 0
+        try:
+            ram = self._ram() if self._ram is not None else local_advice.system_ram()
+        except Exception:
+            ram = (None, None)
+        chosen = local_advice.auto_ollama_ctx(report, ram=ram, max_tokens=self.max_tokens)
+        self._auto_ctx = int(chosen or 0)
+        logging.info("[LLM] local: no context length set; %s", f"sending num_ctx={self._auto_ctx}" if self._auto_ctx
+                     else "not enough free memory for 8192, leaving the Ollama default")
+        return self._auto_ctx
+
     def effective_context(self) -> tuple:
         """(context 長度或 0, 怎麼知道的)。"""
         if self.server == "ollama" and self.context_size:
             return self.context_size, "llm.context_size"
+        if self.server == "ollama" and self._auto_ctx:
+            return self._auto_ctx, "SYNOX 自動選的長度"
         if self.server_ctx:
             return self.server_ctx, "伺服器回報"
         if self.server == "ollama":
@@ -448,8 +492,9 @@ class LocalAdapter(ChatAdapter):
         if self.server != "ollama":
             from synox.llm.context_window import GUESS_UNKNOWN
             return self.loaded_context() or self.context_size or self._guess_ctx or GUESS_UNKNOWN
-        if self.context_size:
-            return self.context_size
+        chosen = self.num_ctx()
+        if chosen:
+            return chosen
         self._learn_context()
         return self.server_ctx or OLLAMA_DEFAULT_CTX
 
@@ -480,8 +525,9 @@ class LocalAdapter(ChatAdapter):
         from synox.llm.context_window import GUESS_LMSTUDIO_UNLOADED, GUESS_UNKNOWN
         try:
             if self.server == "ollama":
-                if self.context_size:
-                    return self.context_size, None
+                chosen = self.num_ctx()
+                if chosen:
+                    return chosen, None
                 return self._ollama_running_ctx(), OLLAMA_DEFAULT_CTX
             if self.server == "lmstudio":
                 entry = self._lmstudio_entry() if self.model else None
@@ -569,8 +615,9 @@ class LocalAdapter(ChatAdapter):
                 "options": {"num_predict": limit}}
         body["options"].update(sampling_options(self.model, self.sampling))      # Qwen3 不思考模式（docs/adr/0019）
         body["options"].update({k: v for k, v in self.options.items() if k not in RESERVED_OPTIONS})
-        if self.context_size:
-            body["options"]["num_ctx"] = self.context_size
+        chosen = self.num_ctx()                      # 有填照填的；沒填 SYNOX 自己選（docs/adr/0055）
+        if chosen:
+            body["options"]["num_ctx"] = chosen
         if stop:
             body["options"]["stop"] = list(stop)
         if self._think:
@@ -718,7 +765,7 @@ class LocalAdapter(ChatAdapter):
         if self.server != "ollama":
             self.loaded_context()                      # 有快取（30 秒）；重新載入之後會跟著換
             return
-        if not self._ask_ctx or self.server_ctx or self.context_size:
+        if not self._ask_ctx or self.server_ctx or self.context_size or self._auto_ctx:
             return
         now = self._clock()
         if self._ctx_asked_at is not None and now - self._ctx_asked_at < LOADED_CONTEXT_TTL:
@@ -923,8 +970,9 @@ class LocalAdapter(ChatAdapter):
         if ctx and max_ctx and ctx > max_ctx:
             out["problems"].append(f"context_size={ctx} 比模型的上限 {max_ctx} 還大：調到 {max_ctx} 以下。")
         if not ctx:
-            out["notes"].append(f"沒設 context_size：用 Ollama 的預設（通常 {OLLAMA_DEFAULT_CTX}）。SYNOX 的提示加上工具說明可能超過，"
-                                "Ollama 超過時會靜默截掉最前面（系統提示）——建議照設定頁的建議選一個。")
+            out["notes"].append("沒設 context_size：SYNOX 會照這台的記憶體自己選一個長度（8192～16384，只選估計吃得消的）"
+                                "每次送給 Ollama；記憶體連 8192 都不夠時才用 Ollama 的預設"
+                                f"（通常 {OLLAMA_DEFAULT_CTX}，提示太長時 Ollama 會靜默截掉最前面）。")
         elif ctx < 8192:
             out["notes"].append(f"context_size={ctx} 偏小：工具一多、對話一長就可能被截斷。")
 
@@ -973,7 +1021,7 @@ class LocalAdapter(ChatAdapter):
         tester = LocalAdapter(self.model, server=self.server, base_url=self.base_url, context_size=ctx,
                               timeout=SMOKE_TIMEOUT, max_total_timeout=SMOKE_TOTAL, tools=False,
                               max_tokens=SMOKE_MAX_TOKENS, opener=self._open, clock=self._clock, sampling=self.sampling,
-                              options=self.options, vision="off", api_key=self.api_key)
+                              options=self.options, vision="off", api_key=self.api_key, auto_context=False)
         tester._ask_ctx = False                     # 只測接不接得通：不要另外再問 context
         tester._loaded_at = tester._clock()
         out["sent"] = True
@@ -1021,7 +1069,7 @@ def report_lines(report: dict) -> List[str]:
             head += f"（權重約 {size / 1e9:.1f} GB）"
         if report.get("max_context"):
             head += f"；模型最大 context {report['max_context']}"
-        head += f"；設定的 context_size {report.get('context_size') or '0（伺服器預設）'}"
+        head += f"；設定的 context_size {report.get('context_size') or '0（自動）'}"
         lines.append(head)
     lines += [f"❌ {p}" for p in report.get("problems") or []]
     lines += [f"ℹ️ {n}" for n in report.get("notes") or []]

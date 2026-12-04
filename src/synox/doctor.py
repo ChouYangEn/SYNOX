@@ -181,7 +181,7 @@ def _local_lines(adapter, offline: bool, out) -> int:
     """本地模型（docs/adr/0007）：設定、網址提醒；不是 --offline 時唯讀探測（/api/tags、/api/show，不載入模型）
     ＋context 建議。回問題數。"""
     from synox.llm.local import report_lines, url_warning
-    out(f"• AI：{adapter.name}　{adapter.root}　context_size {adapter.context_size or '0（伺服器預設）'}　"
+    out(f"• AI：{adapter.name}　{adapter.root}　context_size {adapter.context_size or '0（自動）'}　"
         f"無進展逾時 {int(adapter.timeout)} 秒（還在回就不砍）、總上限 {int(adapter.max_total)} 秒"
         + ("" if adapter.supports_tools else "　文字協定（tools=false）"))
     if url_warning(adapter.base_url):

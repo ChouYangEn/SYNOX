@@ -254,6 +254,31 @@ def from_report(report: Optional[dict], *, prompt_chars: Optional[int] = None, m
     return out
 
 
+AUTO_MIN, AUTO_MAX = 8192, 16384      # Ollama 沒填 context 時 SYNOX 自己選的範圍（docs/adr/0055）
+
+
+def auto_ollama_ctx(report: Optional[dict], *, ram=None, max_tokens: int = 1024) -> Optional[int]:
+    """Ollama 沒填 context 時 SYNOX 自己選的 num_ctx（docs/adr/0055、0007 的 2026-12-04 段）。
+    report：LocalAdapter.inspect() 的結果（要連得上、模型在）；ram：(可用, 總共)。
+    - 量不到記憶體：8192（模型本身更短就用模型的上限）。
+    - 量得到：照 advise 的推薦值，夾在 8192～16384（與模型本身的上限）之間，而且**只選「建議」等級**
+      （估計 ≤ 可用記憶體的 60%）；一個都不行＝None（不送，照 Ollama 的預設）。
+    report 不能用（沒連上、模型不在）＝None。"""
+    if not report or not report.get("reachable") or not report.get("model_found"):
+        return None
+    avail, total = ram if ram is not None else (None, None)
+    max_ctx = report.get("max_context")
+    max_ctx = int(max_ctx) if isinstance(max_ctx, int) and not isinstance(max_ctx, bool) and max_ctx > 0 else None
+    if not avail:
+        return min(AUTO_MIN, max_ctx) if max_ctx else AUTO_MIN
+    advice = from_report(report, max_tokens=max_tokens, server="ollama", ram=(avail, total))
+    ok = [r["ctx"] for r in advice["options"] if r["level"] == "ok" and r["ctx"] <= AUTO_MAX
+          and (r["ctx"] >= AUTO_MIN or (max_ctx is not None and r["ctx"] == max_ctx))]
+    target = min(max(advice.get("recommended") or AUTO_MIN, AUTO_MIN), AUTO_MAX)
+    fit = [c for c in ok if c <= target]
+    return max(fit) if fit else None
+
+
 def lines(advice: dict) -> List[str]:
     """文字版（init、doctor）。"""
     out = []
