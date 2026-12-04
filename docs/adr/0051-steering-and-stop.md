@@ -465,3 +465,18 @@ if <被 _kill_tree 收掉的>:
 - 追蹤多一個階段 `turn.stop`（`force`、`source`、`dropped`；不寫誰、不寫字）。
 - `ActiveTurns` 的鍵改成 `(scope, key)`（`SCOPE_CHAT`／`SCOPE_ROOM`），`get(key, scope=…)`；0048 的審核修正一起做了（同分支第一個 commit）。
 - **還沒做**：子輪（0052 還沒有）的停只靠 `CancelFlag.link`，沒有整合測試；Discord 的 👀 只有單元路徑（`DiscordChannel.react`），沒有假 Gateway 的整合測試。
+
+### 獨立審核之後的修正（2026-12-04）
+
+- **叫停落在最後一個檢查點之後、收尾之前**（M1）：`_close_turn` 在 `ctx.closing` 這把鎖裡標 `ctx.closed`（`stop.request` 也拿同一把）。
+  已經要求停、出口卻不是 `cancelled`／`forced`＝這一輪剛好做完：一起取消的排隊輪與收件匣剩下的照實列出、記進記憶，
+  「⏹ 收到」那一則改成「⏹ 這一輪剛好已經做完（…）＋停掉的清單」、拿掉按鈕；剩下的補充不排下一輪（`_leftover` 看 `ctx.cancel.requested`）。
+  收尾開始之後才到的叫停只取消排隊的。第一次叫停的「⏹ 收到」在鎖裡送，收尾一定看得到它的 id。
+- **佔了位卻沒有執行緒來拿**（S1）：`app.tasks.run` 失敗、或 `run_turn`／`wake_turn` 進 `slot` 之前出錯＝`TurnLane.drop(票)`；
+  保險：頭票 120 秒（`lanes.UNCLAIMED_MAX`）都沒有執行緒來拿＝下一個等的人把它放掉。
+- **只有人的話能插、能停**（S2）：`steer.offer` 遇到排程／AI／系統的來源（`guard.origin`）一律回 START；排程到點跑的 `/ai` 照順序排隊。
+- **強制停不卡收訊的執行緒**（S3）：`CancelFlag.request(force=True, background=True)` 當場設好旗標，殺程序（`taskkill`）丟背景執行緒。
+- **`/ai <6 位數>`**（S5）：插話開著時 `/ai` 也先問 `intercept_code`，兩個入口一樣（關著照舊）。
+- **按鈕對到頻道 AI 的輪**（N1）：回「⌛ 這一輪已經結束了。」。
+- **收件匣優先於排隊的附件**（S4，刻意的）：AI 在跑時，先到的附件排在佇列等下一輪，後到的純文字補充卻會接進正在跑的這一輪——
+  所以 AI 先看到後來那句字、之後才看到附件。補充是要改這一輪的做法，附件本來就是下一輪的事，這個先後不改。
