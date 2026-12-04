@@ -173,7 +173,10 @@ class TurnTrace:
         self.touched_omit = True
 
     def child(self, turn_id: str, parent: str) -> "TurnTrace":
-        return TurnTrace(self.tracer, turn_id, parent=parent, text=self.text)
+        """子輪（docs/adr/0052）：同一個檔、帶 parent；父輪已經碰過「內容不寫」的工具＝子輪也當碰過（任務說明與回覆只寫長度）。"""
+        out = TurnTrace(self.tracer, turn_id, parent=parent, text=self.text)
+        out.touched_omit = self.touched_omit
+        return out
 
     def end(self, ctx) -> None:
         fields = {"exit": ctx.exit, "detail": ctx.exit_detail, "ms": int(ctx.elapsed * 1000),
@@ -307,7 +310,8 @@ class TraceHook(_hook_base()):
                   "history": info.history, "images": info.images, "files": info.files, "quote": info.quote,
                   "chars": info.chars, "limits": ctx.limits.as_dict()}
         if ctx.trace.text:              # 叫醒輪的「使用者訊息」是系統事件（含卡片結果的記號）：只寫長度
-            fields["prompt"] = omitted(len(info.prompt or "")) if ctx.kind == "wake" else clip(info.prompt)
+            hide = ctx.kind == "wake" or ctx.trace.touched_omit   # 子輪繼承父輪碰過「內容不寫」的工具：任務說明也只寫長度
+            fields["prompt"] = omitted(len(info.prompt or "")) if hide else clip(info.prompt)
         ctx.trace.event("turn.start", **fields)
 
     def before_model(self, ctx, messages, purpose) -> None:
@@ -333,6 +337,8 @@ class TraceHook(_hook_base()):
                   "carded": info.carded, "ms": info.ms, "chars": info.chars, "receipts": info.receipts,
                   "capped": info.capped}
         hidden = omit_tool(self.loop.app, info.tool)
+        if info.tool == "system__delegate" and ctx.trace.touched_omit:   # 子輪碰過「內容不寫」的工具（docs/adr/0052）
+            hidden = True
         if hidden:
             ctx.trace.touch_omit()
         if ctx.trace.text:

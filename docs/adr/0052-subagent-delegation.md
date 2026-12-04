@@ -1,7 +1,7 @@
 # ADR 0052：子 agent 派工——`system__delegate`、子輪只能收窄權限、不發核准卡、預算從父輪切
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-new-capabilities-adr`（只有文件）
+- 狀態：已實作（分支 `feat/sub-agents`；跟契約不一樣的地方見最後的「實作備註」）。設計稿的分支：`docs/agent-new-capabilities-adr`
 - 基準：分支 `main`，commit `eea4589`（**已查證**，只讀：`src/synox/agent/loop.py`（`ai_decision`、`_turn_body`、`_call_tool`、`call_schema_tool`、`cannot_do`）、
   `tools.py`（`cannot_do_spec`）、`claims.py`（`Evidence`）、`room.py`（`_NoCardApi`）、`capture.py`、`approve.py`、`budget.py`、`src/synox/policy.py`）。
 - 來源：維護者的私有文件（業界做法調查與把關紀錄）；前身專案沒有這個功能（新功能）。
@@ -282,3 +282,48 @@ def result_text(o: SubOutcome) -> str:
 |---|---|---|
 | 子輪讀過不可信內容（網頁、附件、別人寫的資料）時的回報 | **A** 照這份：限長的話＋SYSTEM 寫的事實、包分隔符，寫入一律回父輪。**B** 子輪只能回固定欄位的 JSON（例如 `{"found": [...]}`），不收自由文字 | **A**。B 要替每種任務定格式，AI 很難用；A 的防線是結構（分隔符、權限收窄、子輪不能寫要確認的東西），跟現在的工具結果同一套 |
 | 子輪的步數算不算回父輪 | **A** 算（整棵樹不超過根輪的步數）。**B** 不算（每個子輪各自有步數，總量另設上限） | **A**。最簡單的硬上限，不會因為派工讓一輪的花費變成好幾倍；要多做事就調 `llm.max_steps` |
+
+## 實作備註（2026-12-04，跟上面的契約不一樣的地方）
+
+- **待決題照建議**：子輪的回報＝A（限長的話＋SYSTEM 寫的事實、包分隔符，寫入一律回父輪）；子輪的步數＝A（算回父輪）。
+- **`TurnLimits.slice` 的 0／-1**（0048 實作備註的待決）：`kernel.SPENT = -1`＝已經用完，0 照舊是「不限」；父輪那一項剩的 ≤ 0（或本來就是 SPENT）→ 子輪那一項是 SPENT。
+  `TurnLimits.over(上限, 用量)` 統一判斷（0＝不限、負數＝已用完）。`tests/test_turn_kernel.py` 原本那一行「剩 0＝0」改成 SPENT（這是定好的語意改變）。
+- **`narrow` 比契約更嚴**：回 `(工具, 要了派工工具或沒指定, 因為會出卡沒給的名字)`。子輪叫**清單外**的名字（父輪沒有的、或父輪有但沒指定給它的）一律
+  「沒有 X 這個工具（或你不能用）」（不再只靠 decide：父輪這一輪的工具＝decide 放行的全部，但「指定子集」也要守住）；在父輪 ∩ 指定子集裡、只是因為會出卡沒給的，
+  照常走 `call_tool`（照樣過 decide）→ `_card_or_run` 攔下 → 「需要使用者確認」（讓父輪知道要自己做）。給的工具每一次呼叫照樣過 `ai_decision`。
+  子輪硬叫派工工具而父輪沒給它（指定的子集裡沒有）＝「這一輪不能再派工了」。
+- **子輪也挑工具**：本地／弱來源的每輪工具數上限（0014）在子輪照樣套（`pick_tools(narrow 的結果, 任務說明)`，退回機制照舊）；只會更少，不會多。
+- **`SubCaptureApi` 攔得更多**：除了帶按鈕的訊息、圖片、檔案，**送給別的聊天的純文字**、任何 `send*`／`edit*`／`delete*`／`post*`／`forward*`／`copy*`／`pin*`／`answer*`
+  也攔下（結果裡寫「…小幫手不轉送」）；`typing`（輸入中）照常。核准卡的按鈕（`approve.PREFIX`）被攔＝`wanted_card`；工具送卡之後叫 `mark_carded` 也一樣——
+  兩種都改成「需要使用者確認」交回、這個動作算沒做。`waker` 永遠是 None（卡不會被按、過期也不記進記憶）。
+- **子輪的出口代號**：回答＝`answered`；做不到＝`cannot_do`；步數／秒數／token 到上限＝`sub_limit`（detail：`steps`｜`seconds`｜`tokens`）；叫停＝`cancelled`／`forced`；
+  額度用完＝`budget_mid`；模型叫不動＝`llm_error`（LLMError）／`adapter_crash`（其他例外）；同一個呼叫連續失敗 3 次＝`repeat_fail`；子輪裡沒接住的例外＝`crash`
+  （父輪拿到 `status=failed`，不往外丟）。全部不送任何東西給人、不寫記憶。`ToolInfo.outcome` 多 `held`（子輪攔下要確認的動作）。
+- **用掉的步數**＝子輪自己叫模型的次數＋它再派出去的子輪用掉的（`SubRun.calls + nested`）；在叫模型之前就停的（叫停、秒數到）不算。
+- **秒數**：主輪不設秒數上限，所以子輪拿到的是 `subagent_seconds`（預設 180）；孫輪從子輪剩下的切。**token**：`subagent_tokens` 照契約不開放（0）；每一輪的 `ctx.usage`
+  只算自己叫的模型（追蹤的 `turn.end.usage` 也是），所以要開 token 上限時，切給孫輪的「父輪用量」要另外把子孫的加總算進去（現在不會用到）。
+- **`TurnContext` 多兩個欄位**：`up`（父輪物件；`child()` 設）、`sub`（子輪的 `SubRun`）。`_phase` 沿 `up` 一路同步到根輪：強制停的回覆看根輪的 phase（子輪在等模型＝
+  「已經切斷」或「這一步會跑完」，不會誤說「正在跑的工具」）。
+- **派工本身的證據** `Evidence(system__delegate, "read", ok, …)` 不能背書寫入；`stop.done_text`（「⏹ 停了（已經做了：…）」）不把它算成動作。
+  子輪碰過「內容不寫」的工具（`agent.trace: "omit"` 等）：父輪派工那一行的 `tool.result.text` 也不寫（開了 `trace_text` 也一樣）。子輪的 `turn.end.reply` 照 `trace_text`。
+- **狀態卡（0050）還沒有**：「🧩 交給小幫手…」那一行等狀態卡任務接（`StatusCard` 把 `system__delegate` 對到這句）。
+- **子輪的系統提示**：`system_prompt`（第 1～5 層）＋`sub_rules`＋第 7 層（沒有插話那一行、沒有「暫時不能用的工具」那一段）；沒有 soul、自訂指令名稱、對話記憶。
+  派工工具說明的「可選的工具名」只列子輪拿得到的（扣掉會出卡的）。父輪只有在有指令工具時才給派工工具（跟 `system__cannot_do` 一樣）。
+- **評測**：§6 寫「評測永遠沒有派工」——交辦單要求加一類派工題，所以題目多一個選填欄位 `subagents`（只有那幾題開，其他題一字不差）、類別 `delegate`（tune／holdout 各一）；
+  重放的 `_collect` 把這次 messages 裡還沒有的結果留著等下一次（父輪 `system__delegate` 的結果要等子輪做完）。
+- **config**：五個鍵只有寫了才放進 `agent` 區塊（`config.AGENT_SUBAGENT_DEFAULTS`；沒寫＝`agent/delegate.py` 套預設、預設關）；開關寫錯＝不放＋一句、數字超出範圍＝夾到邊界＋一句
+  （`subagent_depth: 9`＝3）。`agent/delegate.depth_limit` 等讀的時候也再夾一次（直接建 loop 的測試）。
+- **獨立審核之後的修正（2026-12-04）**：
+  - `SubCaptureApi` 改成**白名單**（`delegate.PASS_THROUGH`：`typing`、`download_file`、`channel_name`、`thread`、`attachments`、`reply_quote`、`get`、`session`）；
+    其他名字在真的 channel 上是可呼叫的＝攔下記一行（例如 `remove_buttons`、`react`），不是可呼叫的＝當作沒有（`getattr` 的預設值照常生效）。
+  - 「實際做了」只列對得到節點、或子輪叫得到的工具名（`SubOutcome.known`），每個名字最多 60 字；子輪叫了不存在的名字只寫「另有 N 次叫了不存在的工具」，不照抄名字。
+  - `TurnTrace.child` 繼承父輪的 `touched_omit`：父輪碰過「內容不寫」的工具之後才派工，子輪的任務說明（`turn.start.prompt`）與回覆也只寫長度。
+  - **刻意的**：管子收起來（`close()`）之後，背景型的工具指令做完才送的**純文字**照常送給使用者（跟 `CaptureApi` 一樣；按鈕、圖片、檔案照樣攔）。
+  - `SubCaptureApi` 只攔**傳進去的那個 api**；工具自己拿全域的通道（例如 `app.notify_owner`、別的 bot）送東西，攔不到——這種「會影響別人」的工具要標 `effect=DANGER`
+    （子輪就拿不到、叫了會回「需要使用者確認」），所以 **effect 要標對**。
+  - `subagent_seconds` 只在**每次叫模型之前**檢查；一次很慢的 `claude -p` 可能讓子輪超過設定的秒數（強制停仍然切得斷）。- `[AGENT]` log 多兩行（交給小幫手、小幫手做完；只有步數、深度、工具數、狀態，沒有 turn id、沒有任務說明）。
+
+### 測試
+
+`tests/test_subagents.py`（上面 17 題＋單元：`narrow`、`check_args`、`result_text`、`SubCaptureApi`、提示、config）；`tests/test_turn_kernel.py` 的 SPENT；
+`tests/test_evals.py` 只改題數（42→44）與 holdout 清單。真機要試的寫在 `HumanTestList.md`，電腦可跑的在 `VerifyList.json`。

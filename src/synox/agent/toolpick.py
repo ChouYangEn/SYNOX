@@ -23,12 +23,12 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from synox.agent import auto as auto_mod
 from synox.agent.skills import SKILL_READ
-from synox.agent.tools import CANNOT_DO
+from synox.agent.tools import CANNOT_DO, DELEGATE
 from synox.llm.base import ToolSpec
 
 DEFAULT_LOCAL_LIMIT = 12                  # 本地模型的建議（AnyTool／Less is More：工具越少越好，12 是保守值）
 MAX_LIMIT = 200
-ALWAYS = (CANNOT_DO, SKILL_READ)
+ALWAYS = (CANNOT_DO, SKILL_READ, DELEGATE)   # DELEGATE 只有 agent.subagents 開著才會在清單裡（docs/adr/0052）
 TRIGGER_BONUS = 1000                      # 命中觸發字＝排在任何只靠字面相似的工具前面
 _WORD = re.compile(r"[0-9a-z㐀-鿿豈-﫿]+")
 

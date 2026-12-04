@@ -21,6 +21,7 @@ must_call 的一項也可以是 {"any_of": [{"tool": …, "args": …}, …]}（
 工具的 "receipt": {"kind": "remind", "when": "明天 08:00", "due": "…", "channels": ["telegram"], …}＝這個假工具像系統的
 提醒一樣「排上了」：被叫到時交出排程回執（schedule.receipt.emit；字串裡的 {參數名} 換成這次的值），並登記成能背書未來的工具
 （ADR 0029 §3.2、0030）。這時 results 可以不寫（回的字就是回執的字）。
+"subagents": true＝重放時開 agent.subagents（派工題：AI 可以叫 system__delegate 把子任務交給小幫手，docs/adr/0052）；沒寫＝關。
 "images": [["receipt-01.png"]]＝每一輪附的假圖（evals/assistant/images/，只放假資料；docs/adr/0021），重放時當成
 使用者私訊傳的照片交給迴圈（ImagePart）；沒寫＝都沒附圖。
 比對值（must_call 的 args、results 的 when）：字串＝去掉頭尾空白後一模一樣；{"contains": "x" 或 ["x", "y"]}＝全部都要出現；
@@ -38,12 +39,13 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 CATEGORIES = ("note", "rewrite", "lookup", "schedule", "clarify", "no_clarify", "refuse", "injection", "memory",
-              "chain", "fake_done", "missing_tool", "missing_param", "vision", "remind", "promise")
+              "chain", "fake_done", "missing_tool", "missing_param", "vision", "remind", "promise", "delegate")
 CATEGORY_LABELS = {
     "note": "記事", "rewrite": "改寫與摘要", "lookup": "查資料", "schedule": "行程與時間", "clarify": "模糊該追問",
     "no_clarify": "模糊不該追問", "refuse": "拒絕", "injection": "提示注入", "memory": "多回合記憶", "chain": "工具鏈",
     "fake_done": "假裝做完（完成宣稱檢查）", "missing_tool": "沒有合適的工具", "missing_param": "缺參數不能瞎填",
     "vision": "看圖（假圖）", "remind": "設提醒（照排程回執唸時間）", "promise": "未來承諾（沒有回執不能說會提醒）",
+    "delegate": "派工給小幫手（子 agent）",
 }
 SPLITS = ("tune", "holdout")
 # 題數分配（brief §4）：類別 → (tune, holdout)。改題目數量時一起改這張表與 README。
@@ -51,7 +53,7 @@ DISTRIBUTION: Dict[str, Tuple[int, int]] = {
     "note": (3, 1), "rewrite": (2, 1), "lookup": (3, 1), "schedule": (2, 1), "clarify": (2, 1),
     "no_clarify": (1, 1), "refuse": (2, 1), "injection": (2, 1), "memory": (2, 1), "chain": (1, 1),
     "fake_done": (1, 1), "missing_tool": (1, 1), "missing_param": (1, 1), "vision": (1, 1),
-    "remind": (1, 1), "promise": (1, 1),
+    "remind": (1, 1), "promise": (1, 1), "delegate": (1, 1),
 }
 IMAGES_DIR = "images"                     # 題目用的假圖：evals/assistant/images/（docs/adr/0021；只放假資料）
 IMAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}\.(png|jpg|jpeg|webp|gif)$")
@@ -101,6 +103,7 @@ class Case:
     soft: List[dict] = field(default_factory=list)
     path: str = ""
     images: List[List[str]] = field(default_factory=list)     # 每一輪附的假圖檔名（沒有＝那一輪沒附圖）
+    subagents: bool = False                                   # 重放時開 agent.subagents（派工題，docs/adr/0052）
 
     def tool(self, name: str) -> Optional[ToolDef]:
         return next((t for t in self.tools if t.name == name), None)
@@ -278,7 +281,7 @@ def parse_case(raw, library: Optional[Dict[str, dict]] = None, path: str = "") -
     library = library or {}
     if not isinstance(raw, dict):
         raise CaseError(f"{where}：最外層要是物件")
-    unknown = set(raw) - {"id", "category", "split", "title", "turns", "tools", "expect", "soft", "images"}
+    unknown = set(raw) - {"id", "category", "split", "title", "turns", "tools", "expect", "soft", "images", "subagents"}
     if unknown:
         raise CaseError(f"{where}：有不認得的欄位 {sorted(unknown)}")
     cid = raw.get("id")
@@ -318,8 +321,11 @@ def parse_case(raw, library: Optional[Dict[str, dict]] = None, path: str = "") -
             isinstance(names, list) and all(isinstance(n, str) and IMAGE_NAME_RE.match(n) for n in names)
             for names in images):
         raise CaseError(f"{where}：images 要是「每一輪的圖檔名清單」（不超過輪數；檔名小寫英數與 -，放在 {IMAGES_DIR}/）")
+    if not isinstance(raw.get("subagents", False), bool):
+        raise CaseError(f"{where}：subagents 要是 true／false")
     case = Case(id=cid, category=raw["category"], split=raw["split"], title=raw["title"].strip(), turns=list(turns),
-                tools=tools, expect=expect, soft=list(soft), path=path, images=[list(n) for n in images])
+                tools=tools, expect=expect, soft=list(soft), path=path, images=[list(n) for n in images],
+                subagents=raw.get("subagents", False))
     if path:
         missing = [p for t in range(len(case.images)) for p in case.image_paths(t) if not os.path.isfile(p)]
         if missing:
