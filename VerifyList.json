@@ -8,7 +8,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_subagents.py", "tests/test_turn_kernel.py", "tests/test_evals.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4861 passed, 17 skipped, only the known test_this_repo failure (baseline); test_subagents 38 passed"
     },
     {
       "id": "eval-assistant-all-with-delegate",
@@ -16,7 +16,7 @@
       "run": ["python", "scripts/eval_assistant.py", "--split", "all"],
       "cwd": ".", "env": {"PYTHONIOENCODING": "utf-8"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-04", "last_result": "44/44 (tune 27/27, holdout 17/17); before this branch 42/42"
     },
     {
       "id": "deferred-probe-no-loss",
