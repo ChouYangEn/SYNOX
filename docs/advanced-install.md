@@ -70,6 +70,29 @@ Windows 的 `.bat` 都只是包一層 `.venv\Scripts\python.exe -m synox …`，
 主金鑰：Windows 預設用 DPAPI 包起來；**Linux／macOS 是明文檔**（`vault.mode = file`），保護好 `data/`。Windows 的 `data/` 不能直接搬到 Linux
 （DPAPI 解不開）。細節：[security.md](security.md)。
 
+### AI 來源：接 LLOP（明文或加密）
+
+LLOP 是「別人把他電腦上的模型分享給你」的閘道。LLOP 0.4 沒有帳號：服務提供者（管理員）在他的管理頁建好 API key，交給你
+「API 網址＋key」。SYNOX 不收 key、不建設定檔，只列出這台已經用 `llmop` 建好的設定檔（[adr/0046](adr/0046-llm-source-tree-and-waterfall.md)）。
+LLOP 的 SDK 經 `ntu_easy_llm[llop]` 裝（`pyproject.toml` 的 `llop` 組；現在釘 ntu_easy_llm 0.6.0a4，它的 `[llop]` 帶 LLOP 0.4）。
+
+1. 第一次：裝選裝組並重新啟動 SYNOX：`.venv\Scripts\python.exe -m synox deps sync --add llop`（Linux／macOS 換成 `.venv/bin/…`）。
+2. 在這台的終端機建設定檔，二選一：
+   - **明文**：`.venv\Scripts\llmop client add-plain --profile home --api-link <管理員給的 API 網址>`，照提示貼上 key（不會顯示）。
+   - **加密**：① `.venv\Scripts\llmop client prepare --profile home`，把印出來的公鑰（`public_key:` 後面那一串）交給管理員，他建好 key 後給你
+     key 與一串 22 個字的指紋；② `.venv\Scripts\llmop client add --profile home --api-link <API 網址> --fingerprint <指紋> --test`，
+     看到指紋相符、已釘住（`Worker fingerprint matches; pinned`）而且測試請求成功才算好。私鑰不會離開這台電腦。
+3. 網頁「設定 → AI」：① 來源「遠端服務」→ ② 認證「API 金鑰」→ ③ 服務「LLOP（本地模型發布服務）」→「LLOP 設定檔」選 `home`
+   （沒看到就按重新整理）→「列出模型」→ 選一個 →「測一下」→「存起來」，然後在對話裡聊一句。
+4. **回覆長度上限（`max_tokens`）至少設 4096**（同一頁的詳細設定「回覆長度上限（token）」）。LLOP 分享的模型多半會**先思考再回答**：
+   上限太小時，思考就把額度用光，回覆是空的。SYNOX 的預設是 1024；對話裡遇到這種情況會自動放大重試，還是空的話會另外提醒你調大。
+   「測一下」只用很小的額度送一句，這類模型常常還沒想完就用光——畫面會說「接得通，但模型這次沒有回出字」，直接在對話裡試一句才準。
+5. **直連的長回答約 100 秒會被切斷**：服務提供者若用 Cloudflare 一類的通道對外，不串流的請求超過約 100 秒會被通道回錯（524 一類）。
+   要很長的回答時請他給不經這種通道的網址，或把問題拆短。
+
+管理員換了網址：`llmop client set-link --profile home <新網址>`。key 的用量到上限（429）或被停用（403）時，SYNOX 會說要等多久或請你聯絡管理員。
+真人驗收的步驟在 `HumanTestList.md`（「LLOP 加密＋明文都通」那一條）。
+
 ### 更新
 
 ```bash
