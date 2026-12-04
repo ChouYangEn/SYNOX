@@ -19,6 +19,14 @@
       "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 53 passed (no network)"
     },
     {
+      "id": "agent-loop-a-pack",
+      "what": "一輪的幾個小改（ADR 0054）：工具呼叫前寫的字不掉、出卡那一輪先說話再出卡（過閘門、工具卡經 announce_card）、使用者原話裡偽造的 SYNOX 分隔符不叫模型（含插話）、未知例外只給固定一句（LLMError 與延後工作那一行照舊）、系統提示的答案兩條、AI 發的卡過期記進記憶；五個開關的解析與 opt；loop 清理與記憶鍵三個小漏洞；E09／E15 的新斷言與關掉時一字不差",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_loop_cleanup.py", "tests/test_loop_opts.py", "tests/test_keep_text.py", "tests/test_forged_input.py", "tests/test_plain_errors.py", "tests/test_answer_rules.py", "tests/test_card_expired_note.py", "tests/test_turn_exits.py", "tests/test_prompt.py", "tests/test_prompt_tail.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "all passed after the review fixes and the trailing-promise fix; full suite 4790 passed, 16 skipped, 1 failed (test_check_version_consistency::test_this_repo: src changed after the v0.3.0-alpha.2 tag, version not bumped on purpose; main fails it too), then 4 more tests in test_keep_text.py, all pass; eval 42/42"
+    },
+    {
       "id": "ai-deferred-retry",
       "what": "AI 不可用時的延後工作（ADR 0053）：Claude Code 錯誤分類與 retry_after、400 花費上限算額度用完、內建重試只在開關開時傳 env、可排才排、auto 自動重跑一次／又失敗出卡、ask 接著做不重做、notify 只通知、探測一次放一件、退避、不可排的錯清空並通知、排太久與之後有新一輪改先問、24 小時過期、/ai_retry_list 取消、備援卡多一顆鍵、保管箱存檔（重開、沒保管箱、壞檔、舊格式、太新）、四個入口經 aicall、關掉＝逐字照舊",
       "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_claude_code_classify.py", "tests/test_turn_exits.py", "tests/test_steering.py"],

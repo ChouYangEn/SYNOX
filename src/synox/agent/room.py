@@ -193,7 +193,7 @@ class RoomAgent(AgentLoop):
              "你只能透過工具做事；工具就是 bot 的指令。沒有適合的工具就老實說做不到。")
             + "會改東西或危險的動作在頻道裡做不了，請對方私訊 bot。",
             "不要在回覆裡貼出任何 token、密碼、金鑰。",
-        ] + self.head_lines(nonce)          # 分隔符與時間（尾端模式時在 tail_rules，docs/adr/0017）
+        ]                                   # 分隔符與時間一律在第 7 層（turn_layer，docs/adr/0017）
         packs = self.visible_packs(user)
         if packs:
             from synox.packs.packwarn import AGENT_RULE, agent_note

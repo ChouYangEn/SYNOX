@@ -191,7 +191,7 @@ def offer(loop, api, chat_id: int, user, text: str, *, has_media: bool = False) 
             stop_mod.request(loop, api, chat_id, user, source="phrase")
             return STOPPED
         if (ctx is not None and ctx.kind == kernel.TURN_USER and ctx.parent is None and ctx.user_id == uid
-                and not has_media and not ctx.cancel.requested):
+                and not has_media and not ctx.cancel.requested and not _forged(loop, text)):
             item = SteerItem(str(text or ""), lane.next_seq(), time.time(), inbound_message_id(), inbound_chat_ref())
             if ctx.inbox.put(item):
                 logging.info("[AGENT] chat %s: added to the running turn (%d chars)", chat_id, len(item.text))
@@ -205,6 +205,16 @@ def offer(loop, api, chat_id: int, user, text: str, *, has_media: bool = False) 
     except Exception:
         logging.exception("[AGENT] steering offer failed (starting a turn as usual)")
     return START
+
+
+def _forged(loop, text: str) -> bool:
+    """這一句有偽造的 SYNOX 分隔符（docs/adr/0054，agent.forged_marks）：不接進正在跑的那一輪（包進 ⟦SYNOX-USER-…⟧ 之前就擋），
+    照常排成下一輪——那一輪開頭一樣擋下、回固定的一句、不叫模型（同一個判斷 delimit.forged_input）。"""
+    opt = getattr(loop, "opt", None)
+    if not callable(opt) or not opt("forged_marks"):
+        return False
+    from synox.agent import delimit
+    return delimit.forged_input(text)
 
 
 # ── 收到的表示（§5）──────────────────────────────────────────────────

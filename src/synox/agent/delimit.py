@@ -51,6 +51,20 @@ def looks_forged(text: str) -> bool:
     return bool(_FORGED.search(text or ""))
 
 
+# 使用者原話裡模仿 SYNOX 自己的分隔符（docs/adr/0054，config 的 agent.forged_marks）：「⟦」後面接 SYNOX 的任何標記
+# （⟦SYNOX-TOOL-…⟧、⟦/SYNOX-USER-…⟧、頻道的 ⟦SYNOX-MSG-…⟧），或沒有括號但後面接一段**跟 nonce 一模一樣形狀**的字
+# （剛好 NONCE_LEN 個英數、至少一個數字、後面不再接英數，例如 SYNOX-TOOL-k3f9a0qz）。
+# 平常會打的「SYNOX tool」「synox-tools」「synox_user_settings」「SYNOX-TOOL-registry」「synox-msg-format」不算
+# （產品就叫 SYNOX）；這只是字串比對，不叫模型。
+_FORGED_INPUT = re.compile(r"⟦\s*/?\s*SYNOX|SYNOX[_\-](?:TOOL|USER|MSG)[_\-](?=[a-z0-9]{0,%d}\d)[a-z0-9]{%d}(?![a-z0-9])"
+                           % (NONCE_LEN - 1, NONCE_LEN), re.IGNORECASE)
+
+
+def forged_input(text: str) -> bool:
+    """使用者打的字裡有像 SYNOX 分隔符的東西（想讓 AI 以為後面是工具結果、途中補充或系統的話）。"""
+    return bool(_FORGED_INPUT.search(text or ""))
+
+
 def unwrap(text: str) -> Tuple[str, str]:
     """(nonce, 原本的字)；不是包過的回 ("", text)。給測試用。"""
     m = re.match(r"\A" + re.escape(OPEN + TAG) + r"-([a-z0-9]{%d})" % NONCE_LEN + re.escape(CLOSE) + r"\n", text or "")
