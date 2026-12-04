@@ -166,3 +166,21 @@ def test_small_window_limits_tools_even_for_a_source_that_is_not_weak():
     assert toolpick.limit_for({}, Sized()) == 0                                   # 沒回報（雲端）：照舊
     assert toolpick.limit_for({}, Sized(boom=True, server=4096)) == 12           # 丟例外：看下一個
     assert toolpick.limit_for({"max_tools": 0}, Sized(server=4096)) == 0         # 自己寫了就照寫的
+
+
+def test_small_window_keeps_the_delegate_tool_outside_the_12():
+    """docs/adr/0055＋0052：長度小限 12 個工具時，派工工具（tools.DELEGATE）一樣永遠在清單裡、不算進那 12 個。"""
+    class Small:
+        kind, base_url, weak = "source", "", False
+
+        def loaded_context(self):
+            return 8192
+
+    limit = toolpick.limit_for({}, Small())
+    assert limit == 12
+    many = [_spec(f"x{i}__y", "雜項") for i in range(30)] + [_spec(tools_mod.DELEGATE, "交給小幫手"),
+                                                              tools_mod.cannot_do_spec()]
+    picked = toolpick.pick(many, "記帳", limit)
+    names = [t.name for t in picked]
+    assert tools_mod.DELEGATE in names and tools_mod.CANNOT_DO in names
+    assert len([n for n in names if n not in (tools_mod.DELEGATE, tools_mod.CANNOT_DO)]) == 12
