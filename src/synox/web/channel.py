@@ -10,6 +10,7 @@ WebChannel：SDK 的 Channel 介面（照 host/console.py 的 ConsoleChannel）�
   網頁照區塊畫；一般字串沒有 blocks，存的東西跟以前一樣。
 - 送給別人的（例如升級申請通知管理員）→ 交給 app.home（Telegram），不寫進這個人的網頁。
 - edit_message_text／remove_buttons／delete_message 改同一則（message id 是這個人的對話紀錄裡的 id）。
+  retract_message（docs/adr/0050）：那一則整個拿掉、不留「（這則訊息已刪除）」（AI 的狀態卡收卡用）。
 - answer_callback_query 的那句 → 一則小字（from="note"）。
 - 圖片（docs/sdk.md「回覆帶圖」）：send_image(chat_id, images, caption, reply_markup) 存成一則帶圖的 bot 訊息
   （synox/web/chatmedia.py 檢查類型、大小，SVG 照白名單重寫；存在 store.media），網頁用 <img> 畫在泡泡裡；
@@ -113,6 +114,16 @@ class WebChannel:
         if not self._mine(chat_id):
             return self._forward("delete_message", chat_id, message_id)
         return {"ok": self.store.edit(self.tg_id, int(message_id), deleted=True)}
+
+    def retract_message(self, chat_id, message_id):
+        """把那一則從畫面上拿掉、不留「（這則訊息已刪除）」（AI 的狀態卡收卡用，docs/adr/0050；選填方法，呼叫端 getattr）。
+        送給別人的不處理（回 ok False）。"""
+        if not self._mine(chat_id):
+            return {"ok": False}
+        try:
+            return {"ok": self.store.edit(self.tg_id, int(message_id), hidden=True)}
+        except (TypeError, ValueError):
+            return {"ok": False}
 
     def answer_callback_query(self, callback_query_id, text: Optional[str] = None, **kw):
         if text:
