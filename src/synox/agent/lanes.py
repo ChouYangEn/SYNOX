@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 import threading
 import time
 from contextlib import contextmanager
@@ -96,6 +97,8 @@ class TurnLane:
                     break
                 if key not in self._running and queue and self._stale(queue[0]):
                     queue[0].cancelled = "unclaimed"             # 沒人來拿的頭票：放掉，換下一張
+                    logging.warning("[AGENT] lane: dropped an unclaimed ticket (seq %s, kind %s) after %.0fs",
+                                    queue[0].seq, queue[0].kind, UNCLAIMED_MAX)   # 只記原因與序號，不記內容
                     self._drop(key, queue[0])
                     self._cond.notify_all()
                     continue

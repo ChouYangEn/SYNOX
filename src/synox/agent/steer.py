@@ -49,14 +49,13 @@ def enabled_for(loop) -> bool:
     return bool(getattr(loop, "steering", False))
 
 
-NOT_PEOPLE = ("schedule", "ai", "system")
 
 
 def from_person() -> bool:
     """這一則是人打進來的（不是排程到點、AI、系統自己造的）：只有人的話能當途中補充、能用停用詞叫停。"""
     try:
         from synox.guard import origin
-        return origin.current().kind not in NOT_PEOPLE
+        return origin.current().kind in origin.HUMAN               # 白名單：遠端工具站、沒設來源都不算人
     except Exception:
         return False
 
