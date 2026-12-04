@@ -251,7 +251,7 @@ class TurnContext:
     limits: TurnLimits
     api: object                     # 這一輪回覆用的 channel（run_turn 收到的 api）
     trace: object                   # trace.TurnTrace；關掉＝trace.NullTrace（什麼都不寫）
-    outbox: Optional[object] = None  # ADR 0050 的送出匣；這一批永遠 None
+    outbox: Optional[object] = None  # ADR 0050 的送出匣（agent/turnout.TurnOutbox）；agent.status_card 關、通道撐不住＝None
     parent: Optional[str] = None    # 父輪的 turn id
     depth: int = 0                  # 子輪的深度（主輪 0）
     cancel: CancelFlag = field(default_factory=CancelFlag)
@@ -283,6 +283,9 @@ class TurnContext:
     restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）
     up: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 子輪的父輪物件（child 設；phase 往上同步）
     sub: Optional[object] = field(default=None, repr=False, compare=False)   # 子輪的結果（agent/delegate.SubRun；主輪＝None）
+    # docs/adr/0050（狀態卡、送出匣）補的欄位：沒有卡＝None（子輪一律 None）
+    card: Optional[object] = field(default=None, repr=False, compare=False)  # agent/statuscard.StatusCard
+    title: str = ""                 # 狀態卡上「這件事」那一行（StatusCardHook 設）
 
     def finish(self, code: str, detail: str = "") -> None:
         """出口在原地送完、寫完記憶之後呼叫。只記第一次（同一輪呼叫兩次＝程式寫錯，記一行 log、保留第一個）。"""

@@ -668,10 +668,22 @@ def on_llm_error(loop, api, chat_id: int, user, ctx, st, error) -> bool:
     job = consider(loop, ctx, st, error)
     if job is None:
         return False
-    api.send_message(chat_id, f"⚠️ AI 沒有回應：{error}" + notice(job, getattr(error, "retry_after", None)))
+    _emit(loop, api, chat_id, f"⚠️ AI 沒有回應：{error}" + notice(job, getattr(error, "retry_after", None)))
     loop._sent(kernel.SENT_ERROR)
     ctx.finish(kernel.EXIT_LLM_ERROR, "deferred")
     return True
+
+
+def _emit(loop, api, chat_id: int, text: str, reply_markup=None) -> None:
+    """一輪裡送的錯誤那一則：loop 有送出匣（docs/adr/0050，狀態卡開著）＝登記成「錯誤」、輪結束狀態卡收掉之後才送；
+    沒有＝當場 api.send_message（跟以前一字不差）。"""
+    emit = getattr(loop, "_emit", None)
+    if callable(emit):
+        emit(api, chat_id, "error", text, reply_markup)
+    elif reply_markup is not None:
+        api.send_message(chat_id, text, reply_markup=reply_markup)
+    else:
+        api.send_message(chat_id, text)
 
 
 def later_for(loop, api, chat_id: int, user, ctx, st, error) -> Optional[Callable[[], str]]:
@@ -1209,10 +1221,10 @@ class Releaser:
                                             done=done_text(self.app, evidence_of(job)), minutes=minutes)
         else:
             text = STILL_FAILED.format(at=clock_text(created), error=error, minutes=minutes)
-        api.send_message(chat_id, text,
-                         reply_markup={"inline_keyboard": [[
-                             {"text": GO_LABEL if halfway else AGAIN_LABEL, "callback_data": f"{PREFIX}again:{token}"},
-                             {"text": SKIP_LABEL, "callback_data": f"{PREFIX}skip:{token}"}]]})
+        _emit(loop, api, chat_id, text,
+              reply_markup={"inline_keyboard": [[
+                  {"text": GO_LABEL if halfway else AGAIN_LABEL, "callback_data": f"{PREFIX}again:{token}"},
+                  {"text": SKIP_LABEL, "callback_data": f"{PREFIX}skip:{token}"}]]})
         loop._sent(kernel.SENT_CARD)
         ctx.finish(kernel.EXIT_LLM_ERROR, "rerun_failed")
         logging.info("[AGENT] chat %s: the automatic rerun failed again (%s); asked the user",

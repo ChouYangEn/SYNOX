@@ -241,6 +241,14 @@
       "cwd": ".", "env": {}, "expect": "exit 0，44/44、Reliable Pass Rate 100%",
       "needs": [], "since": "2026-12-04",
       "status": "pass", "last_run": "2026-12-04", "last_result": "44/44（與開工前相同）"
+    },
+    {
+      "id": "turn-status-card",
+      "what": "一輪一張不響的狀態卡＋送出順序（ADR 0050）：關著與通道撐不住時逐字照舊；開著只多一張會消失的卡、一輪只響一則、答案→面板→核准卡→提醒→錯誤；卡上沒有工具名參數 turn id；5 秒節流與 429；收卡刪不掉收成一行；叫醒輪；Discord quiet、網頁 retract；〔⏹ 停〕與插話那一行",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_status_card.py", "tests/test_turn_exits.py", "tests/test_turn_kernel.py", "tests/test_steering.py", "tests/test_keep_text.py", "tests/test_ai_deferred.py", "tests/test_ai_wake.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "全過（不連網、不開埠）"
     }
   ]
 }

@@ -1,7 +1,7 @@
 # ADR 0051：輪中插話與中斷——每段對話一條佇列、插話接進正在跑的這一輪、⏹ 停與強制停
 
 - 日期：2026-12-04
-- 狀態：已實作（分支 `feat/turn-steering`；狀態卡上的〔⏹ 停〕等 0050 的狀態卡；跟契約不一樣的地方見文末「實作備註」）。
+- 狀態：已實作（分支 `feat/turn-steering`；狀態卡上的〔⏹ 停〕與「📥 收到 N 則補充」在 0050 的分支 `feat/turn-outbox` 接上；跟契約不一樣的地方見文末「實作備註」）。
   契約原本在分支 `docs/agent-new-capabilities-adr`（只有文件）
 - 基準：分支 `main`，commit `eea4589`（**已查證**，只讀：`src/synox/agent/loop.py`、`__init__.py`、`wake.py`、`approve.py`、`fallback_card.py`、
   `room.py`、`capture.py`、`delimit.py`、`src/synox/llm/claude_code.py`、`base.py`、`vendor/isdtelekit/host/app.py`（`TaskTracker`）、
@@ -480,3 +480,11 @@ if <被 _kill_tree 收掉的>:
 - **按鈕對到頻道 AI 的輪**（N1）：回「⌛ 這一輪已經結束了。」。
 - **收件匣優先於排隊的附件**（S4，刻意的）：AI 在跑時，先到的附件排在佇列等下一輪，後到的純文字補充卻會接進正在跑的這一輪——
   所以 AI 先看到後來那句字、之後才看到附件。補充是要改這一輪的做法，附件本來就是下一輪的事，這個先後不改。
+
+### 接上狀態卡（2026-12-04，[0050](0050-turn-delivery-status-card.md) 的分支 `feat/turn-outbox`）
+
+- 卡上的〔⏹ 停〕（`agent_stop:<turn_id>`）走同一個 `stop.on_button`。卡在聊天裡時，第一次叫停（按鈕、`/ai_stop`、停用詞）**不另送**「⏹ 收到」那一則：
+  卡上那一步換成「⏹ 收到，做完正在跑的這一步就停」、按鈕換成〔⏹ 強制停〕；強制停的說明（`FORCE_*`）也寫在卡上、拿掉按鈕。
+  `ctx.stop_ack` 是 `None`，E19／E20 的結果經送出匣當「答案」送（卡收掉之後、響一次）。卡沒有在聊天裡時照上面原本的做法。
+- 插話的收到表示：卡在時卡上多一行「📥 收到 N 則補充」（`SteerHook` 接進去之後拿掉），不送短回覆；👀 反應照按。
+

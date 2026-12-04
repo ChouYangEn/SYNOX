@@ -37,9 +37,15 @@ class CaptureApi:
     via_ai = True
     sync_result = False
 
-    def __init__(self, real, chat_id: int, waker=None):
+    def __init__(self, real, chat_id: int, waker=None, outbox=None, panels: bool = False):
         self._real = real
         self._chat = chat_id
+        # 送出匣（docs/adr/0050；agent.status_card 開著才給）：panels＝這個工具的帶按鈕訊息（面板）延後到輪結束、不響
+        # （只有 cli／mcp 工具：它們的程序早就結束了，不會再拿 message id 改那一則）；宣告過的卡（announce_card 之後的那一則）
+        # 延後成「核准卡」，排在 AI 的答案後面。延後的回一個假的 message id 0（跟攔下來的純文字一樣）。
+        self._outbox = outbox
+        self._panels = bool(panels)
+        self._announced = False
         self._lines: List[str] = []
         self._structured: List[Tuple[int, str, Any]] = []   # (哪一行, message, 給 AI 的那一份)
         self._open = True
@@ -94,6 +100,7 @@ class CaptureApi:
     def announce_card(self) -> None:
         """工具要送一張卡給人之前叫：loop 設的 before_card 跑一次（AI 已經寫的字先送），之後就清掉。出錯只記 log。"""
         fn, self.before_card = self.before_card, None
+        self._announced = True               # 接下來那一則帶按鈕的就是卡（送出匣開著時延後成「核准卡」）
         if callable(fn):
             try:
                 fn()
@@ -128,14 +135,25 @@ class CaptureApi:
                 self._lines.append(line)
 
     def send_message(self, chat_id, text, reply_markup=None, quiet=False, **kw):
+        defer = None
         with self._lock:
             capture = self._open and chat_id == self._chat and reply_markup is None
             if capture:
                 self._lines.append(plain(text))
+            elif reply_markup is not None:
+                if self._outbox is not None and self._open and chat_id == self._chat and (self._announced or self._panels):
+                    from synox.agent import turnout as outbox_mod
+                    defer = outbox_mod.APPROVAL if self._announced else outbox_mod.PANEL
+                self._announced = False
         if capture:
             return {"ok": True, "result": {"message_id": 0}}
         if reply_markup is not None:
             self._note(chat_id, f"〔已直接傳給使用者一則帶按鈕的訊息〕{plain(text)[:300]}{_labels(reply_markup)}")
+        if defer is not None:
+            from synox.agent import turnout as outbox_mod
+            self._outbox.add(defer, outbox_mod.sender(getattr(self.waker, "app", None), self._real, chat_id, text,
+                                                      reply_markup, quiet=quiet, **kw))
+            return {"ok": True, "result": {"message_id": 0}}
         return self._real.send_message(chat_id, text, reply_markup=reply_markup, quiet=quiet, **kw)
 
     def send_photo(self, chat_id, photo, caption=""):

@@ -287,9 +287,12 @@ def ack(loop, api, ctx, item: SteerItem, *, attached: bool = False) -> None:
         if attached:
             quiet_send(api, chat_id, ACK_ATTACHED, item.chat_ref)
             return
+        card = getattr(ctx, "card", None)
+        if card is not None and card.visible:        # 狀態卡（docs/adr/0050）：卡上多一行「📥 收到 N 則補充」（接進去之後拿掉）
+            card.steer(len(ctx.inbox))
         if mode == "react" and _react(api, chat_id, item):
             return
-        if getattr(ctx, "card", None) is not None:   # 狀態卡（docs/adr/0050）開著：卡上那一行就是收到的表示
+        if card is not None and card.visible:        # 卡上那一行就是收到的表示：不另送短回覆
             return
         ctx.steer_notes += 1
         if ctx.steer_note is None:
@@ -332,6 +335,9 @@ class SteerHook(TurnHook):
         body = "\n\n".join(i.text for i in items)
         messages.append(Message(USER, STEER_HEAD + "\n" + wrap(body, ctx.nonce)))
         ctx.steered += [i.text for i in items]
+        card = getattr(ctx, "card", None)
+        if card is not None:                         # 接進去了：狀態卡上「📥 收到 N 則補充」那一行拿掉（docs/adr/0050）
+            card.steer(len(ctx.inbox))
 
 
 __all__ = ["INJECTED", "MessageIdEntry", "QUEUED", "SKIPPED", "START", "STEER_HEAD", "STEER_TAG", "STOPPED",
