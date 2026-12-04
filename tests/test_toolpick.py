@@ -142,3 +142,27 @@ def test_auto_limit_applies_to_local_sources_only(make_bot, owner):
     assert len(picked) == toolpick.DEFAULT_LOCAL_LIMIT + 1 and picked[-1].name == tools_mod.CANNOT_DO
     cloud = make_bot(["好"]).app.extras["synox_agent"]
     assert cloud.pick_tools(many, "嗨") == many
+
+
+def test_small_window_limits_tools_even_for_a_source_that_is_not_weak():
+    """docs/adr/0055：LLOP 之類不算本地／弱來源，但一次能讀的長度 ≤ 16384 時，auto 也只給 12 個工具。"""
+    class Sized:
+        kind, base_url, weak = "source", "", False
+
+        def __init__(self, loaded=None, server=None, boom=False):
+            self.loaded, self.server, self.boom = loaded, server, boom
+
+        def loaded_context(self):
+            if self.boom:
+                raise RuntimeError("x")
+            return self.loaded
+
+        def server_context(self):
+            return self.server
+
+    assert toolpick.limit_for({}, Sized(server=8192)) == 12                      # 猜的 8192
+    assert toolpick.limit_for({}, Sized(loaded=16384)) == 12
+    assert toolpick.limit_for({}, Sized(loaded=32768, server=8192)) == 0         # 確切值優先：夠大就不限
+    assert toolpick.limit_for({}, Sized()) == 0                                   # 沒回報（雲端）：照舊
+    assert toolpick.limit_for({}, Sized(boom=True, server=4096)) == 12           # 丟例外：看下一個
+    assert toolpick.limit_for({"max_tools": 0}, Sized(server=4096)) == 0         # 自己寫了就照寫的
