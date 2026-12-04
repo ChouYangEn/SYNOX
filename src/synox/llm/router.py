@@ -202,6 +202,35 @@ class AsEasyAdapter:
 # ── router 包成 SYNOX 的 ChatAdapter ────────────────────────────────────
 
 
+def soonest_retry(errors) -> Optional[float]:
+    """每個成員錯誤裡最小的 retry_after（SYNOX 成員的原錯誤接在 __cause__；ntu_easy_llm 的看 .retry_after／headers）；
+    都沒有＝None（docs/adr/0053 §1）。"""
+    found = []
+    for err in errors or ():
+        cause = getattr(err, "__cause__", None)
+        value = getattr(cause, "retry_after", None) if isinstance(cause, LLMError) else None
+        if value is None:
+            value = kinds.retry_after_of(err)
+        if value is not None:
+            found.append(float(value))
+    return min(found) if found else None
+
+
+def claude_members(adapter) -> List[ChatAdapter]:
+    """這個 adapter（或備援的每個成員）裡的 Claude Code adapter（設內建重試次數用，docs/adr/0053 §3）。"""
+    from synox.llm.claude_code import ClaudeCodeAdapter
+    if adapter is None:
+        return []
+    if isinstance(adapter, ClaudeCodeAdapter):
+        return [adapter]
+    out = []
+    for m in getattr(adapter, "members", None) or ():
+        inner = getattr(m, "inner", None)
+        if isinstance(inner, ClaudeCodeAdapter):
+            out.append(inner)
+    return out
+
+
 class FallbackAsk(LLMError):
     """ask 模式：某個來源因為 kind 失敗，要人決定換不換。choices＝[(成員 id, 名字)]（照鏈的順序）。"""
 
@@ -294,11 +323,13 @@ class RouterAdapter(ChatAdapter):
         except WaterfallExhausted as e:
             parts = [f"{self.label(pid)}：{kinds.label_of(getattr(err, 'kind', 'unknown'))}" for pid, err in e.errors]
             raise LLMError("每一個 AI 來源都試過了，都不能用（" + "；".join(parts) + "）。",
-                           kind=str(getattr(e, "kind", "") or "unknown"))
+                           kind=str(getattr(e, "kind", "") or "unknown"),
+                           retry_after=soonest_retry([err for _pid, err in e.errors]))
         except EasyError as e:
             cause = e.__cause__ if isinstance(e.__cause__, LLMError) else None
             if cause is not None:                       # SYNOX 自己的成員丟的：原本那句中文
-                raise LLMError(str(cause), kind=cause.kind or str(getattr(e, "kind", "") or ""))
+                raise LLMError(str(cause), kind=cause.kind or str(getattr(e, "kind", "") or ""),
+                               retry_after=getattr(cause, "retry_after", None))
             raise error_from(e, self.label(getattr(e, "profile_id", "")) or self.name)
         reply = from_easy_reply(result)
         notice = self.notice_of(result)
