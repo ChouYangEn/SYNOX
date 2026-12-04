@@ -2,7 +2,11 @@
 
 ## [狀態]
 
-**待做**。設計已合併（`docs/adr/0049-agent-memory-store.md`），程式還沒寫。地基在 `main`：一輪的核心（ADR 0048）、插話與停止（0051）、延後工作（0053）。
+**已做、待驗收合併**（2026-12-04）。分支 `feat/ai-memory-store`（基底 `main` 296f25b，交件前已合進 `origin/main` 4453781）。
+程式 `src/synox/agent/memory_store.py`＋`loop.py`／`agent/__init__.py`（`set_adapter` 接上）＋`config.py`（`persist_memory`、`memory_days`）＋doctor 一行；
+測試 `tests/test_agent_memory.py`；文件：ADR 0049 狀態與實作備註、`docs/AGENT.md`（invariant 32、Known limitations）、`docs/data-migrations.md`、
+CHANGELOG「未發佈」、HumanTestList 兩條、VerifyList 兩條。跟 ADR 不同之處寫在 ADR 0049 的「實作備註」。
+原本：待做（設計已合併，程式還沒寫）。
 
 ## [前情提要]
 
