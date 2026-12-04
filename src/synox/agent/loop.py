@@ -47,6 +47,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
@@ -274,6 +275,8 @@ class AgentLoop:
         self.usage = UsageBook(app.config.path("llm_usage.json"))
         self.history: Dict[object, List[Message]] = defaultdict(list)
         self._locks: Dict[object, threading.Lock] = defaultdict(threading.Lock)
+        self._locks_guard = threading.Lock()             # 管 _locks 與 _lock_users（拿鎖、拿掉鎖在同一把鎖裡算人數）
+        self._lock_users: Dict[object, int] = {}         # 每段對話正在等或拿著那把鎖的輪數（0＝可以拿掉，docs/adr/0054）
         self._touched: Dict[object, float] = {}          # 每份記憶最後一次寫入的時間（心跳挑「最近的那段對話」用）
         self._ctx = threading.local()                    # 這一輪屬於哪一段對話（run_turn 設，同一個執行緒內都看得到）
         self.vision_adapter: Optional[ChatAdapter] = None   # 測試可以直接放一個看圖模型；None＝照 llm.vision_model 建
@@ -366,8 +369,15 @@ class AgentLoop:
         node = self.app.registry.node(payload.get("path") or "")
         shown = " ".join([node.command if node is not None else str(payload.get("path") or "")] +
                          [str(a) for a in payload.get("argv") or ()])
-        self.note(int(payload.get("chat_id") or getattr(user, "tg_id", 0) or 0), EXPIRED_NOTE.format(shown=shown),
-                  user, payload.get("thread"))
+        # 記憶鍵只照卡的 payload 算（卡在哪個聊天、哪一段）：不能讓這一輪的 _ctx.thread 補上——Telegram 發的卡（沒有 thread）
+        # 在網頁那一輪補記時，要記進 Telegram 那一份、不是網頁那一段。
+        saved = getattr(self._ctx, "thread", None)
+        self._ctx.thread = payload.get("thread")
+        try:
+            self.note(int(payload.get("chat_id") or getattr(user, "tg_id", 0) or 0), EXPIRED_NOTE.format(shown=shown),
+                      user)
+        finally:
+            self._ctx.thread = saved
 
     def _sweep_expired(self, user) -> None:
         """開輪時：這個 AI 發給這個人、過期沒人按的卡，一張記一筆（之後不會再記）。沒有卡桌或關著＝什麼都不做。"""
@@ -415,14 +425,29 @@ class AgentLoop:
             for token in wake_mod.MARK_RE.findall(m.content or ""):
                 self._card_results.pop(token, None)
 
+    @contextmanager
+    def _key_lock(self, key):
+        """這段對話的鎖（agent.steering 關著時；開著時是佇列）。先在 _locks_guard 裡登記「有一輪要用」再去等鎖，
+        所以 _drop_lock 不會在「拿到鎖物件、還沒 acquire」的空檔把它拿掉、讓同一段對話同時跑兩輪。"""
+        with self._locks_guard:
+            lock = self._locks[key]
+            self._lock_users[key] = self._lock_users.get(key, 0) + 1
+        try:
+            with lock:
+                yield
+        finally:
+            with self._locks_guard:
+                left = self._lock_users.get(key, 1) - 1
+                if left > 0:
+                    self._lock_users[key] = left
+                else:
+                    self._lock_users.pop(key, None)
+
     def _drop_lock(self, key) -> None:
-        """忘掉的那段對話的鎖：沒人拿著才拿掉（有一輪正拿著＝留著，那一輪照常收尾）。之後同一個鍵再用會建一把新的。"""
-        lock = self._locks.get(key)
-        if lock is not None and lock.acquire(blocking=False):
-            try:
+        """忘掉的那段對話的鎖：沒有任何一輪在等或拿著才拿掉（有＝留著，那幾輪照常跑完）。之後同一個鍵再用會建一把新的。"""
+        with self._locks_guard:
+            if not self._lock_users.get(key):
                 self._locks.pop(key, None)
-            finally:
-                lock.release()
 
     def latest_history(self, user_id: int) -> List[Message]:
         """這個人最近有動靜的那一份記憶（私訊或網頁的某一段對話）：常駐助理巡的時候看「他最近交代了什麼」用。"""
@@ -603,7 +628,7 @@ class AgentLoop:
             raise
         try:
             if not self.steering:
-                with self._locks[self.memory_key(chat_id, user)]:
+                with self._key_lock(self.memory_key(chat_id, user)):
                     self._run_turn_inner(api, chat_id, user, text, images, files, quote, **extra)
                 return
             with self._lanes.slot(key, lane, user_id=int(getattr(user, "tg_id", 0) or 0),
@@ -865,7 +890,7 @@ class AgentLoop:
             raise
         try:
             if not self.steering:
-                with self._locks[self.memory_key(chat_id, user)]:
+                with self._key_lock(self.memory_key(chat_id, user)):
                     self._wake_turn_inner(api, chat_id, user, outcome, seed)
                 return
             with self._lanes.slot(self.memory_key(chat_id, user), lanes_mod.LANE_WAKE,
@@ -1533,12 +1558,14 @@ class AgentLoop:
 
     # ── 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text；關著＝這幾個都不會被叫）────────────────
 
-    def _with_lead(self, chat_id: int, st: TurnState, ledger, final: str = "") -> str:
-        """收著的字（前幾步夠長的＋這一步的）過閘門、去重複，放在 final 前面（空行隔開）。沒有收著的字＝final 原樣。"""
+    def _with_lead(self, chat_id: int, st: TurnState, ledger, final: str = "", *, always_guard: bool = False) -> str:
+        """收著的字（前幾步最後一段夠長、不是預告的＋這一步的）過閘門、去重複，放在 final 前面（空行隔開）。沒有收著的字＝final 原樣。
+        always_guard：出卡之前那一則——不管 AI 來源，完成宣稱檢查一律開（llm.completion_guard 預設只對本地來源開）。"""
         texts = said_mod.worth_keeping(st.earlier, st.current) if self.opt("keep_text") else []
         if not texts:
             return final
-        kept = [t for t in texts if self.claim_verdict(t, ledger, st.guard, st.promise).kind != claims_mod.REJECT]
+        guard = st.guard or always_guard
+        kept = [t for t in texts if self.claim_verdict(t, ledger, guard, st.promise).kind != claims_mod.REJECT]
         if len(kept) < len(texts):
             logging.info("[AGENT] chat %s: %d earlier text(s) held back at the claim gate", chat_id,
                          len(texts) - len(kept))
@@ -1547,10 +1574,11 @@ class AgentLoop:
 
     def _speak_before_card(self, api, chat_id: int, st: TurnState, call: ToolCall) -> None:
         """要出核准卡之前（_card_or_run、ApprovalDesk.request 經 CaptureApi.announce_card）：AI 這一輪已經寫的字先送一則。
-        閘門的證據帳本多算這一張卡（跟出卡之後的帳本一樣：走到確認卡算 ok）。只送一次。"""
+        這張卡還沒按、什麼都還沒做：證據帳本**不算**這張卡（走過確認卡的也濾掉），完成宣稱檢查不分來源一律開——
+        「已經幫你刪掉了」這種字被擋下、不送，卡照出。只送一次。"""
         if st.spoken:
             return
-        text = self._with_lead(chat_id, st, list(st.ledger) + [self._evidence(call, True, True, "")])
+        text = self._with_lead(chat_id, st, [e for e in st.ledger if not e.carded], always_guard=True)
         if text:
             st.spoken = self.say(api, chat_id, text)
             self._sent(kernel.SENT_ANSWER)

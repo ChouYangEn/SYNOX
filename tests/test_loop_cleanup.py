@@ -42,13 +42,39 @@ def test_reset_drops_an_idle_lock_but_keeps_a_held_one(make_bot, owner):
     assert key in loop._locks
     loop.reset(owner, user)
     assert key not in loop._locks
-    held = loop._locks[key]
-    held.acquire()
-    try:
+    with loop._key_lock(key):
+        held = loop._locks[key]
         loop.reset(owner, user)
         assert loop._locks.get(key) is held      # 有一輪正拿著：留著
-    finally:
-        held.release()
+    loop.reset(owner, user)
+    assert key not in loop._locks
+
+
+def test_a_turn_waiting_for_the_lock_keeps_it(make_bot, owner):
+    """拿到鎖物件、還在等的那一輪也算在用：reset 不能在這個空檔拿掉鎖（不然同一段對話會同時跑兩輪）。"""
+    import threading
+    bot = make_bot(["好"])
+    loop = _loop(bot)
+    user = bot.app.users.get_or_create(owner)
+    key = loop.memory_key(owner, user)
+    entered = threading.Event()
+    with loop._key_lock(key):
+        lock = loop._locks[key]
+
+        def waiter():
+            with loop._key_lock(key):
+                entered.set()
+        t = threading.Thread(target=waiter)
+        t.start()
+        for _ in range(200):
+            if loop._lock_users.get(key) == 2:
+                break
+            threading.Event().wait(0.01)
+        assert loop._lock_users.get(key) == 2
+        loop.reset(owner, user)
+        assert loop._locks.get(key) is lock
+    t.join(5)
+    assert entered.is_set() and key not in loop._lock_users
 
 
 def test_an_early_exit_does_not_return_the_previous_ledger(make_bot, owner):

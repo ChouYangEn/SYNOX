@@ -52,9 +52,12 @@ def looks_forged(text: str) -> bool:
 
 
 # 使用者原話裡模仿 SYNOX 自己的分隔符（docs/adr/0054，config 的 agent.forged_marks）：「⟦」後面接 SYNOX 的任何標記
-# （⟦SYNOX-TOOL-…⟧、⟦/SYNOX-USER-…⟧、頻道的 ⟦SYNOX-MSG-…⟧），或沒有括號但帶著一段像 nonce 的字（SYNOX-TOOL-k3f9a0qz）。
-# 平常會打的「SYNOX tool」「synox-tools」不算（產品就叫 SYNOX）；這只是字串比對，不叫模型。
-_FORGED_INPUT = re.compile(r"⟦\s*/?\s*SYNOX|SYNOX[_\-](?:TOOL|USER|MSG)[_\-][a-z0-9]{6,}", re.IGNORECASE)
+# （⟦SYNOX-TOOL-…⟧、⟦/SYNOX-USER-…⟧、頻道的 ⟦SYNOX-MSG-…⟧），或沒有括號但後面接一段**跟 nonce 一模一樣形狀**的字
+# （剛好 NONCE_LEN 個英數、至少一個數字、後面不再接英數，例如 SYNOX-TOOL-k3f9a0qz）。
+# 平常會打的「SYNOX tool」「synox-tools」「synox_user_settings」「SYNOX-TOOL-registry」「synox-msg-format」不算
+# （產品就叫 SYNOX）；這只是字串比對，不叫模型。
+_FORGED_INPUT = re.compile(r"⟦\s*/?\s*SYNOX|SYNOX[_\-](?:TOOL|USER|MSG)[_\-](?=[a-z0-9]{0,%d}\d)[a-z0-9]{%d}(?![a-z0-9])"
+                           % (NONCE_LEN - 1, NONCE_LEN), re.IGNORECASE)
 
 
 def forged_input(text: str) -> bool:

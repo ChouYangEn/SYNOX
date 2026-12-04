@@ -136,3 +136,30 @@ def test_the_exit_code_is_unchanged(make_bot, owner):
     loop.add_hook(hook)
     loop.run_turn(rec, owner, user, "清空筆記")
     assert hook.ends == [(K.EXIT_CARDED, [K.SENT_ANSWER, K.SENT_CARD])]
+
+
+# ── 審查修正（docs/adr/0054 實作備註）──────────────────────────────────────
+
+@pytest.mark.parametrize("llm", [None, {"kind": "fake", "completion_guard": "off"}], ids=["default", "guard-off"])
+def test_a_done_claim_before_an_unpressed_card_is_not_sent(make_bot, owner, llm):
+    """「已經幫你清空了」＋要出卡的工具：卡還沒按，什麼都沒做——那段字不送（不分來源、閘門關著也一樣），卡照出。"""
+    loop, rec, user = _setup(make_bot, owner, [_with_text("好，已經幫你把筆記全部清空了。", ("note__clear", {}))], llm=llm)
+    loop.run_turn(rec, owner, user, "清空筆記")
+    assert len(rec.log) == 1 and rec.log[0][2] is True and "AI 想執行：/note_clear" in rec.log[0][1]
+    assert mem(loop, owner)[-1] == ("assistant", loop.carded_note("note__clear"))
+
+
+def test_only_the_last_earlier_text_is_kept(make_bot, owner):
+    first = "第一步的說明：" + "先把清單裡的東西一項一項看過，確認沒有重複，也確認每一項都有寫清楚數量。" * 2
+    script = [_with_text(first, ("note__add", {"text": "a"})), _with_text(LONG, ("note__add", {"text": "b"})), "記好了"]
+    loop, rec, user = _setup(make_bot, owner, script)
+    loop.run_turn(rec, owner, user, "記兩筆")
+    assert rec.log == [(owner, LONG + "\n\n記好了", False)]               # 前幾步最多一段：最後那一段
+
+
+def test_a_long_progress_only_narration_is_not_kept(make_bot, owner):
+    narration = "收到，這個問題需要先看一下你現在的筆記裡有哪些東西、有沒有重複的項目，" + "再整理一下順序，" * 3 + "我先幫你查一下"
+    assert len(narration) >= said_mod.MIN_EARLIER
+    loop, rec, user = _setup(make_bot, owner, [_with_text(narration, ("note__list", {})), "你有三筆筆記。"])
+    loop.run_turn(rec, owner, user, "我有幾筆筆記")
+    assert rec.log == [(owner, "你有三筆筆記。", False)]

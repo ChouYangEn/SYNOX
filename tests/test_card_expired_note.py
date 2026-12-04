@@ -118,3 +118,26 @@ def test_web_thread_gets_the_note(make_bot, owner):
     loop.run_turn(api, owner, user, "嗨")
     assert ("assistant", EXPECTED) in mem(loop, loop.memory_key(owner, user, "t9"))
     assert loop.history.get(owner) is None
+
+
+def test_a_telegram_card_noted_during_a_web_turn_goes_to_the_telegram_memory(make_bot, owner):
+    """卡沒有 thread（Telegram 發的）：在網頁那一段開輪時補記，記進私訊那一份，不是網頁那一段。"""
+    class Web(FakeChannel):
+        thread = "t9"
+    bot, loop, desk, now = _setup(make_bot, [_card(), "好"])
+    user = bot.app.users.get_or_create(owner)
+    loop.run_turn(FakeChannel(), owner, user, "清空筆記")
+    now[0] += bot.app.timing.confirm_ttl + 1
+    loop.run_turn(Web(), owner, user, "嗨")
+    assert ("assistant", EXPECTED) in mem(loop, owner)
+    assert ("assistant", EXPECTED) not in mem(loop, loop.memory_key(owner, user, "t9"))
+
+
+def test_put_collects_an_expired_ai_card_exactly_once(make_bot, owner):
+    bot, loop, desk, now = _setup(make_bot, [_card()])
+    loop.run_turn(FakeChannel(), owner, bot.app.users.get_or_create(owner), "清空筆記")
+    now[0] += bot.app.timing.confirm_ttl + 1
+    desk.pending.put({"path": "x"}, 999, 60)
+    desk.pending.put({"path": "y"}, 999, 60)
+    assert len(desk.pending.expired) == 1
+    assert len(desk.take_expired(loop, owner)) == 1 and desk.take_expired(loop, owner) == []

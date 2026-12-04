@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Callable, List, Optional
 
 from isdtelekit.core.registry import BUTTON
@@ -54,13 +55,21 @@ class Cards(Pending):
         self.expired: List[tuple] = []          # (payload, 主人 id)
 
     def put(self, payload, owner_id, ttl: float) -> str:
+        """跟 SDK 的 Pending.put 一樣（清掉過期的、放進新的、回 token），但收起過期的 AI 卡與清掉它們在**同一段鎖**裡做完：
+        不會有「收的時候還沒過期、清的時候過期了」而漏記，也不會收兩次。"""
+        token = secrets.token_hex(4)
         now = self._clock()
         with self._lock:
-            for item_payload, owner, expires in self._items.values():
-                if expires <= now and isinstance(item_payload, dict) and item_payload.get("waker") is not None:
-                    self.expired.append((item_payload, owner))
+            kept = {}
+            for key, item in self._items.items():
+                if item[2] > now:
+                    kept[key] = item
+                elif isinstance(item[0], dict) and item[0].get("waker") is not None:
+                    self.expired.append((item[0], item[1]))
             del self.expired[:-KEEP_EXPIRED]
-        return super().put(payload, owner_id, ttl)
+            kept[token] = (payload, owner_id, now + ttl)
+            self._items = kept
+        return token
 
     def someone_elses(self, token: str, clicker_id) -> bool:
         with self._lock:
