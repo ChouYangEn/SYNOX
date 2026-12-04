@@ -427,7 +427,8 @@ class AgentLoop:
     def system_prompt(self, skills, tools, native: bool, user=None, nonce: str = "") -> str:
         """提示的第 1～5 層（agent/prompt.py）：身分、行為守則與承諾規則、能力清單（工具登記索引）、說明書索引、
         文字協定的工具規格。不含這一輪的東西（分隔符、時間在第 7 層）：多輪之間逐字相同。nonce 留著給覆寫的子類別。"""
-        return prompt_mod.head(self.app, user, self.visible_packs(user), skills, tools, native)
+        return prompt_mod.head(self.app, user, self.visible_packs(user), skills, tools, native,
+                               answer_rules=self.opt("answer_rules"))
 
     def turn_layer(self, tools, nonce: str) -> str:
         """第 7 層（永遠放最後）：本輪規則（llm.prompt_tail 開才重複關鍵規則）＋分隔符＋現在時間。"""

@@ -3,7 +3,8 @@
 
     層  函式                     內容                                                  何時變        上限（字）
     1   identity()               我是誰、跑在哪、跟誰說話、語氣、語音輸入的錯字          不變           IDENTITY_MAX
-    2   conduct(tools)           行為守則＋承諾規則 6 條（＋agent.always，always_block）  不變           CONDUCT_MAX
+    2   conduct(tools)           行為守則＋承諾規則 6 條（＋答案的 2 條，agent.answer_rules；  不變       CONDUCT_MAX
+                                 ＋agent.always，always_block）
     3   capabilities(...)        能力清單：工具登記索引（agent/index.py，ADR 0030）       裝卸工具才變   CAPS_MAX（3、4 層合計）
     4   （同上）                 技能索引：每個說明書一行，全文用 skill_read 讀
     5   tool_specs(tools, native) 這一輪挑到的工具（只有文字協定才寫進提示；原生工具走 API）  每輪
@@ -70,18 +71,24 @@ CONDUCT_REST = [
     "5. 不替工具發明保證或限制：工具沒說的就不要說。",
     "6. 工具失敗就照實說失敗，附上原因。",
 ]
+# 答案的兩條要求（docs/adr/0054，config 的 agent.answer_rules）：接在承諾規則後面
+CONDUCT_ANSWER = [
+    "7. 這一輪有寫入（新增、修改、刪除）時，回答裡一行一筆列出改了哪幾筆。",
+    "8. 不是工具查到的數字（自己算的、推的、記得的）要標「估計」。",
+]
 
 
 def has_commands(tools) -> bool:
     return any(getattr(t, "name", "") not in (SKILL_READ, tools_mod.CANNOT_DO) for t in tools or ())
 
 
-def conduct(tools=()) -> str:
-    """第 2 層。有「做不到」的出口（system__cannot_do）才叫它用；其他字跟工具清單無關（多輪逐字相同）。"""
+def conduct(tools=(), answer_rules: bool = False) -> str:
+    """第 2 層。有「做不到」的出口（system__cannot_do）才叫它用；其他字跟工具清單無關（多輪逐字相同）。
+    answer_rules（agent.answer_rules，docs/adr/0054）：多答案的兩條要求；關＝跟以前一字不差。"""
     head = CONDUCT_TOOLS
     if any(getattr(t, "name", "") == tools_mod.CANNOT_DO for t in tools or ()):
         head += CONDUCT_CANNOT
-    return "\n".join([CONDUCT_HEAD, head] + CONDUCT_REST)
+    return "\n".join([CONDUCT_HEAD, head] + CONDUCT_REST + (CONDUCT_ANSWER if answer_rules else []))
 
 
 def always_block(app, user=None, packs: Optional[Iterable] = None) -> str:
@@ -214,9 +221,10 @@ def turn_rules(tools, nonce: str, now: Optional[datetime] = None, *, repeat: boo
 
 # ── 組起來 ──────────────────────────────────────────────────────────────
 
-def head(app, user=None, packs: Optional[Iterable] = None, skills=(), tools=(), native: bool = True) -> str:
-    """第 1～5 層（第 1～4 層多輪之間逐字相同；第 5 層只有文字協定才有字）。"""
-    parts = [identity(), conduct(tools), always_block(app, user, packs) if app is not None else "",
+def head(app, user=None, packs: Optional[Iterable] = None, skills=(), tools=(), native: bool = True,
+         answer_rules: bool = False) -> str:
+    """第 1～5 層（第 1～4 層多輪之間逐字相同；第 5 層只有文字協定才有字）。answer_rules：見 conduct。"""
+    parts = [identity(), conduct(tools, answer_rules), always_block(app, user, packs) if app is not None else "",
              capabilities(app, user, packs, skills) if app is not None else skill_index(list(skills or ())),
              tool_specs(tools, native)]
     return "\n\n".join(p for p in parts if p)
