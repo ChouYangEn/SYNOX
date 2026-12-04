@@ -195,7 +195,7 @@ self._dirty: Set[int] = set()                   # 要寫的人
 - 讀檔：先 `inspect_file`（只看、不拿鎖）。**真的解不開、不是 JSON、形狀不對**＝改名 `.corrupt-<時間>`、從空的開始，**不 frozen**（之後照常寫新的檔；
   §4 寫的「失敗＝frozen」跟 §7 的「改名、從空的開始」以 §7 為準，跟 0053 的佇列同一種做法）。`too_new` 才 frozen（不讀不寫，位元組不動）。
   舊版才 `upgrade_file`；它回 `failed`（別的程序拿著鎖＝`BusyError`，或步驟出錯）＝**BUSY：不改名、這次不算讀過、也不寫**（免得蓋掉檔裡的段），下次碰到再讀；
-  之後讀到時，這段時間記的接在檔裡那段的後面（不是同一份的重複）。`Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），一律當壞檔。
+  之後讀到時，這段時間記的接在檔裡那段的後面（`join_messages`：檔的尾巴跟記憶體的開頭重疊的只留一份，存檔關了又開時同一段不會變兩份）。`Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），一律當壞檔。
 - 卡片結果的上限 `wake.KEEP_RESULTS` **每個人各自計**（`_card_owner` 記每個記號屬於誰；`note_card` 與讀檔都經 `_cap_cards`）：伺服器版讀進 A 的舊結果不會擠掉 B 的。
   只有一個人時跟以前的全體上限一樣。`_ensure` 的合併在 `_mem_guard` 底下、包 try（不往外丟）。
 - `memory_days`／`persist_memory` 跟 0051／0053／0054 一樣「只有寫了才放進 agent 區塊」（`config.AGENT_MEMORY_DEFAULTS`），寫錯＝預設＋doctor 一行。
@@ -215,3 +215,12 @@ self._dirty: Set[int] = set()                   # 要寫的人
   - 讀檔的時機照實寫：重開後第一次碰到某個人的地方（一輪、按鈕的 `note_card`、`/ai_reset`、常駐助理）就在那條執行緒上解他的檔，約幾十毫秒（一次 scrypt）；寫才一律排開。
   - 網頁對話紀錄檔重建時段號從 c1 重來：新段一律經「＋新對話」（`/api/chats`），那裡先 `reset` 同號的舊記憶（`_forget_thread`），所以不會接上舊的 `thread:cN`
     （有測試）；固定的兩段（工具頁、常駐助理）照舊接著用。
+- 複查修正（同日）：
+  - **讀不到檔時忘掉的段不准回來**：`reset` 把那段記進「已忘掉」名單（`_tomb[人]`＝檔裡的段名），**寫成功才拿掉**。名單還在時：讀檔合併一律跳過那幾段
+    （連它們引用的卡片結果）；存檔開著＝這個人一直是 dirty，讀到檔的當下就排一次寫（寫的是讀過檔的記憶體，沒有那段），寫成功才清名單；
+    存檔關著＝scrubber 不是試一次就放棄：當下試、背景再試一次、之後**每輪收尾**再試，接上新的 scrubber 時也試；名單在 `set_memory` 換 store 時**不清**，
+    所以「關著讀不到 → 忘掉 → 打開」也讀不回來。
+  - 忘掉一段成功之後，這個人在 `agent_memory/_migration_backups/` 的升級前備份一起刪掉（`drop_backups`）：舊版的備份裡還有那段的字。
+  - 存檔關著時 scrubber 也用設定的 `memory_days`：接上時背景清一次超過天數的 `.corrupt-` 證據檔與升級前備份（`sweep(segments=False)`，段本身不動）。
+  - 還留著的縫：讀不到檔（別的程序拿著升級的鎖）的期間忘掉一段，**SYNOX 在讀得到之前就重開**，名單只在記憶體，重開後那段會回來。
+    鎖只在升級舊版檔的那一下拿，這個時間窗很小；要補就得把名單也存檔（另案）。
