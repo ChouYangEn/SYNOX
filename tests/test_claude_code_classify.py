@@ -72,8 +72,10 @@ class Done:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def adapter(runner):
-    return ClaudeCodeAdapter(runner=runner, which=lambda: "claude")
+def adapter(runner, classify_errors=True):
+    a = ClaudeCodeAdapter(runner=runner, which=lambda: "claude")
+    a.classify_errors = classify_errors          # agent.deferred 開著時 set_adapter 設的
+    return a
 
 
 def test_errors_carry_kind_and_keep_the_words():
@@ -95,9 +97,34 @@ def test_errors_carry_kind_and_keep_the_words():
         adapter(broken).chat([])
     assert str(e.value) == "叫不起 claude：壞了" and e.value.kind == "unknown"
 
+    missing = ClaudeCodeAdapter(runner=lambda *a, **k: None, which=lambda: None)
+    missing.classify_errors = True
     with pytest.raises(LLMError) as e:
-        ClaudeCodeAdapter(runner=lambda *a, **k: None, which=lambda: None).chat([])
+        missing.chat([])
     assert e.value.kind == "unknown"
+
+
+def test_off_errors_have_no_kind_like_before():
+    """agent.deferred 關著：Claude Code 的錯誤照舊沒有種類（備援照舊當 unknown），字也一樣。"""
+    out = json.dumps({"is_error": True, "result": "Claude AI usage limit reached"})
+    with pytest.raises(LLMError) as e:
+        adapter(lambda *a, **k: Done(1, out), classify_errors=False).chat([])
+    assert str(e.value) == "Claude Code 回了錯誤：Claude AI usage limit reached。是不是還沒登入？"
+    assert e.value.kind == "" and e.value.retry_after is None
+
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired("claude", 180)
+    with pytest.raises(LLMError) as e:
+        adapter(slow, classify_errors=False).chat([])
+    assert e.value.kind == "" and str(e.value) == "Claude Code 超過 180 秒沒回。"
+    assert ClaudeCodeAdapter(which=lambda: "claude").classify_errors is False
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("request id 14290 failed", "unknown"), ("trace 52901 broke", "unknown"), ("API Error: 529", "overloaded"),
+    ("error (429)", "rate_limited"), ("API Error: 503 upstream", "server_error"), ("API Error: 5000", "unknown")])
+def test_status_codes_need_a_boundary(text, kind):
+    assert classify(1, err(text), "", now=NOW)[0] == kind
 
 
 def test_internal_retries_only_when_set():
@@ -121,10 +148,10 @@ def test_set_adapter_sets_retries_on_router_members(make_bot):
     router = SimpleNamespace(members=[SimpleNamespace(inner=inner), SimpleNamespace(inner=object())])
     assert claude_members(router) == [inner]
     _deferred_adapter(bot.app, router, {"trace": True})               # agent 區塊沒寫＝開，預設 2
-    assert inner.internal_retries == 2
+    assert inner.internal_retries == 2 and inner.classify_errors is True
     other = ClaudeCodeAdapter(runner=lambda *a, **k: None, which=lambda: "claude")
     _deferred_adapter(bot.app, other, {"deferred": False})
-    assert other.internal_retries is None
+    assert other.internal_retries is None and other.classify_errors is False
     _deferred_adapter(bot.app, other, {"trace": True, "deferred_claude_retries": 0})
     assert other.internal_retries == 0
 

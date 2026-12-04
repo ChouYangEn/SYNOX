@@ -292,6 +292,7 @@ def _deferred_adapter(app, adapter, agent: dict) -> None:
     from synox.llm.router import claude_members
     for member in claude_members(adapter):
         member.internal_retries = deferred.setting(agent, "deferred_claude_retries")
+        member.classify_errors = True                 # 錯誤帶種類只在開著時（關著＝Claude Code 的錯誤照舊沒有種類）
     aicall.health_of(app).reset()
 
 

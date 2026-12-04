@@ -38,9 +38,13 @@ _AUTH = ("/login", "not logged in", "invalid api key", "authentication", "oauth 
 _QUOTA_TEXT = ("usage limit", "session limit", "weekly limit", "credit balance", "billing",
                "spend limit", "spending limit")
 _LIMIT_REACHED = "limit reached"         # 額度用完的字樣，但「rate limit reached」是限流：排在限流後面看
-_RATE = ("rate limit", "rate_limit", "429")
-_OVERLOADED = ("overloaded", "529")
-_SERVER = ("internal server error", "api error: 5", "api_error")
+_RATE = ("rate limit", "rate_limit")
+_OVERLOADED = ("overloaded",)
+_SERVER = ("internal server error", "api_error")
+# 狀態碼只認「有邊界」的（不在別的數字或字裡）：「API Error: 429」「(429)」算，「14290」「id 52901」不算
+_RATE_CODE = re.compile(r"(?<![\w.])429(?![\w.])")
+_OVERLOADED_CODE = re.compile(r"(?<![\w.])529(?![\w.])")
+_SERVER_CODE = re.compile(r"api error:\s*5\d\d(?!\d)")
 _RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
 _EPOCH = re.compile(r"limit reached\|(\d{9,11})")
 
@@ -91,13 +95,13 @@ def classify(returncode: int, data: dict, stderr: str, *, now: Optional[datetime
         return "auth_invalid", None
     if any(w in low for w in _QUOTA_TEXT):
         return "quota_exhausted", _reset_seconds(low, now)
-    if any(w in low for w in _RATE):
+    if any(w in low for w in _RATE) or _RATE_CODE.search(low):
         return "rate_limited", _reset_seconds(low, now)
     if _LIMIT_REACHED in low:
         return "quota_exhausted", _reset_seconds(low, now)
-    if any(w in low for w in _OVERLOADED):
+    if any(w in low for w in _OVERLOADED) or _OVERLOADED_CODE.search(low):
         return "overloaded", None
-    if any(w in low for w in _SERVER):
+    if any(w in low for w in _SERVER) or _SERVER_CODE.search(low):
         return "server_error", None
     return "unknown", None
 
@@ -181,6 +185,15 @@ class ClaudeCodeAdapter(ChatAdapter):
         # Claude Code 的內建重試（docs/adr/0053 §3）：None＝不傳 env（跟以前一模一樣，claude 照它自己的預設 10 次）；
         # 有值＝env 帶 CLAUDE_CODE_MAX_RETRIES。agent.deferred 開著時由 agent.set_adapter 設成 agent.deferred_claude_retries。
         self.internal_retries: Optional[int] = None
+        # 錯誤帶種類（docs/adr/0053 §1）：只有 agent.deferred 開著才帶（agent.set_adapter 設 True）。關著＝跟以前一樣不帶種類
+        # （備援 waterfall 照舊當成 unknown；帶了種類，預設 triggers 會因額度、限流、沒登入而換來源或出卡）。
+        self.classify_errors = False
+
+    def _error(self, message: str, kind: str, retry_after: Optional[float] = None) -> LLMError:
+        """給人看的字一個都不改；classify_errors 開著才帶種類與 retry_after。"""
+        if not self.classify_errors:
+            return LLMError(message)
+        return LLMError(message, kind=kind, retry_after=retry_after)
 
     def _env_kw(self) -> dict:
         """給 subprocess 的 env 參數：internal_retries 沒設＝{}（呼叫的參數跟以前一字不差）。"""
@@ -199,7 +212,7 @@ class ClaudeCodeAdapter(ChatAdapter):
             raise no_vision(self.name)
         exe = self._which()                         # stop：claude -p 沒有停止詞的旗標，忽略（supports_stop=False）
         if not exe:
-            raise LLMError(NOT_FOUND, kind="unknown")
+            raise self._error(NOT_FOUND, "unknown")
         if self.workdir:
             os.makedirs(self.workdir, exist_ok=True)
         abort = ABORT.get()
@@ -212,9 +225,9 @@ class ClaudeCodeAdapter(ChatAdapter):
                                  encoding="utf-8", errors="replace", timeout=self.timeout,
                                  cwd=self.workdir or None, creationflags=flags, **self._env_kw())
             except subprocess.TimeoutExpired:
-                raise LLMError(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", kind="timeout")
+                raise self._error(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", "timeout")
             except OSError as e:
-                raise LLMError(f"叫不起 claude：{e}", kind="unknown")
+                raise self._error(f"叫不起 claude：{e}", "unknown")
             returncode, stdout, stderr = done.returncode, done.stdout, done.stderr
         return self._parse(returncode, stdout, stderr)
 
@@ -227,7 +240,7 @@ class ClaudeCodeAdapter(ChatAdapter):
                          text=True, encoding="utf-8", errors="replace", cwd=self.workdir or None, **tree_flags(),
                          **self._env_kw())
         except OSError as e:
-            raise LLMError(f"叫不起 claude：{e}", kind="unknown")
+            raise self._error(f"叫不起 claude：{e}", "unknown")
         killed = []
 
         def force() -> None:
@@ -249,7 +262,7 @@ class ClaudeCodeAdapter(ChatAdapter):
                     proc.communicate(timeout=10)
                 except Exception:
                     pass
-                raise LLMError(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", kind="timeout")
+                raise self._error(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", "timeout")
         finally:
             undo()
         if killed:
@@ -266,7 +279,7 @@ class ClaudeCodeAdapter(ChatAdapter):
         if returncode != 0 or data.get("is_error") or "result" not in data:
             detail = data.get("result") or (stderr or out or "").strip()[-200:]
             kind, wait = classify(returncode, data, stderr)
-            raise LLMError(f"Claude Code 回了錯誤：{detail or '（沒有訊息）'}。是不是還沒登入？", kind=kind, retry_after=wait)
+            raise self._error(f"Claude Code 回了錯誤：{detail or '（沒有訊息）'}。是不是還沒登入？", kind, wait)
         usage = data.get("usage") or {}
         counted = {"input": int(usage.get("input_tokens") or 0), "output": int(usage.get("output_tokens") or 0)}
         try:                                      # claude 自己算的這次花費（含快取等；訂閱制下是約當 API 價）
