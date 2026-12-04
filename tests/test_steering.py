@@ -758,3 +758,26 @@ def test_unclaimed_head_ticket_is_dropped_after_a_while():
     t.start()
     t.join(3)
     assert ran == [True] and ghost.cancelled == "unclaimed" and not lane.busy("k")
+
+
+def test_force_stop_does_not_block_the_receiving_thread(make_bot, owner):
+    """S3：強制停的殺程序（taskkill 最多幾秒）在背景做：叫停的那一句馬上回。"""
+    started, killed, slow = threading.Event(), threading.Event(), threading.Event()
+
+    def killable(messages, tools):
+        def kill():
+            assert slow.wait(10)                                         # 很慢的殺程序
+            killed.set()
+        ABORT.get().on_force(kill)
+        started.set()
+        assert killed.wait(10)
+        raise LLMError("（已強制停）", kind=ABORTED)
+    bot, loop, ends = setup(make_bot, [killable])
+    bot.say(owner, "做一件很久的事")
+    assert started.wait(5)
+    bot.say(owner, "/ai_stop")
+    bot.say(owner, "/ai_stop")                                           # 殺程序還卡著，這一句照樣馬上回
+    assert stop.FORCE_KILLED in bot.api.texts(owner) and not killed.is_set()
+    slow.set()
+    done(bot)
+    assert ends.ends == [kernel.EXIT_FORCED]

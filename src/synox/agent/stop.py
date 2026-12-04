@@ -197,7 +197,7 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
     killable = ctx.cancel.killable
     phase = ctx.phase
     first = not ctx.cancel.forced
-    ctx.cancel.request("user", force=True, by=uid)
+    ctx.cancel.request("user", force=True, by=uid, background=True)   # 殺程序（taskkill）在背景做，這裡馬上回
     if killable and first:
         text = FORCE_KILLED
     elif phase == "model":

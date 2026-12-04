@@ -99,9 +99,10 @@ class CancelFlag:
         self._children: List["CancelFlag"] = []
         self._on_force: List[Callable[[], None]] = []
 
-    def request(self, reason: str = "", *, force: bool = False, by: int = 0) -> None:
+    def request(self, reason: str = "", *, force: bool = False, by: int = 0, background: bool = False) -> None:
         """by：誰要求的（記追蹤）。force＝True 時依序呼叫 on_force 登記的函式（各自 try/except），子輪的也叫。
-        強制動作每個 flag 只叫一次：子輪已經因為父輪強制停叫過了，子輪自己再 request(force=True) 不重跑。"""
+        強制動作每個 flag 只叫一次：子輪已經因為父輪強制停叫過了，子輪自己再 request(force=True) 不重跑。
+        background＝True：旗標當場設好，強制動作（例如 taskkill，最多幾秒）丟到背景執行緒做，呼叫端馬上回（收訊的執行緒不卡）。"""
         with self._lock:
             self._requested = True
             if reason and not self._reason:
@@ -109,7 +110,9 @@ class CancelFlag:
             if by and not self._by:
                 self._by = int(by)
             self._forced = self._forced or bool(force)
-        if force:
+        if force and background:
+            threading.Thread(target=self._fire, daemon=True, name="agent-force-stop").start()
+        elif force:
             self._fire()
 
     def _fire(self) -> None:
