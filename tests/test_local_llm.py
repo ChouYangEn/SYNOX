@@ -126,7 +126,11 @@ def test_ollama_streams_ndjson_with_num_ctx_think_off_and_native_tools():
     assert stream.closed
 
 
-def test_ollama_tool_calls_and_no_num_ctx_when_zero():
+def _chat_body(opener):
+    return next(c["body"] for c in opener.calls if c["path"] in CHAT_PATHS)
+
+
+def test_ollama_tool_calls_and_no_num_ctx_when_zero_and_the_model_cannot_be_inspected():
     stream = FakeResp(ndjson({"message": {"role": "assistant", "content": "", "tool_calls": [
         {"function": {"name": "money__add", "arguments": {"amount": "80"}}}]}, "done": False},
         {"done": True, "prompt_eval_count": 50, "eval_count": 9}))
@@ -134,7 +138,8 @@ def test_ollama_tool_calls_and_no_num_ctx_when_zero():
     reply = a.chat([Message(USER, "記 80")], [SPEC])
     assert reply.tool_calls[0].name == "money__add" and reply.tool_calls[0].args == {"amount": "80"}
     assert reply.tool_calls[0].id
-    assert "num_ctx" not in opener.calls[0]["body"]["options"]
+    # 0＝SYNOX 自己選（docs/adr/0055）；但這裡唯讀的 inspect 讀不到模型（沒有 /api/tags）：照舊不送
+    assert "num_ctx" not in _chat_body(opener)["options"]
 
 
 def test_tools_false_sends_no_tools():
@@ -741,7 +746,7 @@ def test_local_reply_reports_where_it_was_cut_and_takes_a_one_off_budget():
     done = ndjson({"message": {"content": "半"}, "done": True, "done_reason": "length"})
     b, ob = ollama({("POST", "/api/chat"): FakeResp(done)})
     assert b.chat([Message(USER, "x")], max_tokens=2048).finish == "length"
-    assert ob.calls[0]["body"]["options"]["num_predict"] == 2048
+    assert _chat_body(ob)["options"]["num_predict"] == 2048
 
 
 def test_local_defaults_to_4096_max_tokens_unless_written():
@@ -877,3 +882,91 @@ def test_web_test_really_sends_and_says_when_the_loaded_context_is_too_small(mak
     assert status == 200 and data["ok"] is True and data["sent"] is True and data["reply"] == "好"
     assert "✅ 模型有回話" in data["message"] and "只有 512" in data["message"] and "重新載入" in data["message"]
     assert "/v1/chat/completions" in fake.paths() and "/api/v1/models/load" not in fake.paths()
+
+
+# ── 一次能讀多長（docs/adr/0055）：模型載入後重問、llama.cpp 的 /props、問不到用猜值 ─────────────────
+
+def test_ollama_asks_again_after_the_model_is_loaded():
+    clock = Clock()
+    state = {"models": []}
+    a, opener = ollama({("GET", "/api/ps"): json_resp(state)}, clock=clock)
+    assert a.server_context() == local.OLLAMA_DEFAULT_CTX               # 還沒載入：猜 Ollama 的預設
+    assert a.server_context() == local.OLLAMA_DEFAULT_CTX and opener.paths().count("/api/ps") == 1   # 30 秒內不重問
+    state["models"] = [{"name": "qwen3.5:9b", "context_length": 8192}]
+    clock.t += local.LOADED_CONTEXT_TTL + 1
+    assert a.server_context() == 8192                                   # 以前問一次就放棄，永遠是 None
+    clock.t += local.LOADED_CONTEXT_TTL + 1
+    assert a.server_context() == 8192 and opener.paths().count("/api/ps") == 2      # 問到了就記住
+
+
+def test_other_server_reads_llamacpp_props_and_guesses_otherwise():
+    a, opener = ollama({("GET", "/v1/models"): json_resp({"data": [{"id": "m"}]}),
+                        ("GET", "/props"): json_resp({"default_generation_settings": {"n_ctx": 16384}})},
+                       model="m", server="other", base_url="http://127.0.0.1:8080/v1")
+    assert a.loaded_context() == 16384 and a.server_context() == 16384
+    assert not any(p in CHAT_PATHS for p in opener.paths())
+    b, _ = ollama({}, model="m", server="vllm")
+    assert b.loaded_context() is None and b.server_context() == 8192    # 讀不到：保守的猜值，不是 0（不裁）
+    c, _ = ollama({("GET", "/api/v0/models"): json_resp({"data": [{"id": "m", "state": "not-loaded",
+                                                                     "max_context_length": 131072}]})},
+                  model="m", server="lmstudio")
+    assert c.loaded_context() is None and c.server_context() == 4096    # 沒載入：不用「最多多長」
+
+
+# ── Ollama 沒填 context：SYNOX 自己選 num_ctx（docs/adr/0055；以前 0＝伺服器預設，提示太長會被靜默截掉）──────
+
+def _auto(ram, max_tokens=4096, **routes_extra):
+    stream = lambda: FakeResp(ndjson({"message": {"content": "好"}, "done": True, "prompt_eval_count": 3000,
+                                      "eval_count": 1}))
+    routes = {("GET", "/api/tags"): json_resp(TAGS), ("POST", "/api/show"): json_resp(SHOW),
+              ("POST", "/api/chat"): stream, **routes_extra}
+    return ollama(routes, ram=lambda: ram, max_tokens=max_tokens)
+
+
+def test_ollama_without_a_context_gets_one_chosen_from_memory_and_sends_it_every_time():
+    a, opener = _auto((64 * 10 ** 9, 128 * 10 ** 9))
+    assert a.server_context() == 16384                                   # 預算跟送出去的是同一個值
+    a.chat([Message(SYSTEM, "系統"), Message(USER, "hi")], [SPEC])
+    a.chat([Message(USER, "again")])
+    bodies = [c["body"] for c in opener.calls if c["path"] == "/api/chat"]
+    assert [b["options"]["num_ctx"] for b in bodies] == [16384, 16384]
+    assert opener.paths().count("/api/tags") == 1                        # 只選一次
+    assert a.effective_context()[0] == 16384
+
+
+def test_auto_context_stays_within_memory_and_falls_back_to_8192_when_unmeasured():
+    tight, _ = _auto((13_700_000_000, 16 * 10 ** 9))                    # 13.7 GB 可用：16384 超過 60%，8192 沒有
+    assert tight.num_ctx() == 8192
+    tiny, opener = _auto((4 * 10 ** 9, 8 * 10 ** 9))                    # 連 8192 都吃不消：不送，照 Ollama 的預設
+    assert tiny.num_ctx() == 0 and tiny.server_context() == local.OLLAMA_DEFAULT_CTX
+    tiny.chat([Message(USER, "hi")])
+    assert "num_ctx" not in _chat_body(opener)["options"]
+    unknown, _ = _auto((None, None))
+    assert unknown.num_ctx() == 8192
+    written, _ = ollama({}, context_size=4096)
+    assert written.num_ctx() == 4096                                     # 自己填了就照填的
+    lms, _ = ollama({}, server="lmstudio", model="m")
+    assert lms.num_ctx() == 0                                            # 其他伺服器 SYNOX 送不過去
+
+
+def test_auto_context_retries_inspect_later_when_ollama_is_not_reachable():
+    clock = Clock()
+    state = {"up": False}
+
+    def tags():
+        return FakeResp(body=TAGS) if state["up"] else urllib.error.URLError(ConnectionRefusedError())
+    a, opener = ollama({("GET", "/api/tags"): tags, ("POST", "/api/show"): json_resp(SHOW)}, clock=clock,
+                       ram=lambda: (64 * 10 ** 9, 128 * 10 ** 9), max_tokens=4096)
+    assert a.num_ctx() == 0 and a.num_ctx() == 0 and opener.paths().count("/api/tags") == 1
+    state["up"] = True
+    clock.t += local.LOADED_CONTEXT_TTL + 1
+    assert a.num_ctx() == 16384
+
+
+def test_auto_choice_is_a_pure_function_of_the_report_and_memory():
+    report = {"reachable": True, "model_found": True, "model_size": 6_594_474_711, "max_context": 262144,
+              "model_info": SHOW["model_info"]}
+    assert local_advice.auto_ollama_ctx(report, ram=(64 * 10 ** 9, None), max_tokens=4096) == 16384
+    assert local_advice.auto_ollama_ctx({**report, "max_context": 4096}, ram=(None, None)) == 4096
+    assert local_advice.auto_ollama_ctx({**report, "model_found": False}, ram=(64 * 10 ** 9, None)) is None
+    assert local_advice.auto_ollama_ctx(None, ram=(None, None)) is None

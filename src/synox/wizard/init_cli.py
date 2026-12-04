@@ -231,7 +231,7 @@ def ask_local(p: Prompter, args, old: dict, notes: List[str], advice=None) -> tu
     default_ctx = given_ctx if given_ctx is not None else (old.get("context_size") or
                                                           (result or {}).get("recommended") or 8192)
     if p.interactive and given_ctx is None:
-        answer = p.text("   context-size（0＝用伺服器預設）", str(default_ctx))
+        answer = p.text("   context-size（0＝自動）", str(default_ctx))
         default_ctx = int(answer) if answer.strip().isdigit() else answer
     llm, err = logic.llm_settings("local", server=server, base_url=base_url, model=model or "",
                                   context_size=default_ctx, tools=old.get("tools", True),

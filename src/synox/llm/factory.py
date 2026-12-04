@@ -113,6 +113,6 @@ def _make_one(config, llm: dict, vault=None, *, session=None, opener=None) -> Op
         except ValueError as e:
             raise LLMError(f"AI 來源的設定不對：{e}")
         return build_source(llm, resolve_secret(s["api_key"], vault) if s["api_key"] else "", http=session,
-                            vision=vision, max_tokens=max_tokens)
+                            vision=vision, max_tokens=max_tokens, opener=opener)
     logging.error("[LLM] unknown llm.kind %r", kind)
     return None

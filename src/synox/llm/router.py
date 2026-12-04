@@ -126,6 +126,20 @@ def _weak(adapter) -> bool:
     return False
 
 
+def _ask(adapter, name: str) -> Optional[int]:
+    """成員的 loaded_context()／server_context()（有的話）；沒有、丟例外、不是正整數＝None。"""
+    fn = getattr(adapter, name, None)
+    if not callable(fn):
+        return None
+    try:
+        value = fn()
+    except Exception:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
 def source_of(adapter) -> str:
     """成員在分類樹上的位置（只是標示，router 不會拿它去找 adapter）。"""
     from synox.llm.easy_llm import LEGACY_SOURCES
@@ -268,6 +282,32 @@ class RouterAdapter(ChatAdapter):
 
     def check_vision(self) -> bool:
         return all(a.check_vision() for a in (m.inner for m in self.members))
+
+    # 一次能讀多長（docs/adr/0055）：換來源時不能突然放不下，所以取有回報的成員裡最小的。
+    def _member_contexts(self) -> List[Tuple[int, bool]]:
+        """[(上限, 是不是確切值)]：每個有回報的成員一筆（雲端成員不回報＝不算）。絕不丟例外。"""
+        out = []
+        for a in (m.inner for m in self.members):
+            exact = _ask(a, "loaded_context")
+            if exact:
+                out.append((exact, True))
+                continue
+            value = _ask(a, "server_context")
+            if value:
+                out.append((value, False))
+        return out
+
+    def loaded_context(self) -> Optional[int]:
+        """每個有回報的成員都是確切值＝其中最小的；有任何一個只是猜的（或都沒回報）＝None（交給 server_context）。"""
+        found = self._member_contexts()
+        if found and all(exact for _value, exact in found):
+            return min(value for value, _exact in found)
+        return None
+
+    def server_context(self) -> Optional[int]:
+        """有回報的成員裡最小的（確切值與猜值一起比）；只有雲端成員＝None（loop 行為不變）。"""
+        found = self._member_contexts()
+        return min(value for value, _exact in found) if found else None
 
     def label(self, member_id: str) -> str:
         return self.labels.get(member_id, member_id)

@@ -127,8 +127,22 @@ def quota_words(text: str) -> bool:
     low = (text or "").lower()
     return any(m in low for m in _QUOTA)
 _CONTEXT = ("context_length_exceeded", "maximum context length", "context size has been exceeded")
+# 本地伺服器的溢位字樣（照 ntu_easy_llm 的 _LOCAL_CONTEXT；docs/adr/0055）：llama.cpp「exceeds the available context
+# size」／exceed_context_size_error【推測】、LM Studio「… greater than the context length」「context length of only N」
+# 【推測】。這幾個要**同時**有 exceed／greater than／maximum／only 其中之一才算（只有 "context" 一個字的 400 不是溢位）。
+_CONTEXT_LOCAL = ("exceeds the available context size", "exceed_context_size_error", "greater than the context length",
+                  "context length of only")
+_CONTEXT_NEEDS = ("exceed", "greater than", "maximum", "only")
 # 模型名稱打錯／伺服器上沒有：OpenAI 是 404＋model_not_found，相容伺服器常常是 400／404＋「model … not found／does not exist」
 _MODEL = ("model_not_found", "no such model", "model not found", "does not exist", "not found")
+
+
+def context_words(text: str) -> bool:
+    """這段字是不是「提示超過模型一次能讀的長度」（小寫比對；規則見 _CONTEXT_LOCAL）。"""
+    low = (text or "").lower()
+    if any(m in low for m in _CONTEXT):
+        return True
+    return any(m in low for m in _CONTEXT_LOCAL) and any(w in low for w in _CONTEXT_NEEDS)
 
 
 def http_kind(status: int, body: str = "") -> str:
@@ -145,7 +159,7 @@ def http_kind(status: int, body: str = "") -> str:
         return "permission"
     if status in (408, 504, 524):
         return "timeout"
-    if status == 413 or any(m in low for m in _CONTEXT):
+    if status == 413 or context_words(low):
         return "context_too_long"
     if status == 404 and "model" in low or status in (400, 404, 422) and "model" in low and \
             any(m in low for m in _MODEL):
