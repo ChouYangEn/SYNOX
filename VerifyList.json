@@ -3,6 +3,14 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "deferred-probe-no-loss",
+      "what": "AI 延後工作：探測不丟資料（ADR 0053 文末）——要修的錯暫停、句子全留、每人每次暫停通知一次、每小時再探、換來源立刻探；看不懂的連 3 次才暫停；本地伺服器沒開（connection）只退避；ask 卡過期那件仍在 /ai_retry_list 並可〔▶ 現在做〕；notify 送到才刪；找不到送去哪裡就留著；重跑又失敗留成 ask 並算一次探測失敗；重開 ASKED 改回等；過期與權限收回附原句；tick 不呼叫 store.clear；LocalAdapter.probe 保留 probe_kind",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_local_llm.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: test_ai_deferred 67 passed, test_local_llm 61 passed (no network, no sockets)"
+    },
+    {
       "id": "thinking-source-max-tokens",
       "what": "LLOP 與 local/* 來源沒填回覆上限時至少 4096（使用者填的優先、全域更大照全域、付費雲端與舊四種不變、設定頁 default 4096 只當提示）；health_probe 把接得通但回空白當恢復、測一下照舊（ADR 0046、0053）",
       "run": ["python", "-m", "pytest", "-q", "tests/test_llm_sources.py"],
@@ -12,7 +20,7 @@
     },
     {
       "id": "deferred-probe-empty-is-recovered",
-      "what": "AI 延後工作的探測：接得通但回空白（bad_response＋probe_empty）＝恢復、照常放、不清不通知；格式看不懂照舊清空；沒有 health_probe 的舊式 adapter 退回 probe()；RouterAdapter 轉給主要來源（ADR 0053）",
+      "what": "AI 延後工作的探測：接得通但回空白（bad_response＋probe_empty）＝恢復、照常放、不清不通知；格式看不懂先退避、連續 3 次才暫停（2026-12 起不清空）；沒有 health_probe 的舊式 adapter 退回 probe()；RouterAdapter 轉給主要來源（ADR 0053）",
       "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",

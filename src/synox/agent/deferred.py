@@ -10,7 +10,9 @@ AI 恢復後自動重跑一次（還沒執行任何工具的）、或問要不�
     install(app, config, vault)                    agent.deferred 開才做：佇列、runtime 任務、/ai_retry_list 與按鈕
 
 - 只排**人話的主輪**（叫醒輪、子輪、頻道 AI、終端機不排）、只排**暫時性**的錯（aicall.retryable）。
-- 被停掉的輪不會到這裡（停的檢查點在前面）；自動重跑那一輪又失敗＝不再排，改送「還是失敗，要再試嗎」卡。
+- 被停掉的輪不會到這裡（停的檢查點在前面）；自動重跑那一輪又失敗＝不再自動，改送「還是失敗，要再試嗎」卡、那件留成先問。
+- **佇列是正本，卡片只是畫面**：只有使用者決定（取消、〔❌ 不用了〕）、那一輪真的跑完、期限到了（附回原句全文）、
+  權限被收回（也附原句）才從佇列拿掉一件。探測壞了＝退避或暫停，**絕不清空**（docs/adr/0053 文末「探測不丟資料」）。
 - 佇列裡只有使用者那句（記憶裡的那一句）與種類、時間；**不存錯誤原文、不存工具參數**。沒有保管箱＝只在記憶體。
 - 放出來的那一輪經 `AgentLoop.run_turn(lane=LANE_RERUN)`：插話開著時照到達順序排進那段對話的佇列（docs/adr/0051）。
 """
@@ -49,6 +51,7 @@ WAITING, ASKED, RUNNING = "waiting", "asked", "running"
 STATES = (WAITING, ASKED, RUNNING)
 CHANNELS = ("telegram", "discord", "web")       # 之後送得到的地方；終端機沒有（不排）
 NEWER, STALE, INTERRUPTED = "newer", "stale", "interrupted"   # 改成先問的原因（之後又說了別的｜排太久｜重跑到一半被中斷）
+FAILED_AGAIN = "failed"                          # 自動重跑那一輪又失敗（留成先問）
 
 DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask_after_min": 60, "deferred_max_jobs": 20,
             "deferred_claude_retries": 2}
@@ -58,6 +61,13 @@ STUCK_S = 45 * 60                                # 放出去的那一件超過�
 TICK_INTERVAL = 300.0
 TICK_TIMEOUT = 240.0                             # 探測是一次真的 AI 呼叫（Claude Code 最多 180 秒）
 RESULT_MAX = 200
+PAUSE_S = 60 * 60                                # 來源要修（金鑰、模型名…）：每 60 分鐘（±20%）才再探測；換了來源立刻
+UNKNOWN_LIMIT = 3                                # 看不懂的探測結果連續幾次才當成「要修」（之前先照暫時性退避）
+FULL_MAX = 1500                                  # 收掉時附回的原句最多幾個字（超過加「…」）
+# 探測結果是「要修」的種類（不會自己好：暫停、句子全部留著、每人通知一次；修好或換來源後自動接著做）。金鑰被停用另外看字樣。
+NEEDS_FIX = ("auth_invalid", "permission", "model_not_found", "link_changed", "trust", "tools_unsupported",
+             "bad_request", "context_too_long")
+TRANSIENT, UNCLEAR, BROKEN = "transient", "unclear", "needs_fix"      # 探測失敗的三類（健康＝沒有錯）
 
 NOTICE_AUTO = "\n⏰ 這句先排著，AI 恢復後自動重跑一次（{wait}；/ai_retry_list 可以看或取消）。"
 NOTICE_ASK = "\n⏰ 這句做到一半，AI 恢復後會問你要不要接著做（/ai_retry_list 可以看或取消）。"
@@ -70,10 +80,15 @@ ASK_INTERRUPTED = ("🔁 AI 恢復了。你 {at} 說的「{label}」上次重跑
 AGAIN_RUN_LABEL = "▶ 再跑一次"
 WHY_NEWER = "排著的時候你又說了別的"
 WHY_STALE = "已經排了{age}"
-NOT_ALLOWED_NOTE = "🔁 AI 恢復了，但你 {at} 那句「{label}」沒有重跑：你現在不能用 AI 助理（權限或範圍變了）。"
+WHY_FAILED = "上次自動重跑又失敗了"
+NOT_ALLOWED_NOTE = ("🔁 AI 恢復了，但你 {at} 那句沒有重跑：你現在不能用 AI 助理（權限或範圍變了）。"
+                    "要做的話，把下面這句再傳一次：\n「{text}」")
 NOTIFY_NOTE ="🔁 AI 恢復了。你 {at} 傳的「{label}」有附件，請再傳一次。"
-EXPIRED_NOTE = "⌛ 你 {at} 那句排了 {hours} 小時還沒等到 AI 恢復，先收掉了（要做請再說一次）。"
-BROKEN_NOTE = "⚠️ AI 來源出錯了（{label}）：排著的 {n} 則沒辦法自動做，修好之後請再說一次。"
+EXPIRED_NOTE = ("⌛ 你 {at} 說的這句排了 {hours} 小時還沒等到 AI 恢復，先收掉了。要做的話，把下面這句再傳一次：\n"
+                "「{text}」")
+PAUSED_NOTE = ("⚠️ AI 來源現在有問題（{label}）：你排著的 {n} 句先幫你留著（{until} 前有效）。"
+               "修好之後會自動接著處理；/ai_retry_list 可以看或取消。")
+KEY_DISABLED_LABEL = "金鑰被停用"
 STILL_FAILED = "⚠️ 重跑你 {at} 那句還是失敗了：{error}\n要再試一次嗎？\n（{minutes} 分鐘內有效）"
 STILL_FAILED_HALF = "⚠️ 重跑你 {at} 那句做到一半又失敗了：{error}\n（{done}）要接著做嗎？\n（{minutes} 分鐘內有效）"
 LATER_OK ="⏰ 好，AI 恢復後自動重跑這句（/ai_retry_list 可以取消）。"
@@ -91,6 +106,7 @@ LIST_WAIT_NOW = "等 AI 恢復（馬上再看一次）"
 LIST_DECIDE = "等你決定"
 LIST_RUNNING = "正在重跑"
 LIST_CANCEL = "❌ 取消 #{i}"
+LIST_NOW = "▶ #{i} 現在做"
 LIST_ALL = "全部取消"
 GONE = "這件已經不在了。"
 CANCELLED_ONE = "好，取消了「{label}」。"
@@ -136,6 +152,17 @@ def clock_text(at: float) -> str:
         return "--:--"
 
 
+def full_text(text: str) -> str:
+    """收掉一件時附回給使用者的原句：全文，超過 FULL_MAX 字截斷加「…」。"""
+    text = str(text or "")
+    return text if len(text) <= FULL_MAX else text[:FULL_MAX] + "…"
+
+
+def sent_ok(out) -> bool:
+    """送出去的結果算不算送到：None、{"ok": false} 都不算。"""
+    return out is not None and not (isinstance(out, dict) and out.get("ok") is False)
+
+
 def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
     """第 tries 次探測失敗之後等幾秒：2、5、15、30、60、60…分鐘，±20% 抖動。"""
     minutes = BACKOFF_MIN[min(max(tries, 0), len(BACKOFF_MIN) - 1)] if tries < len(BACKOFF_MIN) else 60
@@ -166,7 +193,8 @@ class Job:
     state: str = WAITING    # waiting｜asked｜running
     done: List[dict] = field(default_factory=list)   # ask：[{"tool", "effect", "result"}]（result ≤ 200 字、沒有參數）
     expires: float = 0.0    # created + deferred_hours
-    why: str = ""           # auto 改成先問的原因：newer｜stale｜""
+    why: str = ""           # auto 改成先問的原因：newer｜stale｜interrupted｜failed｜""
+    keep: bool = field(default=False, compare=False, repr=False)   # 只在記憶體：重跑又失敗＝收尾時留成先問、不刪
 
     def to_dict(self) -> dict:
         return {"id": self.id, "key": self.key, "chat_id": self.chat_id, "channel": self.channel, "bot": self.bot,
@@ -192,6 +220,8 @@ class Job:
             return None
         if job.state == RUNNING:             # 重開之前放到一半的：那一輪可能已經寫入了一部分，絕不自動整句再跑
             job.interrupted()
+        elif job.state == ASKED:             # 問過了，但卡只在記憶體、重開就沒了：改回等，下次健康時再問一次
+            job.state, job.mode = WAITING, (ASK if job.mode == AUTO else job.mode)
         return job
 
     def interrupted(self) -> None:
@@ -341,8 +371,10 @@ class DeferredStore:
         if not jobs:
             self._index.pop(person, None)
             return
-        waiting = [j.due for j in jobs if j.state == WAITING] or [min(j.due for j in jobs)]
-        self._index[person] = {"due": min(waiting), "count": len(jobs), "expires": min(j.expires for j in jobs)}
+        expires = min(j.expires for j in jobs)
+        # 下一件要做的事：還在等的最早那件；都在問／在跑＝只剩期限（不然 next_hint 會一直回「現在」）
+        waiting = [j.due for j in jobs if j.state == WAITING] or [expires or min(j.due for j in jobs)]
+        self._index[person] = {"due": min(waiting), "count": len(jobs), "expires": expires}
 
     def _save(self, person: int) -> None:
         self._reindex(person)
@@ -438,29 +470,54 @@ class DeferredStore:
         return None
 
     def claim(self, job_id: str, person: int) -> Optional[Job]:
-        """要放出去之前在同一把鎖裡再確認一次：還在、還在等＝auto 標成 RUNNING（存檔）、其他的拿掉，回那一件；
+        """要放出去之前在同一把鎖裡再確認一次：還在、還在等＝auto 標成 RUNNING、ask 標成 ASKED（卡只是畫面，
+        那件留在佇列直到使用者決定或期限）、notify 不動（送到了才拿掉），存檔，回那一件；
         不在（探測的時候被取消了）或不是在等＝None（不放）。"""
         with self._lock:
-            jobs = self._load(int(person))
-            for i, j in enumerate(jobs):
+            for j in self._load(int(person)):
                 if j.id == job_id:
                     if j.state != WAITING:
                         return None
                     if j.mode == AUTO:
                         j.state = RUNNING
-                    else:
-                        del jobs[i]
+                    elif j.mode == ASK:
+                        j.state = ASKED
+                    self._save(int(person))
+                    return j
+        return None
+
+    def take(self, job_id: str, person: int) -> Optional[Job]:
+        """使用者按了〔▶ 接著做〕〔▶ 重跑〕〔🔁 再試〕〔▶ 現在做〕：還在、還沒在跑＝標成 RUNNING（跑完才拿掉），回那一件；
+        不在（取消了、過期了）或已經在跑＝None。"""
+        with self._lock:
+            for j in self._load(int(person)):
+                if j.id == job_id:
+                    if j.state == RUNNING:
+                        return None
+                    j.state = RUNNING
+                    self._save(int(person))
+                    return j
+        return None
+
+    def settle(self, job_id: str, person: int, **changes) -> Optional[Job]:
+        """改一件的欄位（state、mode、why、done、due、tries）並存檔；回那一件，不在＝None。"""
+        with self._lock:
+            for j in self._load(int(person)):
+                if j.id == job_id:
+                    for name, value in changes.items():
+                        setattr(j, name, value)
                     self._save(int(person))
                     return j
         return None
 
     def cancel(self, job_id: str, person: int) -> Optional[Job]:
-        """使用者取消：只有還在等的才拿得掉（跟 claim 同一把鎖：放出去的那一刻之後就拿不掉）。回拿掉的；不在＝None。"""
+        """使用者取消（或卡上按〔❌ 不用了〕）：還在等、或在等他決定的才拿得掉（跟 claim 同一把鎖：放出去的那一刻之後就拿不掉）。
+        回拿掉的；不在＝None。"""
         with self._lock:
             jobs = self._load(int(person))
             for i, j in enumerate(jobs):
                 if j.id == job_id:
-                    if j.state != WAITING:
+                    if j.state == RUNNING:
                         return None
                     del jobs[i]
                     self._save(int(person))
@@ -510,7 +567,7 @@ class DeferredStore:
             return changed
 
     def clear(self) -> List[Job]:
-        """全部拿掉（探測遇到不可排的錯）；回拿掉的。"""
+        """全部拿掉；回拿掉的。只給測試與維護用：Releaser 絕不呼叫（佇列是正本，探測壞了也不清，docs/adr/0053）。"""
         with self._lock:
             gone = self.jobs()
             for p in list(set(self._index) | set(self._jobs)):
@@ -735,6 +792,9 @@ class Releaser:
         self.hurry = False                        # 探測成功之後：排著的一件接一件放，不等各自的時間
         self.next_probe_at = 0.0                  # 全體共用：探測失敗之後，這個時間之前一律不再探測（不管幾件到期）
         self.probe_failures = 0                   # 全體共用的連續探測失敗次數（退避用）
+        self.unclear = 0                          # 連續幾次探測結果看不懂（到 UNKNOWN_LIMIT 才當成要修）
+        self.paused: Optional[dict] = None        # 來源要修：{"kind", "since", "notified": set(人)}；句子全部留著
+        self._source = None                       # 上次看到的來源指紋（換了＝退避、暫停歸零，立刻探測）
         self._lock = threading.Lock()
         self._ticking = threading.Lock()          # 同時只有一個 tick（runtime 逾時後下一次 tick 不會跟還沒回來的那次一起放）
 
@@ -808,12 +868,57 @@ class Releaser:
         job.due = max(job.due, self.next_probe_at)
         self.store.update(job)
 
+    def _reset_probe(self) -> None:
+        """換了來源（或探測健康）：退避、看不懂的次數、暫停全部歸零。"""
+        with self._lock:
+            self.probe_failures, self.next_probe_at, self.unclear, self.paused = 0, 0.0, 0, None
+
+    def source_changed(self) -> None:
+        """agent.set_adapter 存了新的 AI 設定：退避與暫停歸零，下一次 tick 立刻探測（之後再 poke）。"""
+        self._reset_probe()
+        with self._lock:
+            self._source = None
+            self.hurry = True                     # 排著的 due 可能被退避／暫停挪遠了：不等各自的時間，下一次 tick 就探測
+
+    @staticmethod
+    def fingerprint(loop) -> tuple:
+        """來源指紋：(kind, source, model, base_url, id(adapter))。設定或 adapter 物件換了就不一樣。"""
+        llm = getattr(loop, "llm", None)
+        llm = llm if isinstance(llm, dict) else {}
+        adapter = getattr(loop, "adapter", None)
+        return (llm.get("kind"), llm.get("source"), llm.get("model"), llm.get("base_url"),
+                id(adapter) if adapter is not None else None)
+
+    @staticmethod
+    def classify(error) -> str:
+        """探測失敗 → TRANSIENT（暫時性，退避）｜BROKEN（要修，暫停）｜UNCLEAR（看不懂，先退避，連續 3 次才算要修）。"""
+        text = str(error or "")
+        if kinds.KEY_DISABLED in text.lower() or kinds.KEY_DISABLED_TEXT in text:
+            return BROKEN
+        if aicall.retryable(error)[0]:
+            return TRANSIENT
+        if str(getattr(error, "kind", "") or "") in NEEDS_FIX:
+            return BROKEN
+        return UNCLEAR
+
+    @staticmethod
+    def label(error) -> str:
+        text = str(error or "")
+        if kinds.KEY_DISABLED in text.lower() or kinds.KEY_DISABLED_TEXT in text:
+            return KEY_DISABLED_LABEL
+        return kinds.label_of(getattr(error, "kind", "") or "unknown")
+
+    def expired_note(self, job: Job) -> str:
+        return EXPIRED_NOTE.format(at=clock_text(job.created), hours=self.hours, text=full_text(job.text))
+
     def _tick(self) -> str:
+        """固定的檢查順序（docs/adr/0053「探測不丟資料」）：過期 → 正在放 → 來源換過 → 退避／暫停 → 挑一件在等的 →
+        AiHealth → loop 在不在 → 探測分四類 → 健康才放一件。佇列是正本：這裡絕不清空。"""
         now = self._clock()
         with self._lock:
             running = set(self.active)
         for job in self.store.expired(now, keep=running):
-            self._say(job, EXPIRED_NOTE.format(at=clock_text(job.created), hours=self.hours))
+            self._say(job, self.expired_note(job))
         with self._lock:
             if self.inflight is not None:
                 if now - self.inflight_at < STUCK_S:
@@ -826,9 +931,17 @@ class Releaser:
                 stuck = None
         if stuck is not None:
             self.store.interrupt(stuck)           # 那一輪可能已經寫入了一部分：改成先問，不再自動跑
+        loop = self.app.extras.get("synox_agent") if isinstance(getattr(self.app, "extras", None), dict) else None
+        source = self.fingerprint(loop)
+        if source != self._source:                # 換了來源：之前的退避、暫停不算了，立刻探測
+            if self._source is not None:
+                logging.info("[AGENT] deferred: the AI source changed; probing again now")
+                self._reset_probe()
+                self.hurry = True
+            self._source = source
         if now < self.next_probe_at:
-            return "backoff"
-        job = self.store.earliest(now, any_due=self.hurry)
+            return "paused" if self.paused is not None else "backoff"
+        job = self.store.earliest(now, any_due=self.hurry)     # 只挑在等的（在問你的、在跑的不挑）
         if job is None:
             self.hurry = False
             return "idle"
@@ -840,26 +953,32 @@ class Releaser:
             self.store.update(job)
             self.hurry = False
             return "waiting"
-        loop = self.app.extras.get("synox_agent") if isinstance(getattr(self.app, "extras", None), dict) else None
         if loop is None or getattr(loop, "adapter", None) is None:
             self._probe_failed(job, now, None)
             return "no-ai"
+        error, crashed = None, False
         try:
             aicall.call(self.app, aicall.PROBE, lambda: self._probe(loop.adapter))
         except LLMError as e:
-            ok, wait = aicall.retryable(e)
-            if ok:
-                self._probe_failed(job, now, wait)
-                return "probe-failed"
-            self.hurry = False
-            self._broken(e)
-            return "broken"
-        except Exception:
+            error = e
+        except Exception as e:
             logging.exception("[AGENT] deferred probe crashed")
-            self._probe_failed(job, now, None)
-            return "probe-crashed"
-        self.probe_failures, self.next_probe_at = 0, 0.0
-        claimed = self.store.claim(job.id, job.person)    # 探測的時候被取消了＝不放；同一把鎖裡標成 RUNNING
+            error, crashed = LLMError(f"探測失敗：{type(e).__name__}", kind="unknown"), True
+        if error is not None:
+            verdict = UNCLEAR if crashed else self.classify(error)
+            if verdict == TRANSIENT:
+                self.unclear = 0
+                self._probe_failed(job, now, aicall.retryable(error)[1])
+                return "probe-failed"
+            if verdict == UNCLEAR:
+                self.unclear += 1
+                if self.unclear < UNKNOWN_LIMIT:  # 看不懂：先當暫時性退避
+                    self._probe_failed(job, now, None)
+                    return "probe-crashed" if crashed else "probe-unclear"
+            self._pause(job, error, now)          # 要修（或看不懂連續 3 次）：暫停、句子全部留著、每人通知一次
+            return "paused"
+        self._reset_probe()
+        claimed = self.store.claim(job.id, job.person)    # 探測的時候被取消了＝不放；同一把鎖裡標成 RUNNING／ASKED
         if claimed is None:
             return "gone"
         self.hurry = True
@@ -885,24 +1004,47 @@ class Releaser:
             wait = getattr(inner, "probe_retry_after", None)
         raise LLMError(str(problem), kind=kind, retry_after=wait)
 
-    def _broken(self, error) -> None:
-        """探測遇到不可排的錯（例如金鑰壞了）：全部排著的通知一則（每人一則）、清掉。"""
-        gone = self.store.clear()
+    def _pause(self, job: Job, error, now: float) -> None:
+        """探測說來源要修（金鑰、模型名稱、權限…，或看不懂連續 3 次）：**暫停，句子全部留著**。
+        每 60 分鐘（±20%）才再探測一次（換了來源立刻）；每個人每次暫停只通知一次（送不到的下次再試）。"""
+        kind = str(getattr(error, "kind", "") or "unknown")
+        with self._lock:
+            self.hurry = False
+            if self.paused is None:
+                self.paused = {"kind": kind, "since": now, "notified": set()}
+                first = True
+            else:
+                self.paused["kind"] = kind
+                first = False
+            self.next_probe_at = now + PAUSE_S * (1 + JITTER * (2 * self._rand() - 1))
+            notified = set(self.paused["notified"])
+        job.due = max(job.due, self.next_probe_at)
+        self.store.update(job)
+        if first:
+            logging.warning("[AGENT] deferred: the AI source needs fixing (%s); queued items are kept, probing hourly",
+                            kind)
         by_person: Dict[int, List[Job]] = {}
-        for j in gone:
-            by_person.setdefault(j.person, []).append(j)
-        label = kinds.label_of(getattr(error, "kind", "") or "unknown")
-        for jobs in by_person.values():
-            self._say(jobs[0], BROKEN_NOTE.format(label=label, n=len(jobs)))
-        logging.warning("[AGENT] deferred: the AI source has a lasting problem (%s); dropped %d queued item(s)",
-                        getattr(error, "kind", "") or "unknown", len(gone))
+        for j in self.store.jobs():
+            if j.state != RUNNING:
+                by_person.setdefault(j.person, []).append(j)
+        label = self.label(error)
+        for person, jobs in by_person.items():
+            if person in notified:
+                continue
+            ends = [j.expires for j in jobs if j.expires]
+            until = clock_text(min(ends)) if ends else "--:--"
+            if self._say(jobs[0], PAUSED_NOTE.format(label=label, n=len(jobs), until=until)):
+                with self._lock:
+                    if self.paused is not None:
+                        self.paused["notified"].add(person)
 
-    def _say(self, job: Job, text: str) -> None:
+    def _say(self, job: Job, text: str) -> bool:
+        """不響地送一則給那件的主人；回送到了沒。"""
         api = reply_api(self.app, job)
         if api is None:
             logging.info("[AGENT] deferred job %s: nowhere to send (bot removed?)", job.id)
-            return
-        _quiet(self.app, api, job.channel, job.chat_id, text)
+            return False
+        return sent_ok(_quiet(self.app, api, job.channel, job.chat_id, text))
 
     def _may_use_ai(self, user, chat_id: int, bot) -> bool:
         """自動重跑之前：這個人現在還能用 AI 助理嗎（同一個 authorize，照收訊的 bot 範圍）。"""
@@ -918,16 +1060,27 @@ class Releaser:
             logging.exception("[AGENT] deferred: could not check the AI permission (not rerunning)")
             return False
 
+    def _later(self, job: Job, now: float, why: str) -> None:
+        """這次放不出去（找不到送去哪裡、通知送不到）：**留著**、改回在等，照那件自己的退避下次再試，到期限才收掉。
+        不再「一件接一件」（hurry），免得同一件每半秒被挑一次。"""
+        tries = job.tries + 1
+        self.store.settle(job.id, job.person, state=WAITING, tries=tries, due=now + backoff(tries, self._rand))
+        with self._lock:
+            self.hurry = False
+        logging.info("[AGENT] deferred job %s kept for later: %s", job.id, why)
+
     def _release(self, job: Job, now: float) -> None:
-        """job 已經 claim 過：auto＝store 裡標成 RUNNING；其他＝已經從 store 拿掉。"""
+        """job 已經 claim 過：auto＝store 裡標成 RUNNING；ask＝ASKED；notify＝還在等（送到了才拿掉）。"""
         api = reply_api(self.app, job)
         if api is None:
-            self.store.remove(job.id, job.person)
-            logging.info("[AGENT] deferred job %s dropped: nowhere to send (bot removed?)", job.id)
+            self._later(job, now, "nowhere to send (bot removed?)")
             return
         at, label = clock_text(job.created), lanes_mod.label_of(job.text)
         if job.mode == NOTIFY:
-            _quiet(self.app, api, job.channel, job.chat_id, NOTIFY_NOTE.format(at=at, label=label))
+            if sent_ok(_quiet(self.app, api, job.channel, job.chat_id, NOTIFY_NOTE.format(at=at, label=label))):
+                self.store.remove(job.id, job.person)
+            else:
+                self._later(job, now, "the note could not be sent")
             return
         if job.mode != AUTO:
             self._ask(api, job, now)
@@ -937,14 +1090,14 @@ class Releaser:
         loop = self.app.extras.get("synox_agent")
         user = self.app.users.get_or_create(job.person)
         bot = bot_of(self.app, job)
-        if too_old:                               # 排太久：改成先問
-            self.store.remove(job.id, job.person)
-            job.why = job.why or STALE
+        if too_old:                               # 排太久：改成先問（留在佇列，等他決定）
+            job = self.store.settle(job.id, job.person, state=ASKED, mode=ASK, why=job.why or STALE) or job
             self._ask(api, job, now)
             return
         if loop is None or not self._may_use_ai(user, job.chat_id, bot):
             self.store.remove(job.id, job.person)
-            _quiet(self.app, api, job.channel, job.chat_id, NOT_ALLOWED_NOTE.format(at=at, label=label))
+            _quiet(self.app, api, job.channel, job.chat_id,
+                   NOT_ALLOWED_NOTE.format(at=at, label=label, text=full_text(job.text)))
             return
         with self._lock:
             self.inflight, self.inflight_at = job.id, now
@@ -966,10 +1119,12 @@ class Releaser:
             text = ASK_CARD.format(at=at, label=label, done=done_text(self.app, evidence_of(job)), minutes=minutes)
             go = GO_LABEL
         else:
-            why = WHY_NEWER if job.why == NEWER else WHY_STALE.format(age=kinds.wait_text(now - job.created) or "一陣子")
+            why = WHY_NEWER if job.why == NEWER else WHY_FAILED if job.why == FAILED_AGAIN else \
+                WHY_STALE.format(age=kinds.wait_text(now - job.created) or "一陣子")
             text = ASK_STALE.format(at=at, label=label, why=why, minutes=minutes)
             go = RERUN_LABEL
-        token = self.cards.put({"job": job, "kind": "ask"}, job.person, ttl)
+        # 卡只是畫面：過期了那件仍在佇列（/ai_retry_list 看得到、按〔▶ 現在做〕），直到他決定或期限
+        token = self.cards.put({"job": job, "kind": "ask", "queued": True}, job.person, ttl)
         api.send_message(job.chat_id, text, reply_markup={"inline_keyboard": [[
             {"text": go, "callback_data": f"{PREFIX}go:{token}"},
             {"text": SKIP_LABEL, "callback_data": f"{PREFIX}skip:{token}"}]]})
@@ -984,7 +1139,7 @@ class Releaser:
         tk = loop.reserve(api, chat_id, user, text, lane=lanes_mod.LANE_RERUN)
         kw = {"ticket": tk} if tk is not None else {}
         rid = job.id if (job is not None and rerun) else ""
-        if job is not None and rerun:
+        if job is not None:                       # 在跑的不會被收（期限）；跑完由 _finished 拿掉或留成先問
             with self._lock:
                 self.active[job.id] = job
         source = origin if origin is not None else guard_origin.current()
@@ -1003,9 +1158,14 @@ class Releaser:
             raise
 
     def _finished(self, job: Optional[Job]) -> None:
+        """那一輪跑完：拿掉那件（真的跑完了）；重跑又失敗（still_failed 標了 keep）＝留成先問（ASKED），不刪。"""
         if job is None:
             return
-        self.store.remove(job.id, job.person)
+        if job.keep:
+            job.keep = False
+            self.store.settle(job.id, job.person, state=ASKED, mode=ASK, done=list(job.done), why=job.why)
+        else:
+            self.store.remove(job.id, job.person)
         with self._lock:
             self.active.pop(job.id, None)
             if self.inflight == job.id:
@@ -1017,18 +1177,29 @@ class Releaser:
     def still_failed(self, loop, api, chat_id: int, user, ctx, error, st=None) -> None:
         """重跑那一輪又失敗：不再排，送卡。這一輪跑過工具或帶著做過的事（seed）＝卡上的做過的換成這一輪帳本裡成功的、
         按鈕是〔▶ 接著做〕（帶 resume，不重做）；什麼都沒做＝〔🔁 再試〕整句重跑。"""
-        import dataclasses
-        job = self.active.get(ctx.rerun)
+        with self._lock:
+            job = self.active.get(ctx.rerun)
+        queued = job is not None
         if job is None:                           # 找不到那一件（不該發生）：用這一輪記憶裡那句做一件，〔🔁 再試〕照樣能用
             person = int(getattr(user, "tg_id", 0) or ctx.user_id or 0)
             job = self.new_job(person=person, key=key_name(ctx.key, person), chat_id=int(chat_id),
                                channel=str(getattr(api, "channel_name", "") or ""), text=ctx.said or "", mode=AUTO,
                                kind=aicall.kind_of(error), wait=None, done=[])
         halfway = st is not None and did_something(ctx, st)
-        if halfway:
-            job = dataclasses.replace(job, mode=ASK, done=done_of(st))
+        # 那件不刪：改成先問（不會再自動跑，所以仍是「只自動一次」），done＝這一輪做成功的部分；收尾時（_finished）存成 ASKED
+        job.mode, job.done = ASK, (done_of(st) if halfway else [])
+        job.why = "" if halfway else FAILED_AGAIN
+        job.keep = queued
+        ok, wait = aicall.retryable(error)
+        if ok:                                    # 熔斷：放出去那一輪又碰到暫時性的錯＝算一次探測失敗，不把剩下的灌進壞掉的來源
+            now = self._clock()
+            with self._lock:
+                self.hurry = False
+                self.probe_failures += 1
+                self.next_probe_at = now + (jitter(wait, self._rand) if wait is not None
+                                            else backoff(self.probe_failures, self._rand))
         created = job.created
-        payload = {"kind": "again", "job": job, "halfway": halfway}
+        payload = {"kind": "again", "job": job, "halfway": halfway, "queued": queued}
         ttl = self.ttl()
         token = self.cards.put(payload, int(getattr(user, "tg_id", 0) or ctx.user_id), ttl)
         minutes = max(1, int(ttl // 60))
@@ -1056,6 +1227,9 @@ class Releaser:
         if action in ("no", "all"):
             self._cancel_button(api, cb, action, arg)
             return
+        if action == "now":
+            self._now_button(api, cb, arg)
+            return
         payload = self.cards.take(arg, cb.clicker_id)
         if payload is None and self.cards.someone_elses(arg, cb.clicker_id):
             api.answer_callback_query(cb.cq_id, NOT_YOURS)
@@ -1065,26 +1239,64 @@ class Releaser:
         if payload is None:
             api.send_message(cb.chat_id, EXPIRED)
             return
-        if action == "skip":
+        job: Optional[Job] = payload.get("job")
+        queued = bool(payload.get("queued")) and job is not None
+        if action == "skip":                      # 〔❌ 不用了〕：使用者決定了，從佇列拿掉
+            if queued:
+                self.store.cancel(job.id, job.person)
             api.send_message(cb.chat_id, SKIPPED)
             return
         loop = self.app.extras.get("synox_agent")
         if loop is None:
             api.send_message(cb.chat_id, NO_STORE)
             return
-        job: Optional[Job] = payload.get("job")
         user = self.app.users.get_or_create(cb.clicker_id)
         from synox import policy
         bot = policy.current_bot()
         if job is None:
             api.send_message(cb.chat_id, EXPIRED)
             return
+        if queued:                                # 佇列是正本：還在（沒取消、沒過期、沒在跑）才跑；跑完才拿掉
+            job = self.store.take(job.id, job.person)
+            if job is None:
+                api.send_message(cb.chat_id, GONE)
+                return
         api.send_message(cb.chat_id, STARTING)
         resume = Resume(continue_text(job), evidence_of(job)) if job.done else None
         if action == "go":                        # 〔▶ 接著做〕／〔▶ 重跑〕：重跑那一輪又失敗＝「還是失敗」卡
             self._start(loop, api, cb.chat_id, user, job.text, bot, job=job, resume=resume, rerun=True)
-        elif action == "again":                   # 〔🔁 再試〕：照常跑一輪（不經佇列；失敗照一般的規則）
-            self._start(loop, api, cb.chat_id, user, job.text, bot, resume=resume, rerun=False)
+        elif action == "again":                   # 〔🔁 再試〕：照常跑一輪（失敗照一般的規則）；跑完才把留著的那件拿掉
+            self._start(loop, api, cb.chat_id, user, job.text, bot, job=job if queued else None, resume=resume,
+                        rerun=False)
+
+    def _now_button(self, api, cb, token: str) -> None:
+        """/ai_retry_list 的〔▶ #i 現在做〕：卡過期之後也能接著做（token 有主人、有期限；跟卡上的〔▶ 接著做〕同一條路）。"""
+        from synox.agent.approve import EXPIRED, NOT_YOURS
+        payload = self.cards.take(token, cb.clicker_id)
+        if payload is None and self.cards.someone_elses(token, cb.clicker_id):
+            api.answer_callback_query(cb.cq_id, NOT_YOURS)
+            return
+        api.answer_callback_query(cb.cq_id)
+        if payload is None:
+            api.send_message(cb.chat_id, EXPIRED)
+            return
+        job = self.store.get(str(payload.get("id") or ""))
+        loop = self.app.extras.get("synox_agent")
+        if job is None or job.person != int(cb.clicker_id or 0):
+            api.send_message(cb.chat_id, GONE)
+            return
+        if loop is None:
+            api.send_message(cb.chat_id, NO_STORE)
+            return
+        job = self.store.take(job.id, job.person)
+        if job is None:                           # 已經在跑了
+            api.send_message(cb.chat_id, GONE)
+            return
+        from synox import policy
+        user = self.app.users.get_or_create(cb.clicker_id)
+        api.send_message(cb.chat_id, STARTING)
+        resume = Resume(continue_text(job), evidence_of(job)) if job.done else None
+        self._start(loop, api, cb.chat_id, user, job.text, policy.current_bot(), job=job, resume=resume, rerun=True)
 
     def _cancel_button(self, api, cb, action: str, job_id: str) -> None:
         from synox.agent.approve import NOT_YOURS
@@ -1114,14 +1326,19 @@ class Releaser:
         for i, j in enumerate(jobs, 1):
             if j.state == RUNNING:
                 state = LIST_RUNNING
-            elif j.mode == ASK:
+            elif j.mode == ASK or j.state == ASKED:
                 state = LIST_DECIDE
             else:
                 left = j.due - now
                 state = LIST_WAIT.format(when=kinds.wait_text(left) + "後") if left > 0 else LIST_WAIT_NOW
             lines.append(f"#{i} {clock_text(j.created)}「{lanes_mod.label_of(j.text)}」 {state}")
             if j.state != RUNNING:
-                rows.append([{"text": LIST_CANCEL.format(i=i), "callback_data": f"{PREFIX}no:{j.id}"}])
+                row = []
+                if j.mode == ASK or j.state == ASKED:    # 等你決定的：卡過期了也能從這裡接著做（token 有主人、有期限）
+                    token = self.cards.put({"kind": "now", "id": j.id}, int(person), self.ttl())
+                    row.append({"text": LIST_NOW.format(i=i), "callback_data": f"{PREFIX}now:{token}"})
+                row.append({"text": LIST_CANCEL.format(i=i), "callback_data": f"{PREFIX}no:{j.id}"})
+                rows.append(row)
         if len(rows) > 1:
             rows.append([{"text": LIST_ALL, "callback_data": f"{PREFIX}all"}])
         return "\n".join(lines), ({"inline_keyboard": rows} if rows else None)

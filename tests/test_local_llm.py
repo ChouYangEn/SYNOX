@@ -348,6 +348,25 @@ def test_probe_problems():
         assert not set(p for p in opener.paths()) & set(CHAT_PATHS)
 
 
+def test_probe_keeps_connection_kind():
+    """伺服器沒開：probe 的字照舊，種類留在 probe_kind（connection＝暫時性；AI 延後工作靠它決定退避而不是清掉）。"""
+    down, _ = ollama({("GET", "/api/tags"): urllib.error.URLError(ConnectionRefusedError(10061, "refused"))})
+    assert "連不到" in down.probe() and down.probe_kind == "connection"
+    report = down.inspect()
+    assert report["problem_kinds"] == ["connection"] and len(report["problems"]) == 1
+    lm, _ = ollama({("GET", "/v1/models"): urllib.error.URLError(ConnectionRefusedError())}, server="lmstudio",
+                   base_url="http://127.0.0.1:1234")
+    assert lm.probe() and lm.probe_kind == "connection"
+    routes = {("GET", "/api/tags"): json_resp(TAGS), ("POST", "/api/show"): json_resp(SHOW)}
+    wrong, _ = ollama(routes, model="llama9")
+    assert "ollama pull llama9" in wrong.probe() and wrong.probe_kind == "model_not_found"
+    ok, _ = ollama(routes, context_size=8192)
+    assert ok.probe() is None and ok.probe_kind == ""
+    no_name, _ = ollama({("GET", "/api/tags"): urllib.error.URLError(ConnectionRefusedError())}, model="")
+    assert no_name.probe() == "還沒填模型名稱。" and no_name.probe_kind == ""      # 第一條問題沒有種類＝""
+    assert no_name.inspect()["problem_kinds"] == ["", "connection"]
+
+
 def test_vllm_probe_reads_max_model_len_and_says_context_is_server_side():
     a, opener = ollama({("GET", "/v1/models"): json_resp({"data": [{"id": "qwen", "max_model_len": 16384}]})},
                        model="qwen", server="vllm", context_size=8192)
