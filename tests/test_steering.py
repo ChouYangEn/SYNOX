@@ -869,3 +869,19 @@ def test_force_stop_does_not_block_the_receiving_thread(make_bot, owner):
     slow.set()
     done(bot)
     assert ends.ends == [kernel.EXIT_FORCED]
+
+
+def test_button_for_a_room_turn_says_ended(make_bot, owner):
+    """N1：按鈕的 turn id 對到頻道 AI 的輪：當作已經結束（頻道 AI 不能停）。"""
+    bot, loop, ends = setup(make_bot, ["好"])
+    user = bot.app.users.get_or_create(owner)
+    room = kernel.TurnContext(turn_id=kernel.new_turn_id(), key=-77, chat_id=-77, user_id=owner,
+                              kind=kernel.TURN_ROOM, limits=kernel.TurnLimits(6), api=bot.api, trace=None)
+    turns_of(bot.app).begin(room)
+    try:
+        cb = SimpleNamespace(cq_id="cq", data=stop.STOP_PREFIX + room.turn_id, clicker_id=owner, chat_id=owner,
+                             message_id=1)
+        assert stop.request(loop, bot.api, owner, user, source="button", turn_id=room.turn_id, cb=cb) == stop.ENDED
+        assert not room.cancel.requested and bot.api.answers[-1] == stop.ENDED
+    finally:
+        turns_of(bot.app).end(room)

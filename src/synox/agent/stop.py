@@ -146,7 +146,7 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
         if ctx is not None and ctx.parent is not None:          # 子輪的 id：停它的根輪
             while ctx is not None and ctx.parent is not None:
                 ctx = turns.by_id(ctx.parent)
-        if ctx is None:
+        if ctx is None or ctx.kind == kernel.TURN_ROOM:         # 頻道 AI 的輪不能停（照舊用鎖）：當作已經結束
             tell(ENDED)
             return ENDED
         if ctx.user_id != uid:
