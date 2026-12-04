@@ -36,6 +36,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                未知例外只給固定一句、答案的兩條要求、卡過期記進 AI 記憶；docs/adr/0054）
                ＋ "subagents": false, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                  "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
+               ＋ "persist_memory": true, "memory_days": 30   AI 對話記憶存進保管箱，重開 SYNOX 還記得；
+                                               多少天沒動的段丟掉（0＝不丟）；沒有保管箱＝不存（docs/adr/0049）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -205,6 +207,9 @@ AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_p
                            "subagent_seconds": 180}
 AGENT_SUBAGENT_RANGES = {"subagent_depth": (1, 3), "subagents_per_turn": (1, 5), "subagent_steps": (1, 20),
                          "subagent_seconds": (0, 3600)}
+# AI 對話記憶存檔（docs/adr/0049）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/memory_store.py 套這些值。
+AGENT_MEMORY_DEFAULTS = {"persist_memory": True, "memory_days": 30}
+AGENT_MEMORY_DAYS_MAX = 3650
 AGENT_STOP_PHRASES_MAX = 20
 AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
@@ -565,6 +570,19 @@ def parse_agent(value) -> "tuple[dict, list]":
             problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，先用 {out[key]}。")
         else:
             out[key] = number
+    # AI 對話記憶存檔（docs/adr/0049）：只有寫了才放進來，寫錯＝不放＋一句
+    if "persist_memory" in value:
+        if isinstance(value["persist_memory"], bool):
+            out["persist_memory"] = value["persist_memory"]
+        else:
+            problems.append("config.json 的 agent.persist_memory 只能是 true 或 false，先用預設 true。")
+    if "memory_days" in value:
+        days = value["memory_days"]
+        if isinstance(days, int) and not isinstance(days, bool) and 0 <= days <= AGENT_MEMORY_DAYS_MAX:
+            out["memory_days"] = days
+        else:
+            problems.append(f"config.json 的 agent.memory_days 要是 0–{AGENT_MEMORY_DAYS_MAX} 的整數（0＝不丟），"
+                            f"先用預設 {AGENT_MEMORY_DEFAULTS['memory_days']}。")
     return out, problems
 
 

@@ -1099,7 +1099,8 @@ class WebUI:
 
     def chat_keeping(self, user, chat_id: str, action: str) -> Resp:
         """對話的封存／還原／徹底刪除。刪除只收已封存的（要先封存）；刪掉時 AI 對這段的記憶也一起丟（ChatStore.on_drop）。
-        封存不動 AI 的記憶：放回來接著講，AI 還記得這段（同一次執行內；重開 SYNOX 記憶本來就沒了）。"""
+        封存不動 AI 的記憶：放回來接著講，AI 還記得這段；有保管箱時重開 SYNOX 也一樣（docs/adr/0049），
+        除非超過 agent.memory_days 天沒動（沒有保管箱＝記憶只在記憶體，重開就沒了）。"""
         if not CHAT_RE.match(chat_id or "") or chat_id in (TOOLS_CHAT, MOTHER_CHAT):
             return _err(404, "這一段不能封存或刪除。")
         if self.chats.get(user.tg_id, chat_id) is None:

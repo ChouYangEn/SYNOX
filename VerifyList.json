@@ -225,6 +225,22 @@
       "cwd": ".", "env": {}, "expect": "exit 0, 最新測試版那一行有版本號",
       "needs": ["network"], "since": "2026-12-04",
       "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "agent-memory-store",
+      "what": "AI 對話記憶存檔（ADR 0049）：重開還記得、/ai_reset／＋新對話／擠掉／徹底刪除後檔裡沒有那段、圖與附件不落檔、壞檔與太新的檔、舊格式升級、沒保管箱不存；既有記憶測試照過",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_agent_memory.py", "tests/test_thread_memory.py", "tests/test_web_new_chat_memory.py", "tests/test_ai_wake.py", "tests/test_steering.py", "tests/test_turn_kernel.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "全過（全套：只有已知的 test_this_repo 失敗）"
+    },
+    {
+      "id": "agent-memory-store-eval",
+      "what": "記憶存檔之後評測不退（AgentLoop(agent=None) 不寫檔）",
+      "run": ["python", "scripts/eval_assistant.py", "--split", "all"],
+      "cwd": ".", "env": {}, "expect": "exit 0，44/44、Reliable Pass Rate 100%",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "44/44（與開工前相同）"
     }
   ]
 }

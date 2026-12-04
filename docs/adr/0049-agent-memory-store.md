@@ -1,7 +1,8 @@
 # ADR 0049：AI 對話記憶存檔（重開不會忘）
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-kernel-adr`（只有文件）
+- 狀態：**已實作**（2026-12-04，分支 `feat/ai-memory-store`；見文末「實作備註」）。原本：提案（契約定稿），分支 `docs/agent-kernel-adr`
+- 待決題（已選建議）：沒有保管箱時**不存檔**（只在記憶體）；`agent.memory_days` 預設 **30**。
 - 基準：分支 `main`，commit `6bb79e3`（**已查證**，只讀：`src/synox/agent/loop.py` 的記憶那一段 225–309 行、`src/synox/web/chats.py`、
   `src/synox/web/server.py` 的 `_forget_thread`、`src/synox/vault/vault.py`、`src/synox/datastore/`）。
 - 相關：[0044](0044-data-versions-and-migrations.md)（資料版本與遷移）、[0038](0038-wake-ai-after-card.md)（卡片結果的記號）、
@@ -177,3 +178,49 @@ self._dirty: Set[int] = set()                   # 要寫的人
 
 `agent.persist_memory: false`、沒有保管箱、或 loop 沒拿到 `agent` 設定（測試、評測、頻道 AI）：`self.memory is None`，
 `_ensure`／`_flush` 什麼都不做，記憶只在記憶體、重開就忘——**跟現在逐字相同**。已經存在的檔留著不動（不自動刪）。
+
+## 實作備註（2026-12-04）
+
+- 檔名：模組叫 `src/synox/agent/memory_store.py`（照交辦單；契約 §1 寫的 `memory.py` 是同一份東西），測試 `tests/test_agent_memory.py`。
+- 接上的地方只有 `agent.set_adapter`（`_memory`）：`agent.persist_memory` 開＋`app.extras["vault"]` 有＋config 有 `data_dir` 才
+  `loop.set_memory(MemoryStore(...))`；`AgentLoop.__init__` 永遠是 `None`（測試、評測、`prompt_chars` 臨時建的 loop、頻道 AI 都不寫檔）。
+  設定頁存設定時同一個保管箱就沿用原本的 store（只更新 `days`／`history_turns`，讀過的人不重讀）；關掉＝`set_memory(None)`、檔不刪。
+- 寫的時機比 §3 稍微一般化：`remember` 一律標 `_dirty`，**在這個人的一輪裡**（這條執行緒的 `ctx.key` 屬於同一個人）＝等 `_close_turn` 寫；
+  **一輪以外**記的（`note`／`note_card`／`note_expired` 從按鈕執行緒、`stop.py` 取消排隊輪時記的「沒做」、習慣卡、常駐助理）＝`_save_soon`
+  排到 `app.tasks`（同一個人已經排了就不再排）。這樣 §3 點名的 `note`／`note_card` 之外，叫停的那幾筆也不會只留在記憶體。
+- `_close_turn` 的順序：hook 的 `on_turn_end` → 送出匣 → **記憶存檔**（`_flush_turn`；子輪不寫，根輪收尾時一起寫）→ 追蹤 `turn.end`。
+  沒經 `run_turn` 的「detached」輪在 `_turn_body` 的 finally 寫。
+- `reset`：先 `_ensure`（檔裡的那段也要忘）、拿掉記憶體那段，**有拿掉東西或這個人本來就 dirty** 才當場寫（「＋新對話」的新段本來就空＝不寫、不建資料夾）。
+- `_flush` 先從 `_dirty` 拿掉再存（存的同時又記一筆＝又是 dirty，不漏）；存失敗＝放回 `_dirty`，下一輪收尾再寫。沒讀過檔的人不寫（不然會蓋掉檔裡還沒讀進來的段）。
+- 讀檔：先 `inspect_file`（只看、不拿鎖）。**真的解不開、不是 JSON、形狀不對**＝改名 `.corrupt-<時間>`、從空的開始，**不 frozen**（之後照常寫新的檔；
+  §4 寫的「失敗＝frozen」跟 §7 的「改名、從空的開始」以 §7 為準，跟 0053 的佇列同一種做法）。`too_new` 才 frozen（不讀不寫，位元組不動）。
+  舊版才 `upgrade_file`；它回 `failed`（別的程序拿著鎖＝`BusyError`，或步驟出錯）＝**BUSY：不改名、這次不算讀過、也不寫**（免得蓋掉檔裡的段），下次碰到再讀；
+  之後讀到時，這段時間記的接在檔裡那段的後面（`join_messages`：檔的尾巴跟記憶體的開頭重疊的只留一份，存檔關了又開時同一段不會變兩份）。`Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），一律當壞檔。
+- 卡片結果的上限 `wake.KEEP_RESULTS` **每個人各自計**（`_card_owner` 記每個記號屬於誰；`note_card` 與讀檔都經 `_cap_cards`）：伺服器版讀進 A 的舊結果不會擠掉 B 的。
+  只有一個人時跟以前的全體上限一樣。`_ensure` 的合併在 `_mem_guard` 底下、包 try（不往外丟）。
+- `memory_days`／`persist_memory` 跟 0051／0053／0054 一樣「只有寫了才放進 agent 區塊」（`config.AGENT_MEMORY_DEFAULTS`），寫錯＝預設＋doctor 一行。
+- doctor：`.synox.key` 在但保管箱打不開時印「AI 對話記憶不會存檔（保管箱打不開），重開會忘」（跟 0053 那一行同一個條件）。
+- 一起存得起來、重開讀得回來的（都有測試）：0051 插話的「原句＋（途中補充）＋補充」、0054 `note_expired` 的那一筆與 `keep_text` 合成的整則回答、
+  0053 延後重跑的那一輪；0052 子輪不寫（檔裡沒有子輪的字）。
+- 審核修正（同日）：
+  - **存檔關著時的「忘掉」也刪檔**：有保管箱、檔也在，`reset` 一律從檔裡刪掉那段（不管開關）。關著時 `set_adapter` 給 loop 一個只會刪段的 store
+    （`set_scrubber`，`MemoryStore.forget`：讀、拿掉那段與它引用的卡片結果、寫回，一段不剩＝刪檔）；不讀別的段進記憶體、不寫別的。
+    這樣「關 → `/ai_reset` → 開」不會把忘掉的那段讀回來。
+  - **`/ai_reset` 刪不成就照實說**：存檔是較新版本寫的（frozen）、或當下寫不進去，回覆多一行（`loop.RESET_FROZEN`／`RESET_RETRY`）；寫不進去的排背景再試一次
+    （一輪收尾寫不進去也一樣），那次再失敗就留在 dirty 等下一輪收尾，不會一直重排。平常的回覆字一字不改。`reset()` 照舊回 int，`reset_with_note()` 多回那一行。
+  - **`memory_days` 真的從磁碟清掉**：接上存檔時（啟動、設定頁打開）背景做一次 `sweep`，之後每輪收尾看一下、最多每天一次：每個人的檔拿掉過期的段（全部過期＝刪檔），
+    `.corrupt-` 證據檔與 `agent_memory/_migration_backups/` 裡超過天數的刪掉。`memory_days: 0`＝都不清。資料夾不在＝不排。
+  - `datastore/packdata.py` 的 `RESERVED_DIRS` 補 `agent_memory`、`agent_deferred`、`agent_trace`（工具剛好同名時不當成它的資料夾）。
+  - `RoomAgent.set_memory`／`set_scrubber` 覆寫成什麼都不做（第二道防線）。
+  - 讀檔的時機照實寫：重開後第一次碰到某個人的地方（一輪、按鈕的 `note_card`、`/ai_reset`、常駐助理）就在那條執行緒上解他的檔，約幾十毫秒（一次 scrypt）；寫才一律排開。
+  - 網頁對話紀錄檔重建時段號從 c1 重來：新段一律經「＋新對話」（`/api/chats`），那裡先 `reset` 同號的舊記憶（`_forget_thread`），所以不會接上舊的 `thread:cN`
+    （有測試）；固定的兩段（工具頁、常駐助理）照舊接著用。
+- 複查修正（同日）：
+  - **讀不到檔時忘掉的段不准回來**：`reset` 把那段記進「已忘掉」名單（`_tomb[人]`＝檔裡的段名），**寫成功才拿掉**。名單還在時：讀檔合併一律跳過那幾段
+    （連它們引用的卡片結果）；存檔開著＝這個人一直是 dirty，讀到檔的當下就排一次寫（寫的是讀過檔的記憶體，沒有那段），寫成功才清名單；
+    存檔關著＝scrubber 不是試一次就放棄：當下試、背景再試一次、之後**每輪收尾**再試，接上新的 scrubber 時也試；名單在 `set_memory` 換 store 時**不清**，
+    所以「關著讀不到 → 忘掉 → 打開」也讀不回來。
+  - 忘掉一段成功之後，這個人在 `agent_memory/_migration_backups/` 的升級前備份一起刪掉（`drop_backups`）：舊版的備份裡還有那段的字。
+  - 存檔關著時 scrubber 也用設定的 `memory_days`：接上時背景清一次超過天數的 `.corrupt-` 證據檔與升級前備份（`sweep(segments=False)`，段本身不動）。
+  - 還留著的縫：讀不到檔（別的程序拿著升級的鎖）的期間忘掉一段，**SYNOX 在讀得到之前就重開**，名單只在記憶體，重開後那段會回來。
+    鎖只在升級舊版檔的那一下拿，這個時間窗很小；要補就得把名單也存檔（另案）。
