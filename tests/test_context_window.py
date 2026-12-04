@@ -6,7 +6,7 @@ import pytest
 
 from synox.llm import context_window as cw
 from synox.llm import kinds
-from synox.llm.base import ASSISTANT, SYSTEM, TOOL, USER, Message, ToolCall, ToolSpec
+from synox.llm.base import ASSISTANT, SYSTEM, TOOL, USER, LLMError, Message, ToolCall, ToolSpec
 from synox.llm.textproto import RESULT_PREFIX
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
@@ -423,3 +423,121 @@ def test_make_adapter_gives_local_sources_a_window():
     fake = make_adapter({"llm": {"kind": "source", "source": "local/fake", "model": "f",
                                  "source_options": {"script": ["好"]}}})
     assert fake.context is None and fake.server_context() is None
+
+
+# ── 太長了：學、縮、再送一次；還是不行才講人話（A3）────────────────────────
+
+class Overflow(Exception):
+    """假的 ntu_easy_llm 錯誤：帶 kind 與伺服器原文。"""
+
+    def __init__(self, body="context_length_exceeded", kind="context_too_long"):
+        super().__init__(body)
+        self.kind, self.body, self.status = kind, body, 400
+
+
+def ok(text="好", usage=(100, 10), finish=""):
+    return SimpleNamespace(text=text, tool_calls=[], warnings=[], finish=finish,
+                           usage=SimpleNamespace(input_tokens=usage[0], output_tokens=usage[1]))
+
+
+def needs_easy():
+    pytest.importorskip("ntu_easy_llm.types", reason="要 ntu_easy_llm（訊息格式互轉）")
+
+
+def _talk(turns=20, system=500):
+    msgs = [Message(SYSTEM, "規" * system)]
+    for i in range(turns):
+        msgs += [Message(USER, f"問{i}" + "字" * 600), Message(ASSISTANT, f"答{i}" + "字" * 600)]
+    return msgs + [Message(USER, "現在這一句")]
+
+
+def test_overflow_is_learned_and_resent_once_with_a_shorter_prompt():
+    needs_easy()
+    inner = FakeInner([Overflow(), ok("答案")], source="remote/api_key/llop", model="any")
+    a = _source(inner, cw.ContextWindow(Detector((None, None)), clock=Clock()), where="LLOP")
+    reply = a.chat(_talk(), [SPEC])
+    assert reply.text == "答案" and len(inner.calls) == 2
+    assert len(inner.calls[1]["messages"]) < len(inner.calls[0]["messages"])
+    assert inner.calls[1]["messages"][-1].content == "現在這一句"
+    assert a.context.known() == 8192 and a.server_context() == 8192                   # 伺服器回過太長：之後夾回覆、事先擋
+
+
+def test_second_overflow_says_how_long_it_needs_in_plain_words():
+    needs_easy()
+    big_system = "規" * 12000                                                         # 約 4800 tokens 的固定提示
+    msgs = [Message(SYSTEM, big_system)] + _talk(turns=6)[1:]
+    inner = FakeInner([Overflow("This model's maximum context length is 8192 tokens", "bad_request"),
+                       Overflow("This model's maximum context length is 4096 tokens")])
+    a = _source(inner, cw.ContextWindow(Detector((None, None)), clock=Clock()), where="LM Studio")
+    with pytest.raises(LLMError) as e:
+        a.chat(msgs, [SPEC])
+    err = e.value
+    assert getattr(err, "kind", "") == "context_too_long" and len(inner.calls) == 2
+    text = str(err)
+    assert "約 4096" in text and "至少需要約 16384" in text and "Context Length" in text
+    assert not any(word in text for word in BANNED), text
+    assert a.loaded_context() == 4096                                                  # 下一輪直接照 4096
+
+
+def test_shared_source_asks_the_provider_and_fixed_prompt_too_big_is_not_sent_again():
+    needs_easy()
+    msgs = [Message(SYSTEM, "規" * 15000), Message(USER, "嗨")]                        # 約 6000 tokens
+    inner = FakeInner([Overflow()], source="remote/api_key/llop", model="any")
+    a = _source(inner, cw.ContextWindow(Detector((None, None)), clock=Clock()), where="LLOP")
+    with pytest.raises(Exception) as e:
+        a.chat(msgs)
+    assert len(inner.calls) == 1 and "提供這個 AI 的人" in str(e.value)               # 固定提示放不下：不白送第二次
+    assert not any(word in str(e.value) for word in BANNED)
+    with pytest.raises(Exception):
+        a.chat(msgs)
+    assert len(inner.calls) == 1                                                       # 已經知道放不下：事先擋
+
+
+def test_history_too_long_keeps_the_new_conversation_advice():
+    needs_easy()
+    inner = FakeInner([Overflow(), Overflow()], source="local/lmstudio")
+    a = _source(inner, cw.ContextWindow(Detector((None, None)), clock=Clock()), where="LM Studio")
+    with pytest.raises(Exception) as e:
+        a.chat(_talk(turns=4, system=100))
+    assert getattr(e.value, "kind", "") == "context_too_long" and "新開一段對話" in str(e.value)
+
+
+def test_other_errors_and_cloud_sources_are_not_retried():
+    needs_easy()
+    inner = FakeInner([Overflow("server exploded", "server_error")])
+    a = _source(inner, cw.ContextWindow(Detector((None, None)), clock=Clock()))
+    with pytest.raises(Exception) as e:
+        a.chat(_talk(turns=1))
+    assert len(inner.calls) == 1 and getattr(e.value, "kind", "") == "server_error"
+    cloud = FakeInner([Overflow()], source="remote/api_key/openai")
+    with pytest.raises(Exception) as e:
+        _source(cloud).chat(_talk(turns=1))
+    assert len(cloud.calls) == 1 and getattr(e.value, "kind", "") == "context_too_long"
+
+
+def test_reply_budget_is_clamped_only_when_the_limit_is_known():
+    needs_easy()
+    msgs = [Message(SYSTEM, "規" * 12000), Message(USER, "嗨")]
+    prompt = cw.prompt_tokens(msgs)
+    known = FakeInner([ok()])
+    _source(known, cw.ContextWindow(Detector((8192, None)), clock=Clock())).chat(msgs)
+    assert known.calls[0]["max_tokens"] == 8192 - prompt - cw.REPLY_MARGIN < 4096
+    guessed = FakeInner([ok()])
+    _source(guessed, cw.ContextWindow(Detector((None, None)), clock=Clock())).chat(msgs)
+    assert guessed.calls[0]["max_tokens"] == 4096                                       # 猜的不夾
+
+
+def test_clamped_reply_that_ran_out_while_thinking_says_the_length_is_too_small():
+    needs_easy()
+    msgs = [Message(SYSTEM, "規" * 12000), Message(USER, "嗨")]
+    inner = FakeInner([ok("", finish="thinking")])
+    reply = _source(inner, cw.ContextWindow(Detector((8192, None)), clock=Clock())).chat(msgs)
+    assert reply.warnings and "思考的空間不夠" in reply.warnings[0]
+    assert not any(word in reply.warnings[0] for word in BANNED)
+
+
+def test_success_teaches_a_floor():
+    needs_easy()
+    a = _source(FakeInner([ok(usage=(20000, 500))]), cw.ContextWindow(Detector((None, None)), clock=Clock()))
+    a.chat([Message(USER, "嗨")])
+    assert a.server_context() == 20500 and a.loaded_context() is None
