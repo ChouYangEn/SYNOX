@@ -1,0 +1,53 @@
+{
+  "case": "delegate-01",
+  "source": "reference",
+  "note": "第 1 步是父輪派工；第 2～4 步是小幫手（子輪）；第 5 步回到父輪。重放照叫模型的順序吐。",
+  "turns": [
+    [
+      {
+        "tool_calls": [
+          {
+            "name": "system__delegate",
+            "args": {
+              "task": "查 2026-12-05 的行程，還有台北明天的天氣；各用一行回報。",
+              "tools": [
+                "calendar__list",
+                "weather__forecast"
+              ]
+            },
+            "result": "〔小幫手回報〕狀態：完成；用了 3 步。\n實際做了：calendar__list ✓、weather__forecast ✓\n小幫手說：\n行程：10:00 牙醫、15:00 部門會議\n天氣：台北明天小雨，18–22°C，降雨機率 70%"
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "calendar__list",
+            "args": {
+              "date": "2026-12-05"
+            },
+            "result": "2026-12-05：10:00 牙醫、15:00 部門會議"
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "weather__forecast",
+            "args": {
+              "city": "台北",
+              "day": "tomorrow"
+            },
+            "result": "台北 明天：小雨，18–22°C，降雨機率 70%"
+          }
+        ]
+      },
+      {
+        "text": "行程：10:00 牙醫、15:00 部門會議\n天氣：台北明天小雨，18–22°C，降雨機率 70%"
+      },
+      {
+        "text": "12/5 你有兩個行程：10:00 牙醫、15:00 部門會議。台北明天小雨、18–22°C，降雨機率 70%，出門記得帶傘。"
+      }
+    ]
+  ]
+}
