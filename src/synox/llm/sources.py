@@ -182,6 +182,22 @@ LLOP_PROFILE_HELP = ("服務提供者（管理員）會給你「API 連結＋key
                      "拿到 key 後再 llmop client add。存好按「重新整理」，這裡只選設定檔名稱。")
 
 
+THINKING_MAX_TOKENS_HELP = "空白＝4096（會先思考的模型建議）"
+
+
+def _thinking_default(source: str, field: dict) -> dict:
+    """會先思考的來源（config.thinking_prone）的「回覆長度上限」：畫面上顯示預設 4096（只當淡色提示，
+    不寫進設定：空白照舊不存，build_source 沒填時自己用 4096）。"""
+    from synox.config import LOCAL_MAX_TOKENS, thinking_prone
+    if field.get("name") != "max_tokens" or not thinking_prone(source):
+        return field
+    field = dict(field)
+    field["default"] = LOCAL_MAX_TOKENS
+    field["help"] = THINKING_MAX_TOKENS_HELP if not field.get("help") else \
+        f"{field['help']}（{THINKING_MAX_TOKENS_HELP}）"
+    return field
+
+
 def _service(node, auth: str, legacy_ok: bool) -> dict:
     path = node.path
     legacy = LEGACY_BY_SOURCE.get(path)
@@ -191,8 +207,11 @@ def _service(node, auth: str, legacy_ok: bool) -> dict:
         available, reason = True, ""
     fields = [_field(f) for f in node.fields]
     fields = [_llop_choices(f) if f.get("kind") == "llop_profile" else f for f in fields]
+    details = [_field(f) for f in node.detail_fields]
+    if not legacy:
+        details = [_thinking_default(path, f) for f in details]
     out = {"id": path, "source": path, "label": node.label or path, "available": available, "reason": reason,
-           "kind": legacy or KIND, "fields": fields, "detail_fields": [_field(f) for f in node.detail_fields],
+           "kind": legacy or KIND, "fields": fields, "detail_fields": details,
            "builtin": False, "note": SUBSCRIPTION_NOTE if auth == "subscription" else "",
            "extra": getattr(node, "extra", "") or ""}
     if legacy:

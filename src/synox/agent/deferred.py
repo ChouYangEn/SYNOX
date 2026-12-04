@@ -868,9 +868,15 @@ class Releaser:
 
     @staticmethod
     def _probe(adapter) -> None:
-        """便宜地試一次（adapter.probe()：回字串＝失敗）。失敗變成帶種類的 LLMError（給 aicall 記、給 retryable 判斷）。"""
-        problem = adapter.probe()
+        """便宜地試一次（adapter.health_probe()，沒有就 probe()：回字串＝失敗）。失敗變成帶種類的 LLMError
+        （給 aicall 記、給 retryable 判斷）。接得通但回空白＝恢復（會先思考的模型在探測的小額度下常回空白，docs/adr/0053）。"""
+        check = getattr(adapter, "health_probe", None) or adapter.probe
+        problem = check()
         if problem is None:
+            inner = getattr(adapter, "primary", None)
+            if getattr(adapter, "probe_empty", False) or getattr(inner, "probe_empty", False):
+                logging.info("[AGENT] deferred probe: the AI source answered empty (thinking model?); treating it as "
+                             "recovered")
             return
         inner = getattr(adapter, "primary", None)
         kind = getattr(adapter, "probe_kind", "") or getattr(inner, "probe_kind", "") or "unknown"

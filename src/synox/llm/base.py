@@ -124,11 +124,13 @@ class ChatAdapter:
 
     probe_kind: str = ""      # 上一次 probe 失敗的錯誤種類（kinds.py；不知道＝""）：設定頁分辨「模型打錯」與「連不到」
     probe_retry_after: Optional[float] = None   # 上一次 probe 失敗時錯誤帶的 retry_after（AI 延後工作的探測用，docs/adr/0053）
+    probe_empty: bool = False   # 上一次 probe 是「接得通，但 AI 回了空白」（health_probe 把它當恢復）
 
     def probe(self) -> Optional[str]:
         """真的打一句確認接得通。None＝好；否則一句人話（種類放在 probe_kind）。"""
         self.probe_kind = ""
         self.probe_retry_after = None
+        self.probe_empty = False
         try:
             reply = self.chat([Message(USER, "請只回一個字：好")])
         except LLMError as e:
@@ -138,8 +140,17 @@ class ChatAdapter:
         except Exception as e:                        # 測一下不該讓精靈當掉
             return f"測試失敗：{e}"
         if not (reply.text or reply.tool_calls):
+            self.probe_empty = True
             return "接通了，但 AI 回了空白。"
         return None
+
+    def health_probe(self) -> Optional[str]:
+        """給 AI 延後工作用（docs/adr/0053）：接得通就算恢復——會先思考的模型在小額度下常回空白，
+        那不是來源壞掉。None＝可以放出排著的句子；否則同 probe() 的一句人話（種類照舊在 probe_kind）。
+        設定頁「測一下」照舊用 probe()（空白要說清楚）。"""
+        self.probe_empty = False
+        problem = self.probe()
+        return None if (problem and self.probe_empty) else problem
 
 
 def has_images(messages: Sequence[Message]) -> bool:

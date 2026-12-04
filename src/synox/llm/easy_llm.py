@@ -44,8 +44,10 @@ MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic
 MIN_VERSION = (0, 5, 0)
 CONTRACT_VERSION = (0, 6, 0)        # get_adapter、ErrorKind、catalog、waterfall 的型別從這一版起才有
 NEEDS_06 = "這個來源要 ntu_easy_llm 0.6 以上（現在的版本沒有來源目錄）。" + INSTALL_HINT
-# 會先思考的模型（LLOP 分享的多半是）：max_tokens 太小時思考就用光、回覆是空的（finish="thinking"）。預設值不改，只把話講清楚。
-THINK_HINT = "會先思考的模型請到「設定 → AI」把「回覆長度上限（token）」調到 4096 以上。"
+# 會先思考的模型（LLOP 分享的多半是）：max_tokens 太小時思考就用光、回覆是空的（finish="thinking"）。
+# LLOP 與 local/* 沒填上限時已經用 4096（build_source）；還是空白多半是來源細節填了比較小的數字。
+THINK_HINT = ("會先思考的模型請到「設定 → AI」來源的「細節」，把「回覆長度上限（token）」清空（用預設 4096）"
+              "或填 4096 以上。")
 THINKING_EMPTY = "這次模型把回覆長度上限（max_tokens {n}）都用在思考，還沒開始回答。" + THINK_HINT
 PROBE_EMPTY = ("{where}：接得通，但模型這次沒有回出字。「測一下」只給很小的額度，會先思考的模型常常還沒想完就用光了："
                "直接在對話裡試一句；對話也是空白的話，" + THINK_HINT)
@@ -279,8 +281,12 @@ class SourceAdapter(ChatAdapter):
         return out
 
     def probe(self) -> Optional[str]:
-        """「測一下」：真的送一句（probe(send=True)）。None＝好；否則一句中文（種類放在 probe_kind）。"""
+        """「測一下」：真的送一句（probe(send=True)）。None＝好；否則一句中文（種類放在 probe_kind）。
+        接得通但回空白（會先思考的模型在小額度下常這樣）：照舊回 PROBE_EMPTY、種類 bad_response，另外標 probe_empty=True
+        （AI 延後工作的 health_probe 把它當恢復）。"""
         self.probe_kind = ""
+        self.probe_empty = False
+        self.probe_retry_after = None
         if not self.model and not self.source.startswith("remote/subscription/"):
             if self.source != "remote/api_key/llop":
                 return "還沒填模型名稱。"
@@ -295,6 +301,7 @@ class SourceAdapter(ChatAdapter):
         if result.kind is not None:
             self.probe_kind = str(result.kind)
             if self.probe_kind == "bad_response" and any(r in str(result.reason or "") for r in EMPTY_PROBE_REASONS):
+                self.probe_empty = True
                 return PROBE_EMPTY.format(where=self.where)       # 不是「格式看不懂／網址填錯」：接得通，只是沒回出字
             return kinds.message_for(result.kind, self.where, result.reason)
         return result.reason or "接不通（原因不明）。"
@@ -438,12 +445,19 @@ class EasyLLMAdapter(ChatAdapter):
 
 def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto",
                  max_tokens: int = 1024) -> SourceAdapter:
-    """config 的 llm（kind=source，已經過 sources.validate）→ SourceAdapter。這台不能用＝LLMError 說原因。"""
+    """config 的 llm（kind=source，已經過 sources.validate）→ SourceAdapter。這台不能用＝LLMError 說原因。
+
+    回覆上限：來源細節填了 max_tokens 就照它（大小都照）；沒填＝全域 llm.max_tokens，但會先思考的來源
+    （config.thinking_prone：LLOP、local/*，含測試來源 local/fake）至少 LOCAL_MAX_TOKENS——1024 常常想完就用光、
+    回空白，要靠 agent 加倍重試好幾次。只往上調、不改寫設定（docs/adr/0046 的 2026-12-04 段）。"""
+    from synox.config import LOCAL_MAX_TOKENS, thinking_prone
     from synox.llm import sources
     s = sources.validate(llm)
     options = dict(s["options"])
-    if "max_tokens" in options:
+    if options.get("max_tokens") not in (None, ""):
         max_tokens = int(options["max_tokens"])
+    elif thinking_prone(s["source"]):
+        max_tokens = max(int(max_tokens or 0), LOCAL_MAX_TOKENS)
     timeout = options.get("timeout")
     temperature = options.get("temperature")
     tools = options.get("tools")

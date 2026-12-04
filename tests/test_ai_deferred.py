@@ -342,6 +342,84 @@ def test_probe_with_a_lasting_error_drops_everything_with_one_note(setup, owner)
     assert s.tg.quiet == ["⚠️ AI 來源出錯了（金鑰不對或已失效）：排著的 2 則沒辦法自動做，修好之後請再說一次。"]
 
 
+def test_probe_answered_but_empty_counts_as_recovered(setup, owner):
+    """會先思考的模型在探測的小額度下常回空白（bad_response＋probe_empty）：接得通＝恢復，放出來、不清、不通知壞掉。"""
+    s = setup([boom(rate_limited()), "明天會下雨"])
+    s.loop.run_turn(s.tg, owner, s.user, "幫我查明天的天氣")
+    adapter = s.loop.adapter
+
+    def empty():
+        adapter.probe_kind, adapter.probe_empty = "bad_response", True
+        return "接得通，但模型這次沒有回出字。"
+    adapter.probe = empty
+    s.now[0] += 300
+    assert release(s) == "released"
+    assert s.tg.quiet[0].startswith("🔁 AI 恢復了，重跑你")
+    assert not any("AI 來源出錯了" in t for t in s.tg.texts())
+    assert s.tg.texts()[-1] == "明天會下雨" and s.rel.store.jobs() == []
+
+
+def test_probe_bad_response_not_empty_is_still_broken(setup, owner):
+    """格式真的看不懂（bad_response、probe_empty=False）：照舊當持續壞掉，清空、每人一則。"""
+    s = setup()
+    _add(s, owner, text="一")
+    adapter = s.loop.adapter
+
+    def garbled():
+        adapter.probe_kind = "bad_response"
+        return "回的格式看不懂"
+    adapter.probe = garbled
+    s.now[0] += 300
+    assert s.rel.tick() == "broken"
+    assert s.rel.store.jobs() == [] and len(s.tg.quiet) == 1 and "AI 來源出錯了" in s.tg.quiet[0]
+
+
+def test_probe_falls_back_to_probe_without_health_probe(setup, owner):
+    """舊式 adapter（沒有 health_probe）：照舊用 probe()；空白標記不看。"""
+    s = setup()
+    _add(s, owner, text="一")
+
+    class OldStyle:
+        name, kind, probe_empty = "舊式", "x", True
+
+        def __init__(self):
+            self.probe_kind = ""
+
+        def probe(self):
+            self.probe_kind = "bad_response"
+            return "回的格式看不懂"
+    with pytest.raises(LLMError) as e:
+        type(s.rel)._probe(OldStyle())
+    assert e.value.kind == "bad_response"
+    seen = []
+
+    class OkOld:
+        def probe(self):
+            seen.append(1)
+            return None
+    type(s.rel)._probe(OkOld())
+    assert seen == [1]
+
+
+def test_router_health_probe_goes_to_the_primary():
+    from synox.llm.router import RouterAdapter
+
+    class Primary:
+        def __init__(self, with_health):
+            self.calls = []
+            if with_health:
+                self.health_probe = lambda: self.calls.append("health") or None
+
+        def probe(self):
+            self.calls.append("probe")
+            return "x"
+    r = RouterAdapter.__new__(RouterAdapter)
+    r.primary = Primary(True)
+    assert r.health_probe() is None and r.primary.calls == ["health"]
+    r.primary = Primary(False)
+    assert r.health_probe() == "x" and r.primary.calls == ["probe"]
+
+
 # ── 12. 排太久、之後有新的一輪 ─────────────────────────────────────────
 
 def test_old_auto_job_asks_instead_of_running(setup, owner):
