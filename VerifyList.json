@@ -8,7 +8,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_context_window.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
     },
     {
       "id": "context-window-local-ollama-auto",
@@ -16,7 +16,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_local_llm.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
     },
     {
       "id": "context-window-router-toolpick",
@@ -24,7 +24,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_llm_router.py", "tests/test_toolpick.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4913 passed, 16 skipped, only the known test_this_repo failure (no network, no sockets)"
     },
     {
       "id": "subagent-delegation",
