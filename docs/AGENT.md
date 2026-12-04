@@ -321,8 +321,10 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     按鈕 `agent_stop:<turn_id>` 只帶 turn id，`stop.request` 比對主人。
 29. **AI 不可用時的延後工作**（[adr/0053](adr/0053-deferred-ai-work.md)，`agent/aicall.py`、`deferred.py`）：`agent.deferred`（有 `agent` 區塊而沒寫＝開；
     `AgentLoop(agent=None)`／頻道 AI＝關；只在 `__init__` 讀一次）。**叫 AI 一律經 `aicall.call(app, purpose, fn)`**（一輪的每一步與總結、看圖、常駐助理的聊天與巡邏、探測；
-    新的叫 AI 的地方也要經它）：錯誤原樣往外丟。**錯誤先分類**：`LLMError.kind`／`retry_after`；可排的只有 `kinds.RETRYABLE`（＋400 帶花費上限字樣），
-    分類對不上＝`unknown`＝不排；金鑰停用永遠不排。「馬上再試」只在 adapter（Claude Code 的 `internal_retries`，關著＝不傳 env）；loop 永遠不馬上重試；
+    新的叫 AI 的地方也要經它）：錯誤原樣往外丟。**錯誤先分類**：`LLMError.kind`／`retry_after`（Claude Code 只有開關開著才帶，`classify_errors`；
+    關著照舊沒有種類）；可排的只有 `kinds.RETRYABLE`（＋400 帶花費上限字樣），分類對不上＝`unknown`＝不排；金鑰停用永遠不排。
+    **任何路徑都不能自動重放已做過的寫入、取消了就絕不再跑**：放出去之前在佇列的鎖裡 `claim`、取消也在同一把鎖；放到一半的（重開、卡住）一律改成先問；
+    帶 seed 或跑過工具的輪一律 `ask`。「馬上再試」只在 adapter（Claude Code 的 `internal_retries`，關著＝不傳 env）；loop 永遠不馬上重試；
     「晚點整輪重跑」只在佇列。只排人話主輪（叫醒、子輪、頻道、終端機不排；被停掉的輪走停的出口、不會到這裡）；沒執行過工具＝自動重跑**一次**（`lane=rerun`，
     又失敗＝「還是失敗」卡）、做到一半＝先問（只存工具名、effect、結果前 200 字，**不存參數**）、帶附件＝只通知。佇列存保管箱（每人的金鑰）、索引不准有字；
     沒有保管箱只在記憶體。關＝E07、E08、備援卡一字不改、沒有 `/ai_retry_list`、沒有任務、不建資料夾。
