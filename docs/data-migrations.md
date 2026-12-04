@@ -142,6 +142,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
 | `D/llm_usage.json`、`D/ai_budgets.json`、`D/stepup_hints.json`（**清單**）、`D/discord_last_bot.json`、`D/packs_tamper_notified.json` | JSON | 無 | 物件／清單 | agent/loop、budget、guard/commands、discord、lock | 狀態／設定 | 待接 |
 | `D/apps.json`、`D/remote.json`、`D/update_check.json`、`D/remind/settings.json`、`D/runtime/state.json` | JSON | 無 | 物件 | web/apps、web/remote、update/check、notify/deskapp、runtime/loop | 設定／狀態 | 待接 |
+| `D/deps.json`（2026-11-23，[adr/0047](adr/0047-web-update-and-deps-sync.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | update/deps.sync → deps.sync、web 卡片 | 設定（記住的選裝組）／狀態（上次補裝的結果） | 待接 |
 | `D/remind/engine.json`、`D/remind/desk/style.json`（`v: 1`） | JSON | `v: 1` | 物件 | schedule/engine、remindwin/style | 狀態／快取 | 待接 |
 | `D/users.json`、`D/blocked.json`（**清單**）、`daily_usage.json`、`rate_exemptions.json`、`muted.json`、`penalties.json`、`last_update_id` | JSON／文字 | 無 | 清單／物件 | vendor SDK（`vendor/isdtelekit`，不改） | 使用者／狀態 | 待接（SDK 檔：在 SYNOX 端包一層或旁檔） |
 | `D/.synox.key` | 文字 | 魔術字 `SYNOXKEY1` | – | vault/keyring | 金鑰 | 不接（自己有格式版本） |
@@ -149,4 +150,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/agent_index.json`、`D/mcp/<pack>.tools.json`、`D/envs/<pack>/env.json` | JSON | 有／無 | 物件 | 每次重建 | 快取 | 不需要（重建） |
 | `D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
-沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內。
+沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內
+（`agent_trace` 每一行自己帶 `"v": 1`，讀的程式照它分辨，[adr/0048](adr/0048-turn-kernel.md) §6）。
+`config.json` 多了選填的 `agent` 區塊（ADR 0048 §7）：只加不改、沒寫＝預設、舊版讀到不認得的頂層鍵本來就忽略，所以 `schema_version` 不升。
+ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。

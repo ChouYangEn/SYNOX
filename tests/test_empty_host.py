@@ -125,10 +125,11 @@ def test_wizard_finish_mentions_tool_library():
 
 # ── 從 .synoxpack 裝進空的 host ───────────────────────────────────────
 
-def _install(packs_dir, data_dir, blob):
+def _install(packs_dir, data_dir, blob, trust_publisher=None):
     token, summary = admin.stage(blob, data_dir)
     assert summary["scan"]["ok"], summary["scan"]["problems"]
-    return admin.install_staged(token, data_dir, str(packs_dir), approved_by=OWNER_ID, via="test")
+    return admin.install_staged(token, data_dir, str(packs_dir), approved_by=OWNER_ID, via="test",
+                                trust_publisher=trust_publisher)
 
 
 def test_install_synoxpack_into_empty_host(make_bot, owner, empty_dirs, tmp_path):
@@ -158,19 +159,26 @@ def test_install_every_tool_from_synox_libs(make_bot, owner, empty_dirs, tmp_pat
     """整合：SYNOX_Libs 的每個工具打包成 .synoxpack、宣告的 requires.sdk 合這台、一個一個裝進空的 host、重開全部載入。
     只讀工具庫（打包寫在暫存資料夾）。"""
     data = str(tmp_path / "data")
-    names = []
+    names, own_env = [], set()
     for name in sorted(os.listdir(os.path.join(LIBS, "packs"))):
         folder = os.path.join(LIBS, "packs", name)
         if name.startswith("_") or not os.path.isfile(os.path.join(folder, "pack.json")):
             continue
         with open(os.path.join(folder, "pack.json"), encoding="utf-8") as f:
-            requires = json.load(f).get("requires") or {}
+            manifest = json.load(f)
+        requires = manifest.get("requires") or {}
+        if "auto" in (manifest.get("runtime") or {}).values():
+            own_env.add(name)                                       # 自己的環境要 packs env rebuild（測試不真的 pip）
         assert requires.get("sdk"), f"{name} 沒宣告 requires.sdk"
         out = zip_pack(folder, str(tmp_path / "dist"))
         with open(out, "rb") as f:
-            names.append(_install(empty_dirs, data, f.read()))
+            # T2 工具（packs/tier.py）要明確信任發行者才裝；這裡扮演「使用者照畫面輸入了發行者」
+            names.append(_install(empty_dirs, data, f.read(), trust_publisher=manifest.get("publisher")))
     assert names
     bot = make_bot()
-    status = {i.name: i.status for i in bot.app.extras["synox_pack_report"].items}
-    assert all(status[n] == "loaded" for n in names), status
+    items = {i.name: i for i in bot.app.extras["synox_pack_report"].items}
+    bad = {n: (items[n].status, getattr(items[n], "detail", None) or getattr(items[n], "error", None))
+           for n in names if items[n].status != "loaded"
+           and not (n in own_env and items[n].status == "missing")}  # 自建環境的工具：還沒建環境是對的狀態
+    assert not bad, bad
     assert author.SDK_VERSION                                       # 這台的 SDK 版本就是它們宣告要的

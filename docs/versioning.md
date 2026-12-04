@@ -2,8 +2,9 @@
 
 - 狀態：**已採用**（擁有者 2026-11-14；2026-11-19 補齊排序、升級矩陣、錯版補救、通道與相容欄位：[adr/0043](adr/0043-version-order-and-upgrade-matrix.md)）。
   工具：`scripts/release.py`（升號、檢查、發佈說明、簽章）、`scripts/check_version_consistency.py`（發佈前的版本一致檢查）。
-- 目前版本：`0.2.2-alpha.2`（`release/0.2.2-alpha.2` 上的號碼＝下一個要發的版本，還沒發；最新的 tag 是 `v0.2.2-alpha.1`，見 §13）
-- 自己會更新：**有**（[adr/0023](adr/0023-updates-and-hotfixes.md)）：「檢查更新」（按了才查；每週檢查要自己打開）、ZIP 裝的用 `Update.bat`、退回用 `Update.bat -Rollback`。
+- 目前版本：`0.3.0-alpha.1`（tag `v0.3.0-alpha.1` 跟著這一版打；上一個 tag 是 `v0.2.2-alpha.4`，見 §13）
+- 自己會更新：**有**（[adr/0023](adr/0023-updates-and-hotfixes.md)、[adr/0047](adr/0047-web-update-and-deps-sync.md)）：「檢查更新」（按了才查；每週檢查要自己打開）、
+  ZIP 裝的在網頁按「更新到 X」（有簽章的版本）或用 `Update.bat`、退回用網頁「回到上一版」或 `Update.bat -Rollback`；換了版本之後啟動時自動補齊套件。
 
 ---
 
@@ -40,12 +41,14 @@ alpha → beta → 下一版都這樣升，設定、資料、工具都不動。
 
 | 你是 | 怎麼更新 | 備註 |
 |---|---|---|
-| **用 ZIP 的人**（從介紹頁或發佈頁下載、解開、點 `Setup.bat`） | **點兩下 SYNOX 資料夾裡的 `Update.bat`**（或網頁「檢查更新」之後按「更新…」）：它先給你看這版改了什麼、問你一次，再下載、核對檔案、關掉 SYNOX、換好、重新打開。舊版的程式留在 `_previous` 資料夾（最近 2 份），出問題點 `Update.bat -Rollback` 就回到上一版。那一版**沒有簽章**時（現在都還沒有，見 [release-build.md](release-build.md)「發佈簽章金鑰」），Update.bat 會說明，你要明確打 `Update.bat -AllowUnsigned` 才換。<br>舊版（還沒有 Update.bat）或想自己來：① 點兩下 `Stop.bat` 關掉 SYNOX ② 到發佈頁下載新的 `SYNOX-<版本>.zip`（或介紹頁的「⬇ 下載 SYNOX」）③ 解開 ④ 把裡面 `SYNOX`（或 `SYNOX-main`）資料夾的**全部內容**複製到你原本的 SYNOX 資料夾，問要不要取代就選「**取代**」⑤ 點兩下 `Setup.bat` | 新的 ZIP 裡沒有 `config.json`、`data`、`packs`，所以蓋不掉你的東西。`Setup.bat` 重跑是安全的：只更新套件、最後打開精靈——直接關掉精靈就好，設定都還在。舊的 ZIP 帶的開發用檔案（`tests`、`evals`、`docs\lab`、`docs\ui`、`docs\installer`…）和 `Connect-Apple.bat`、根目錄的 `GOVERNANCE.md`／`MAINTAINERS.md`／`TRADEMARK.md`（搬進 `.github`），新的 ZIP 不帶了：留著不會被讀，想清就自己刪（Apple 帳號改用 `.venv\Scripts\python.exe -m synox connect apple-reminders`） |
+| **用 ZIP 的人**（從介紹頁或發佈頁下載、解開、點 `Setup.bat`） | **最簡單：網頁「設定 → 💻 電腦與備份 → SYNOX 更新」按「檢查更新」→「更新到 X」→「開始更新」**（Windows、那一版有簽章時；[adr/0047](adr/0047-web-update-and-deps-sync.md)）：SYNOX 在背景下載、核對檔案與簽章，好了自己關掉、換好、開回來，網頁自己重新整理；出問題按「回到上一版」。<br>或**點兩下 SYNOX 資料夾裡的 `Update.bat`**（沒有簽章的版本只能走這條）：它先給你看這版改了什麼、問你一次，再下載、核對檔案、關掉 SYNOX、換好、重新打開。舊版的程式留在 `_previous` 資料夾（最近 2 份），出問題點 `Update.bat -Rollback` 就回到上一版。那一版**沒有簽章**時（現在都還沒有，見 [release-build.md](release-build.md)「發佈簽章金鑰」），Update.bat 會說明，你要明確打 `Update.bat -AllowUnsigned` 才換。<br>舊版（還沒有 Update.bat）或想自己來：① 點兩下 `Stop.bat` 關掉 SYNOX ② 到發佈頁下載新的 `SYNOX-<版本>.zip`（或介紹頁的「⬇ 下載 SYNOX」）③ 解開 ④ 把裡面 `SYNOX`（或 `SYNOX-main`）資料夾的**全部內容**複製到你原本的 SYNOX 資料夾，問要不要取代就選「**取代**」⑤ 點兩下 `Setup.bat` | 新的 ZIP 裡沒有 `config.json`、`data`、`packs`，所以蓋不掉你的東西。`Setup.bat` 重跑是安全的：只更新套件、最後打開精靈——直接關掉精靈就好，設定都還在。舊的 ZIP 帶的開發用檔案（`tests`、`evals`、`docs\lab`、`docs\ui`、`docs\installer`…）和 `Connect-Apple.bat`、根目錄的 `GOVERNANCE.md`／`MAINTAINERS.md`／`TRADEMARK.md`（搬進 `.github`），新的 ZIP 不帶了：留著不會被讀，想清就自己刪（Apple 帳號改用 `.venv\Scripts\python.exe -m synox connect apple-reminders`） |
 | **用 git 的人** | `Stop.bat` → `git pull`（在 `main` 上）→ `Setup.bat` | 只要某一版：`git fetch --tags` → `git checkout v0.2.2`。用 Docker：`git pull` → `docker compose build` → `docker compose up -d`（[docker.md](docker.md)） |
 | **用安裝程式（.exe）的人** | 下載新的 `SYNOX-Setup-<版本>.exe`，裝在原本的位置（預設就是） | 設計上會保留 `config.json`、`data`、`packs`（[adr/0003](adr/0003-distribution-git-clone-and-installer.md) B），舊版才有的開發用檔案會自動刪掉；**還沒在真機驗證過**。注意：安裝程式**不會**擋「用舊的 exe 蓋掉新版」（§6），只用比你裝的新的安裝檔 |
 | **工具（工具庫的 pack）** | 網頁「設定 → 功能與安裝 → 工具庫（官方）」按「載入工具清單」：有新版的工具會標出來，按「更新到 v…」，或上面的「全部更新」（一個一個給你看報告）。命令列：`synox tools check`（只看）、`synox tools update <名字…>` 或 `--all`。或拿到新的 `.synoxpack` 再裝一次 | 同名再裝＝升級：先給你看「改了什麼」（權限變大是紅字），你按確認才換。不滿意：`synox packs rollback <工具名>` 退回上一版。工具自己的資料不會動。新版要更新的 SYNOX 才能用時，卡片寫「⛔ 這台的 SYNOX 用不了這一版」，不算在「可以更新」裡（§6） |
 | **寫工具的人（SDK）** | 先照上面更新 SYNOX → `pip install -U <SYNOX 資料夾>/sdk`（或重新複製 `sdk/synox_sdk.py` 到你的工具旁邊）→ `synox-sdk check .` | 看 [sdk.md](sdk.md)「SDK 版本」：SDK 第二個數字變了（例如 0.2 → 0.3）才要改 `requires.sdk` 並重新測；只變最後一個數字不用改 |
 
+**套件**：換了版本（不管哪一種方法）之後，下次啟動 SYNOX 時會比對這版要的套件（`pyproject.toml`，含你裝過的選裝組，例如 `llm`、`llop`，記在 `data/deps.json`）
+跟 `.venv` 裡裝的，有缺或太舊就自動補裝；補不成照常啟動，並說哪個沒補到、怎麼補（網頁卡片「再試一次」或 `.venv\Scripts\python.exe -m synox deps sync`）。
 更新完可以跑 `synox doctor` 看一次（版本對了、沒有紅字就好）。出問題想回到上一版：用 Update.bat 更新的點兩下 `Update.bat -Rollback`；手動蓋的人先別刪舊的 ZIP、照同樣方法蓋回去；
 git 的人 `git checkout v<上一版>` 再跑 `Setup.bat`。**從 0.2.0 更新到 0.2.1 以後任何一版的人**：內建工具都搬進工具庫了，更新完到「設定 → 🧩 功能與安裝 → 工具庫」把要用的工具裝回來（資料還在）。
 
@@ -98,7 +101,7 @@ X.Y.Z-alpha.N      內部測試         例 0.2.2-alpha.1
 | 東西 | 唯一來源 | 跟著它的（不要手改） | 誰同步、誰檢查 |
 |---|---|---|---|
 | **SYNOX 本體** | `pyproject.toml` 的 `[project] version` | `src/synox/__init__.py` 的 `__version__`（一定一樣）；CHANGELOG 最上面那一節；tag `v<版本>`；安裝程式 `SYNOX-Setup-<版本>.exe`（建置時 `/DAppVersion=` 從 `installer_ci.py version` 帶入，`.iss` 檔裡只留 `0.0.0` 的預設）；ZIP `SYNOX-<版本>.zip`；`release.json` 的 `version`；這份文件最上面的「目前版本」 | `release.py bump` 一起改 `pyproject.toml`＋`__init__.py`＋CHANGELOG；`release.py check`、`installer_ci.py version`、`check_version_consistency.py` 擋不一樣的 |
-| 介紹頁的版本徽章 | 跟著 SYNOX 本體 | `docs/landing/page.html` | 介紹頁的維護者改；`release.py check` 與 `check_version_consistency.py` 只提醒 |
+| 介紹頁的版本徽章與下載連結、安裝教學的下載連結 | 跟著 SYNOX 本體 | 組出來的 `docs/landing/index.html`、`docs/guide/index.html`（原稿裡是記號，不寫死） | 每次發版重組（`make_landing.py`、`build_guide.py`）、重新發佈（[release-playbook.md](release-playbook.md) 第 7 節）；沒重組：`release.py check --tag` 不過，平常與 `check_version_consistency.py` 只提醒 |
 | **SDK**（給工具的介面合約） | `src/synox/sdk/author.py` 的 `SDK_VERSION` | `sdk/synox_sdk.py`（`scripts/build_synox_sdk.py` 產生）、`sdk/pyproject.toml` | `release.py check` 擋單檔版不一樣的 |
 | **每個工具／外觀包** | 那個工具的 `pack.json` 的 `version`（與 `requires`） | 工具庫 `scripts/build.py` 產生的 `index.json` 那一筆（`version`、`requires.synox`、`requires.sdk`、`file`、`sha256`）、`<name>-<版本>.synoxpack` | 工具庫的 build 與測試 |
 | **工具庫 SYNOX_Libs** | 那個 repo 的 `VERSION` | tag `v<VERSION>`、`index.json` 的 `library_version`、`tools-<VERSION>.zip` | 工具庫的 `docs/RELEASING.md` |
@@ -294,7 +297,7 @@ python scripts/release.py bump alpha --planned # dev → 0.2.3-alpha.1（未發�
 
 | 東西 | 版本寫在哪 | 現在 | 怎麼發 |
 |---|---|---|---|
-| **SYNOX 本體** | `pyproject.toml`＋`src/synox/__init__.py` | `0.2.2-alpha.2`（2026-11-19，`release/0.2.2-alpha.2`，tag `v0.2.2-alpha.2` 待打）；上一個 tag `v0.2.2-alpha.1` | 這份文件；tag `vX.Y.Z`（SYNOX repo） |
+| **SYNOX 本體** | `pyproject.toml`＋`src/synox/__init__.py` | `0.2.2-alpha.4`（2026-11-23，tag `v0.2.2-alpha.4` 待打）；上一個 tag `v0.2.2-alpha.3` | 這份文件；tag `vX.Y.Z`（SYNOX repo） |
 | **SDK**（給工具的介面合約） | 只寫在 `src/synox/sdk/author.py` 的 `SDK_VERSION`；`sdk/synox_sdk.py`、`sdk/pyproject.toml`（`synox-sdk` 套件）都讀它 | 0.2.5 | **跟著 SYNOX 一起發**（在 `sdk/` 裡），沒有自己的 tag／PyPI。不相容的改動升 MINOR（0.x），只加 API 升 PATCH（[sdk.md](sdk.md)「SDK 版本」） |
 | **工具庫 SYNOX_Libs** | 另一個 repo；`VERSION`、每個工具 pack.json 的 `version`；發佈頁的 `index.json`（名字、版本、`requires`、sha256）與 `tools-<版本>.zip` | `v0.3.1`（安裝程式帶 `tools-0.3.1.zip`；網頁工具庫讀 `v0.3.1` 的 `index.json`；都還是 pre-release） | 自己的 tag 與 release。SYNOX 的網頁工具庫固定讀 `OFFICIAL_INDEX_URL`（釘一個 tag；工具庫標成 Latest 之後改成 `latest/download`，[release-playbook.md](release-playbook.md) 第 2 節），安裝程式的 workflow 釘 `LIBS_TAG`／sha256 |
 
@@ -324,11 +327,13 @@ python scripts/release.py bump alpha --planned # dev → 0.2.3-alpha.1（未發�
 | `v0.2.1-alpha.1` | 2026-11-16 | 第一個照這份規則發的預覽版 |
 | `v0.2.1-beta.1` | 2026-11-18 | tag 打了，安裝檔沒建成，沒有發佈（說明在 CHANGELOG 0.2.1-beta.2 那一節） |
 | `v0.2.1-beta.2` | 2026-11-18 | 內容同 beta.1，只換安裝檔要下載的工具庫指紋；發版 commit 在 `release/0.2.1`，沒有合回 `dev` |
-| `v0.2.2-alpha.1` | 2026-11-19 | 擁有者定的下一版還是 alpha（`0.2.1-beta.2 < 0.2.2-alpha.1`）；在 GitHub 上被標成 Latest（還沒有正式版） |
+| `v0.2.2-alpha.1` | 2026-11-19 | 擁有者定的下一版還是 alpha（`0.2.1-beta.2 < 0.2.2-alpha.1`） |
+| `v0.2.2-alpha.2` | 2026-11-19 | 更新卡片同時顯示正式版與測試版、更新通道（[adr/0045](adr/0045-update-channels.md)）；GitHub 的 Latest 現在標在這一版（還沒有正式版） |
+| `v0.2.2-alpha.3` | 2026-11-23 | AI 來源分步選擇（[adr/0046](adr/0046-llm-source-tree-and-waterfall.md)） |
 
 0.2.0 沒有 tag（不補打）；0.1.0、0.2.0 在 CHANGELOG 有日期。
 
-**下一個要發的版本：`0.2.2-alpha.2`**（`bump alpha`：更新卡片同時顯示正式版與測試版、更新通道，[adr/0045](adr/0045-update-channels.md)）。
+**這一版：`0.2.2-alpha.4`**（`bump alpha`：網頁一鍵更新與啟動時補齊套件 [adr/0047](adr/0047-web-update-and-deps-sync.md)、列出模型、安裝教學三選一），tag `v0.2.2-alpha.4` 待打。
 之後要給外部試就 `bump beta` → `0.2.2-beta.1`，正式版 `bump final` → `0.2.2`。
 
 從 0.2.0 更新到 0.2.1 以後任何一版：內建工具都搬到工具庫了（`loader.BUNDLED` 清空，2026-11-12），更新的人**要自己把工具裝回來**，發佈說明「怎麼更新」**第一行**要寫清楚（資料還在）。0.2.0 沒有 Update.bat：從 0.2.0 更新只能手動（上面「我要怎麼更新？」的手動做法）。

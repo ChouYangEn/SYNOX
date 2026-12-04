@@ -138,11 +138,29 @@ def default_choice(claude_found: bool) -> str:
 
 def llm_settings(choice: str, *, base_url: str = "", api_key: str = "", model: str = "",
                  provider: str = "openai", server: str = "ollama", context_size=0, tools: bool = True,
-                 timeout=None, max_total_timeout=None) -> Tuple[dict, str]:
+                 timeout=None, max_total_timeout=None, source: str = "", options=None) -> Tuple[dict, str]:
     """回 (config 的 llm 那一塊（金鑰先放明文，save() 會換成 vault: 參照）, 錯誤或空字串)。
-    choice=local：server／base_url／model／context_size／tools（timeout、max_total_timeout 沒給＝預設 450／1800）。"""
+    choice=local：server／base_url／model／context_size／tools（timeout、max_total_timeout 沒給＝預設 450／1800）。
+    choice=source：來源目錄上的路徑 source＋model＋base_url＋options（細節；呼叫端先照目錄的欄位清好，
+    synox/llm/sources.py 的 clean_options），docs/adr/0046。"""
     if choice == "none":
         return {"kind": "none"}, ""
+    if choice == "source":
+        from synox.llm import sources
+        raw = {"kind": sources.KIND, "source": source, "model": model, "base_url": base_url,
+               "source_options": dict(options or {}), "api_key": api_key.strip()}
+        try:
+            s = sources.validate(raw)
+        except ValueError as e:
+            return {}, str(e)
+        out = {"kind": sources.KIND, "source": s["source"], "model": s["model"]}
+        if s["base_url"]:
+            out["base_url"] = s["base_url"]
+        if s["options"]:
+            out["source_options"] = s["options"]
+        if s["api_key"]:
+            out["api_key"] = s["api_key"]
+        return out, ""
     if choice == "claude_code":
         return {"kind": "claude_code", "model": model.strip()}, ""
     if choice == "local":
@@ -202,6 +220,29 @@ def probe_llm(llm: dict, make=None) -> Optional[str]:
         return adapter.probe()
     except Exception as e:
         return t("err_test_failed", e=e)
+
+
+def probe_llm_kind(llm: dict, make=None) -> Tuple[Optional[str], str]:
+    """跟 probe_llm 一樣（就是呼叫它），多回錯誤的種類（llm/kinds.py：model_not_found、permission、connection…；
+    不知道＝""）。網頁設定頁用它分辨「模型打錯／不能用」與「連不到」。種類來自 adapter 的 probe_kind，
+    或做 adapter 時丟的錯誤的 .kind。"""
+    if make is None:
+        from synox.llm import make_adapter as make
+    seen: dict = {}
+
+    def tracking(cfg):
+        try:
+            seen["adapter"] = make(cfg)
+        except Exception as e:
+            seen["kind"] = str(getattr(e, "kind", "") or "")
+            raise
+        return seen["adapter"]
+
+    result = probe_llm(llm, tracking)
+    if result is None:
+        return None, ""
+    kind = seen.get("kind") or str(getattr(seen.get("adapter"), "probe_kind", "") or "")
+    return result, kind
 
 
 def build_config(token: str, owner_id: int, llm: dict, *, existing: Optional[dict] = None,

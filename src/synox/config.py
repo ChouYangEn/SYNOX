@@ -25,6 +25,10 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                （synox/present；docs/presentation.md）
       "health": {"enabled": true, "consecutive": 3, …}    工具健康：門檻、冷卻、試用次數（選填；synox/health/settings.py、
                                                docs/tool-health.md）
+      "agent": {"trace": true, "trace_text": false, "trace_days": 30}   AI 助理一輪的追蹤檔 data/agent_trace/（選填；
+                                               預設只記結構、不記內容；壞的值＝預設＋doctor 一行警告；docs/adr/0048）
+               ＋ "steering": true, "stop_phrases": ["停", …], "steer_ack": "react"   AI 在跑時再說一句＝接進這一輪、
+                                               /ai_stop 與整句停用詞＝停（只在啟動時讀；docs/adr/0051）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -74,7 +78,8 @@ def default_root(environ=None, package_file: Optional[str] = None, cwd: Optional
 ROOT, ROOT_SOURCE = default_root()
 CONFIG_PATH = os.path.join(ROOT, "config.json")
 
-LLM_KINDS = ("openai", "anthropic", "gemini", "openai_compat", "claude_code", "local", "fake", "none")
+# source＝來源目錄上的任何一個（經 ntu_easy_llm 0.6，synox/llm/sources.py，docs/adr/0046）
+LLM_KINDS = ("openai", "anthropic", "gemini", "openai_compat", "claude_code", "local", "fake", "none", "source")
 DEFAULT_LLM = {"kind": "none", "max_steps": 6, "max_tokens": 1024, "completion_guard": "auto", "verify_retries": 2,
                "summarize_on_limit": "auto"}
 LOCAL_MAX_TOKENS = 4096        # kind=local 沒寫 max_tokens 時的預設（llm/local.py、精靈、網頁設定頁共用）
@@ -163,6 +168,14 @@ def parse_remote(raw, web_port: int, apps: dict) -> dict:
 
 DEFAULT_MEMBER_USD = 2.0
 DEFAULT_PRESENTATION = {"enabled": False}
+DEFAULT_AGENT = {"trace": True, "trace_text": False, "trace_days": 30}
+AGENT_TRACE_DAYS_MAX = 3650
+# 輪中插話與中斷（docs/adr/0051）的預設：parse_agent 只在 config 有寫時才放進 agent 區塊（DEFAULT_AGENT 不變），
+# 沒寫＝用的地方（agent/steer.py、agent/stop.py）套這些值。
+AGENT_STEERING_DEFAULTS = {"steering": True, "stop_phrases": ["停", "停止", "算了", "不用了", "stop"], "steer_ack": "react"}
+AGENT_STEER_ACKS = ("react", "reply", "off")
+AGENT_STOP_PHRASES_MAX = 20
+AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
 
 
@@ -179,6 +192,8 @@ class SynoxConfig(BotConfig):
     runtime: dict = field(default_factory=runtime_settings.defaults)    # 心跳、常駐助理（synox/runtime/settings.py）
     presentation: dict = field(default_factory=lambda: dict(DEFAULT_PRESENTATION))   # 呈現層（synox/present）
     health: dict = field(default_factory=health_settings.defaults)      # 工具健康：門檻、冷卻（synox/health/settings.py）
+    agent: dict = field(default_factory=lambda: dict(DEFAULT_AGENT))    # AI 助理一輪的追蹤（docs/adr/0048）
+    agent_problems: list = field(default_factory=list)                   # agent 區塊寫錯的地方（用了預設；doctor 印）
     token_problem: str = ""        # bot_token 是參照但解不開時的原因（白話、不含 token；doctor、啟動訊息用）
 
     def __repr__(self) -> str:     # dataclass 預設的 repr 會把 bot_token 印出來（例外、log 常順手印 config）
@@ -247,6 +262,7 @@ class SynoxConfig(BotConfig):
         if not 1 <= stepup_minutes <= 120:
             raise ConfigError("config.json 的 stepup_minutes 要在 1–120 之間（解鎖幾分鐘）。")
         presentation = parse_presentation(raw.get("presentation"))
+        agent, agent_problems = parse_agent(raw.get("agent"))
         try:
             health = health_settings.parse(raw.get("health"))
         except health_settings.HealthConfigError as e:
@@ -255,7 +271,8 @@ class SynoxConfig(BotConfig):
                    poll_interval_seconds=base.poll_interval_seconds, data_dir=data_dir,
                    stepup_minutes=stepup_minutes, raw=dict(raw), llm=llm, vault=vault, packs=packs, mode=mode,
                    root=root, web=web, ai_member_monthly_usd=max(0.0, member_usd), policy=policy,
-                   runtime=runtime, presentation=presentation, health=health, token_problem=token_problem)
+                   runtime=runtime, presentation=presentation, health=health, agent=agent,
+                   agent_problems=agent_problems, token_problem=token_problem)
 
     @classmethod
     def load(cls, path: Optional[str] = None, *, require_token: bool = True,
@@ -350,10 +367,18 @@ def parse_llm_extras(llm: dict) -> dict:
     if "think" in llm and not isinstance(llm["think"], bool):
         raise ConfigError("config.json 的 llm.think 只能是 true 或 false。")
     llm = parse_harness_extras(llm)
+    if "waterfall" in llm:
+        llm = {**llm, "waterfall": parse_waterfall(llm["waterfall"])}
     if llm.get("kind") == "local":
         from synox.llm.local import validate
         try:
             return {**llm, **validate(llm)}
+        except ValueError as e:
+            raise ConfigError(f"config.json：{e}")
+    if llm.get("kind") == "source":
+        from synox.llm import sources
+        try:
+            sources.validate(llm)
         except ValueError as e:
             raise ConfigError(f"config.json：{e}")
     if llm.get("timeout") not in (None, ""):
@@ -361,6 +386,32 @@ def parse_llm_extras(llm: dict) -> dict:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 86400:
             raise ConfigError("config.json 的 llm.timeout 要是 0～86400 的秒數（0＝自動）。")
     return llm
+
+
+def parse_waterfall(raw):
+    """llm.waterfall（備援，synox/llm/router.py，docs/adr/0046）：形狀＋每個備援來源照 llm 同一套規則檢查。
+    沒寫（None）＝照舊只用主要來源。寫錯＝ConfigError。"""
+    from synox.llm import router, sources
+    try:
+        wf = router.parse(raw)
+    except ValueError as e:
+        raise ConfigError(f"config.json：{e}")
+    if wf is None:
+        return None
+    for i, b in enumerate(wf["backups"]):
+        kind = b.get("kind")
+        if kind not in LLM_KINDS or kind == "none":
+            raise ConfigError(f"config.json 的 llm.waterfall.backups[{i}].kind 只能是 "
+                              f"{'、'.join(k for k in LLM_KINDS if k != 'none')}（現在是 {kind!r}）。")
+        try:
+            if kind == "local":
+                from synox.llm.local import validate
+                wf["backups"][i] = {**b, **validate(b)}
+            elif kind == "source":
+                sources.validate(b)
+        except ValueError as e:
+            raise ConfigError(f"config.json 的 llm.waterfall.backups[{i}]：{e}")
+    return wf
 
 
 def parse_harness_extras(llm: dict) -> dict:
@@ -402,6 +453,50 @@ def parse_presentation(value) -> dict:
     if not isinstance(out.get("enabled"), bool):
         raise ConfigError("config.json 的 presentation.enabled 只能是 true 或 false。")
     return out
+
+
+def parse_agent(value) -> "tuple[dict, list]":
+    """config.json 的 agent（docs/adr/0048 §7）：只加不改的選填區塊。沒寫＝預設；寫錯的那一項＝用預設，回一句給 doctor 印
+    （不擋啟動：追蹤只是記錄，寫錯不該讓 SYNOX 起不來）。不認得的鍵忽略（之後的版本會多鍵）。回 (設定, 問題清單)。"""
+    out = dict(DEFAULT_AGENT)
+    if value is None:
+        return out, []
+    if not isinstance(value, dict):
+        return out, ['config.json 的 agent 要是一個物件（例如 {"trace": true}），先用預設。']
+    problems = []
+    for key in ("trace", "trace_text"):
+        if key in value:
+            if isinstance(value[key], bool):
+                out[key] = value[key]
+            else:
+                problems.append(f"config.json 的 agent.{key} 只能是 true 或 false，先用預設 {str(out[key]).lower()}。")
+    if "trace_days" in value:
+        days = value["trace_days"]
+        if isinstance(days, int) and not isinstance(days, bool) and 0 <= days <= AGENT_TRACE_DAYS_MAX:
+            out["trace_days"] = days
+        else:
+            problems.append(f"config.json 的 agent.trace_days 要是 0–{AGENT_TRACE_DAYS_MAX} 的整數（0＝不刪），"
+                            f"先用預設 {DEFAULT_AGENT['trace_days']}。")
+    # 輪中插話與中斷（docs/adr/0051）：只有寫了才放進來（沒寫＝用的地方套 AGENT_STEERING_DEFAULTS），寫錯＝不放＋一句
+    if "steering" in value:
+        if isinstance(value["steering"], bool):
+            out["steering"] = value["steering"]
+        else:
+            problems.append("config.json 的 agent.steering 只能是 true 或 false，先用預設 true。")
+    if "stop_phrases" in value:
+        phrases = value["stop_phrases"]
+        if (isinstance(phrases, list) and len(phrases) <= AGENT_STOP_PHRASES_MAX
+                and all(isinstance(p, str) and p.strip() and len(p) <= AGENT_STOP_PHRASE_CHARS for p in phrases)):
+            out["stop_phrases"] = [p.strip() for p in phrases]
+        else:
+            problems.append(f"config.json 的 agent.stop_phrases 要是字串的清單（最多 {AGENT_STOP_PHRASES_MAX} 個、"
+                            f"每個最多 {AGENT_STOP_PHRASE_CHARS} 字；[]＝只用 /ai_stop），先用預設。")
+    if "steer_ack" in value:
+        if value["steer_ack"] in AGENT_STEER_ACKS:
+            out["steer_ack"] = value["steer_ack"]
+        else:
+            problems.append("config.json 的 agent.steer_ack 只能是 react、reply 或 off，先用預設 react。")
+    return out, problems
 
 
 MODE_LABELS = {"personal": "只有我（個人版）", "server": "一群人（伺服器版）"}

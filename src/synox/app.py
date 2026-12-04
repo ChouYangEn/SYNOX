@@ -95,6 +95,9 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     agent.install(app, adapter, config)
     discord.install(app, config, vault)      # 有開 Discord 才做事；要在 schedule/web 之前（它們用 app.home）
     telegram_link.install(app, config)       # 擁有者沒有真的 Telegram id 時，讓他之後能在網頁配對 Telegram 帳號（資料不動）
+    from synox.agent import steer as _steer
+    if _steer.enabled(agent.agent_settings(config)):
+        _steer.install_entry(app)            # 輪中插話（docs/adr/0051）：包在最外層，拿那則訊息的 id 按 👀（vendor 不改）
     runtime.install(app, config, vault, config_path=config_path or "")   # 要在 agent 之後（拿 adapter）、schedule 之前
     health.install(app, config, vault)       # 工具健康：隔離清單、runtime 任務 system.health（docs/tool-health.md）
     schedule.install(app)                    # 排程登記成 runtime 的任務 system.schedule

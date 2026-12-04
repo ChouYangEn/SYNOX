@@ -513,6 +513,8 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
             out(_keep_awake_line(config))
             out(_activator_line(config))
             out(_stepup_line(config))
+            for problem in getattr(config, "agent_problems", None) or []:     # agent 區塊寫錯（用了預設，不算問題）
+                out(f"  ⚠️ {problem}")
             remind_vault = None
             if os.path.exists(os.path.join(config.data_dir, ".synox.key")):     # 送達佇列跟通知清單同一套加密
                 try:
@@ -560,8 +562,8 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
             if adapter is None:
                 out(f"• AI：❌ 不認得的 kind {kind}")
                 problems += 1
-            elif kind == "local":
-                problems += _local_lines(adapter, offline, out)
+            elif kind == "local":                           # 有備援時 adapter 是 RouterAdapter：看主要來源（docs/adr/0046）
+                problems += _local_lines(getattr(adapter, "primary", adapter), offline, out)
             elif offline:
                 out(f"• AI：{adapter.name}（--offline：沒有實際測試）")
             else:
@@ -575,6 +577,8 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
                 out("  " + harness_line(llm, adapter))
                 from synox.llm.vision import summary as vision_line             # docs/adr/0021（不連網、不載入模型）
                 out("  " + vision_line(llm, adapter))
+                from synox.llm.router import status_line as waterfall_line     # docs/adr/0046（不連網）
+                out("  " + waterfall_line(llm))
         except Exception as e:
             out(f"• AI：❌ {e}")
             problems += 1

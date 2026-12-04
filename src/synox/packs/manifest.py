@@ -329,7 +329,8 @@ class Manifest:
     # kind=theme：整理過的 theme（tokens、slots、css、fonts；synox/theme/pack.py，docs/themes.md）
     theme: dict = field(default_factory=dict)
     # 給 AI 的登記（選填的 agent 區塊；ADR 0030、agent/index.py）：整理過的
-    # {"declared", "index", "triggers", "load", "topics", "provides", "promises", "always"}；沒寫＝AGENT_DEFAULT
+    # {"declared", "index", "triggers", "load", "topics", "provides", "promises", "always", "prefs"}；沒寫＝AGENT_DEFAULT。
+    # 有寫 agent.trace（"omit"，ADR 0048）才多一個 "trace" 鍵
     agent: dict = field(default_factory=lambda: dict(AGENT_DEFAULT))
     # 標記警告（選填的 warnings；packs/packwarn.py、ADR 0041）：[{"code", "text", "advice"}]（清過的）；沒寫＝[]
     warnings: List[dict] = field(default_factory=list)
@@ -1228,8 +1229,9 @@ def pack_version_problem(name: str, spec: str, version: Optional[str]) -> str:
 
 # ── agent 區塊（ADR 0030；agent/index.py 彙整成索引） ──────────────────
 
-AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs")
+AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs", "trace")
 AGENT_LOADS = ("on_trigger", "on_call", "always")
+AGENT_TRACE = ("omit",)                  # agent.trace：這個工具的內容不寫進 AI 的追蹤檔（docs/adr/0048 §6）
 PROMISE_KINDS = ("schedule", "watch")
 AGENT_INDEX_MAX = 60
 AGENT_TRIGGERS_MAX = 12
@@ -1379,6 +1381,11 @@ def parse_agent(raw: dict, folder: str, kind, cli: dict, strict: bool) -> "tuple
         prefs, prefs_bad = parse_decls(value["prefs"], pack=str(raw.get("name") or ""))
         bad += prefs_bad
         out["prefs"] = [p.as_dict() for p in prefs]
+    if "trace" in value:                          # 只在有寫的時候才有這個鍵（沒寫的工具 agent 區塊跟以前一模一樣）
+        if value["trace"] not in AGENT_TRACE:
+            bad.append(f"agent.trace 只能是 {'、'.join(AGENT_TRACE)}（這個工具的結果不寫進 AI 的追蹤檔）")
+        else:
+            out["trace"] = value["trace"]
     return out, bad
 
 

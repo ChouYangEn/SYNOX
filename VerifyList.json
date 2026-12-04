@@ -3,12 +3,44 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "turn-steering",
+      "what": "輪中插話與中斷（ADR 0051）：插話在下一次叫模型時接進同一輪、同一步沒開始的呼叫跳過、剩下的變下一輪、佇列照到達順序、叫醒輪與附件不插、6 位數先給驗證碼、👀／短回覆、/ai_stop／停用詞／按鈕、連排隊的一起停、強制停殺得到假的程序樹、關掉＝舊的鎖",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_steering.py", "tests/test_turn_exits.py", "tests/test_turn_kernel.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "all passed; full suite 4629 passed, only the baseline failure (test_check_version_consistency::test_this_repo); eval 42/42"
+    },
+    {
+      "id": "turn-kernel",
+      "what": "一輪的核心（ADR 0048）：每個出口送什麼、記憶記什麼跟拆步驟之前一樣（呈現層開關各一次）；掛點次數與順序、出口代號、登記表、子輪切分；追蹤檔的欄位、參數值不落檔、預設不記內容、omit、寫不進去不壞",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_turn_exits.py", "tests/test_turn_kernel.py", "tests/test_agent_trace.py", "tests/test_import_path.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "all passed; full suite same failures as baseline (only test_check_version_consistency::test_this_repo)"
+    },
+    {
+      "id": "web-new-chat-memory",
+      "what": "網頁＋新對話＝AI 乾淨的起點；各段記憶不互串、切回接得上；擠掉／徹底刪除的段記憶一起忘；封存的段不能按按鈕；封存頁的畫面保護還在",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_web_new_chat_memory.py", "tests/test_chat_archive.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-03",
+      "status": "pass", "last_run": "2026-12-03", "last_result": "12 passed"
+    },
+    {
       "id": "prepublish-worktree",
       "what": "公開前檢查（整棵工作樹）：沒有密鑰、本機路徑、個人信箱、私人詞、敏感檔名",
       "run": ["python", "scripts/prepublish_check.py", "--worktree-only"],
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-11-19",
       "status": "pass", "last_run": "2026-11-19", "last_result": "no findings (private term list loaded)"
+    },
+    {
+      "id": "release-gate-0.2.2-alpha.4",
+      "what": "發版關卡：版本各處一致、CHANGELOG 有日期的一節、安裝教學與介紹頁寫的是這一版（docs/release-playbook.md 第 4、7 節）；打 tag 之前跑",
+      "run": ["python", "scripts/release.py", "check", "--tag", "v0.2.2-alpha.4"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-11-23",
+      "status": "pass", "last_run": "2026-11-23", "last_result": "all green; check_version_consistency.py --tag v0.2.2-alpha.4 also green"
     },
     {
       "id": "release-layout",
@@ -48,7 +80,55 @@
       "run": ["python", "-m", "pytest", "-q", "--deselect", "tests/test_web.py::test_port_already_in_use_is_a_bind_failure"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": ["heavy"], "since": "2026-11-19",
-      "status": "pass", "last_run": "2026-11-19", "last_result": "Windows: 3853 passed, 16 skipped, 1 deselected (17 min)"
+      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows, ntu_easy_llm 0.6.0a3: 4444 passed, 16 skipped, 1 failed = the known tag check in test_check_version_consistency::test_this_repo (any commit after the v0.2.2-alpha.4 tag). Same tree with 0.6.0a2 at the tag: 4445 passed, 16 skipped"
+    },
+    {
+      "id": "llm-source-tree",
+      "what": "AI 來源目錄、kind=source、備援（真的 ntu_easy_llm router、假的成員）、設定頁 API（ADR 0046）；要裝 ntu_easy_llm 0.6，沒裝時大多會略過",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_sources.py", "tests/test_llm_router.py", "tests/test_settings_catalog.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-11-23",
+      "status": "pass", "last_run": "2026-12-01", "last_result": "36 passed with ntu_easy_llm 0.6.0a3 (router + HTTP adapters)"
+    },
+    {
+      "id": "model-picker",
+      "what": "設定頁列出模型（API 金鑰來源、OpenAI 相容服務的 /models 退路）、測一下分辨模型打錯與連不到、預設值、金鑰不出現在回應（假 opener，不連網）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_model_picker.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-11-23",
+      "status": "pass", "last_run": "2026-12-01", "last_result": "18 passed with ntu_easy_llm 0.6.0a3"
+    },
+    {
+      "id": "web-update-and-deps-sync",
+      "what": "網頁一鍵更新（只收有簽章的、背景 prepare、Update.bat -Apply）、回到上一版、啟動時補齊套件（假的 GitHub、假的 pip，不連網、不換檔）（ADR 0047）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_update_web.py", "tests/test_update_deps.py", "tests/test_update.py", "tests/test_update_channels.py", "tests/test_update_testpath.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-11-23",
+      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows: 135 passed (ntu_easy_llm 0.6.0a3)"
+    },
+    {
+      "id": "guide-and-landing-follow-the-version",
+      "what": "安裝教學與介紹頁：版本、檔名、下載連結從 pyproject.toml 帶入；精靈第 4 步的三條岔路與選讀步驟指得到、示意畫面與要標的東西都在（有 Node 的電腦另外在假的瀏覽器裡把每一步跑一遍）；頁面版本對得上；發版關卡會擋沒重組的頁面",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_build_guide.py", "tests/test_artifact_registry.py", "tests/test_release_script.py", "tests/test_check_version_consistency.py::test_built_pages_with_an_old_version_are_reminders"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-11-23",
+      "status": "pass", "last_run": "2026-11-23", "last_result": "Windows: 84 passed (Node present, so scripts/check_guide.js ran too)"
+    },
+    {
+      "id": "easy-llm-pin",
+      "what": "pyproject 的 llm 與 llop 兩組釘同一個 ntu_easy_llm wheel；ntu_easy_llm 的雙語原因（0.6.0a3 的寫法，斜線前面沒有空白）在設定頁只留中文",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_update_deps.py::test_project_reads_the_real_pyproject_and_skips_dev", "tests/test_llm_sources.py::test_subscription_reason_is_chinese_only"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-01",
+      "status": "pass", "last_run": "2026-12-01", "last_result": "2 passed (ntu_easy_llm 0.6.0a3)"
+    },
+    {
+      "id": "llop-v04-limits-and-flow",
+      "what": "LLOP 0.4：429（tokens_limit_exceeded／rate_limit_exceeded＋Retry-After）說要等多久、403 key_disabled 說找管理員（kind 不變）；設定頁與安裝教學是 prepare／add／add-plain、沒有 enroll 與帳號密碼",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_limits.py", "tests/test_llm_sources.py", "tests/test_build_guide.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 37 passed (ntu_easy_llm 0.6.0a3, LLOP SDK 0.3.0a3 installed; no network)"
     }
   ]
 }

@@ -7,18 +7,23 @@
   它能做的事只有「回一段文字」，要做事一律經 SYNOX 的工具（授權在 agent）。
 - 跟 SDK invariant 10（外部程式一律經 JobRunner）的差別：adapter 不拿 app（invariant 2），所以這裡直接用
   subprocess.run（argv 陣列、不開視窗、有逾時）。見 docs/AGENT.md「跟 SDK 的差異」。
+- 強制停（docs/adr/0051 §8）：agent 把這一輪的取消旗標放進 `base.ABORT` 時改用可中斷的啟動方式（Popen＋communicate），
+  登記「強制停＝殺掉整棵程序樹」（Windows `taskkill /PID <pid> /T /F`；POSIX 新的 session＋killpg）——npm 裝的是
+  `claude.cmd` → `node`，只殺直接的子程序會留下 node。ABORT 沒設（插話關著、測試、精靈的「測一下」）＝原本的 subprocess.run 一字不改。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
+import signal
 import subprocess
 from typing import Optional, Sequence
 
-from synox.llm.base import (ASSISTANT, SYSTEM, TOOL, ChatAdapter, LLMError, Message, Reply, ToolSpec, has_images,
-                            no_vision)
+from synox.llm.base import (ABORT, ABORTED, ASSISTANT, SYSTEM, TOOL, ChatAdapter, LLMError, Message, Reply, ToolSpec,
+                            has_images, no_vision)
 
 NOT_FOUND = "這台電腦找不到 claude（Claude Code）。先安裝並登入 Claude Code，或改選其他 AI 來源。"
 
@@ -42,6 +47,25 @@ def find_claude() -> Optional[str]:
             if os.path.isfile(path):
                 return path
     return None
+
+
+def tree_flags() -> dict:
+    """Popen 的參數：子程序自成一組，強制停時整組收掉。Windows：不開視窗＋新的程序群組；POSIX：新的 session。"""
+    if os.name == "nt":
+        return {"creationflags": (getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))}
+    return {"start_new_session": True}
+
+
+def kill_tree(proc) -> None:
+    """殺掉 proc 與它底下的整棵程序樹；已經結束的什麼都不做。Windows＝taskkill /T /F；POSIX＝killpg(SIGKILL)。"""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
 
 
 def flatten(messages: Sequence[Message]) -> str:
@@ -68,12 +92,17 @@ class ClaudeCodeAdapter(ChatAdapter):
     def check_vision(self) -> bool:
         return False                  # llm.vision＝on 也一樣：不支援就是不支援
 
-    def __init__(self, model: str = "", *, workdir: str = "", timeout: float = 180.0, runner=None, which=None):
+    def __init__(self, model: str = "", *, workdir: str = "", timeout: float = 180.0, runner=None, which=None,
+                 popen=None, killer=None):
         self.model = model
         self.workdir = workdir
         self.timeout = timeout
         self._run = runner or subprocess.run
         self._which = which or find_claude
+        # 可中斷的啟動方式（強制停）：測試注入假的 popen／killer。注入了 runner 而沒注入 popen＝一律走 runner（舊路）。
+        self._popen = popen                               # None＝叫的時候才拿 subprocess.Popen
+        self._abortable_ok = popen is not None or runner is None
+        self._killer = killer or kill_tree
         self.name = f"Claude Code（{model or '預設模型'}）"
 
     def argv(self, exe: str) -> list:
@@ -90,22 +119,68 @@ class ClaudeCodeAdapter(ChatAdapter):
             raise LLMError(NOT_FOUND)
         if self.workdir:
             os.makedirs(self.workdir, exist_ok=True)
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        abort = ABORT.get()
+        if abort is not None and self._abortable_ok:
+            returncode, stdout, stderr = self._abortable(exe, messages, abort)
+        else:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                done = self._run(self.argv(exe), input=flatten(messages), capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=self.timeout,
+                                 cwd=self.workdir or None, creationflags=flags)
+            except subprocess.TimeoutExpired:
+                raise LLMError(f"Claude Code 超過 {int(self.timeout)} 秒沒回。")
+            except OSError as e:
+                raise LLMError(f"叫不起 claude：{e}")
+            returncode, stdout, stderr = done.returncode, done.stdout, done.stderr
+        return self._parse(returncode, stdout, stderr)
+
+    def _abortable(self, exe: str, messages: Sequence[Message], abort) -> tuple:
+        """強制停殺得到的那條路：Popen＋communicate；登記「強制停＝殺整棵程序樹」，做完取消登記。
+        回 (returncode, stdout, stderr)。"""
+        popen = self._popen or subprocess.Popen
         try:
-            done = self._run(self.argv(exe), input=flatten(messages), capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=self.timeout,
-                             cwd=self.workdir or None, creationflags=flags)
-        except subprocess.TimeoutExpired:
-            raise LLMError(f"Claude Code 超過 {int(self.timeout)} 秒沒回。")
+            proc = popen(self.argv(exe), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, encoding="utf-8", errors="replace", cwd=self.workdir or None, **tree_flags())
         except OSError as e:
             raise LLMError(f"叫不起 claude：{e}")
-        out = (done.stdout or "").strip()
+        killed = []
+
+        def force() -> None:
+            killed.append(True)
+            try:
+                self._killer(proc)
+            except Exception:
+                logging.exception("[LLM] could not stop the claude process tree")
+        undo = abort.on_force(force)
+        try:
+            try:
+                stdout, stderr = proc.communicate(flatten(messages), timeout=self.timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    self._killer(proc)
+                except Exception:
+                    logging.exception("[LLM] could not stop the claude process tree")
+                try:
+                    proc.communicate(timeout=10)
+                except Exception:
+                    pass
+                raise LLMError(f"Claude Code 超過 {int(self.timeout)} 秒沒回。")
+        finally:
+            undo()
+        if killed:
+            logging.warning("[LLM] claude was force-stopped: this step's cost was not reported (usage not recorded)")
+            raise LLMError("（已強制停）", kind=ABORTED)
+        return proc.returncode, stdout, stderr
+
+    def _parse(self, returncode, stdout, stderr) -> Reply:
+        out = (stdout or "").strip()
         try:
             data = json.loads(out.splitlines()[-1]) if out else {}
         except ValueError:
             data = {}
-        if done.returncode != 0 or data.get("is_error") or "result" not in data:
-            detail = data.get("result") or (done.stderr or out or "").strip()[-200:]
+        if returncode != 0 or data.get("is_error") or "result" not in data:
+            detail = data.get("result") or (stderr or out or "").strip()[-200:]
             raise LLMError(f"Claude Code 回了錯誤：{detail or '（沒有訊息）'}。是不是還沒登入？")
         usage = data.get("usage") or {}
         counted = {"input": int(usage.get("input_tokens") or 0), "output": int(usage.get("output_tokens") or 0)}

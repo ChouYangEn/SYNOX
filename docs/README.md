@@ -23,7 +23,7 @@
 | [install-packs.md](install-packs.md) | 使用者 | 怎麼裝一個 `.synoxpack`：點兩下、拖到 Install-Pack.bat、拖進網頁、`synox install`；圖示空白／點兩下沒反應怎麼辦 |
 | [install-third-party-tools.md](install-third-party-tools.md) | 使用者 | 找到別人做的工具、MCP 伺服器或 Claude 技能，怎麼安全地放進 SYNOX：先判斷是哪一種、安裝報告怎麼看、接官方遠端 MCP 的例子、本機 MCP 的風險、Claude 技能現在為什麼不能直接用、危險信號、一定會被拒的 |
 | [ecosystem.md](ecosystem.md) | 使用者、作者、維護者 | 工具生態：找、裝、更新、移除工具；做一個工具給人裝；之後的路（哪些是提案）；每次發版要更新哪些文件 |
-| [versioning.md](versioning.md) | 使用者、作者、維護者 | 版本號怎麼看（正式版／beta／alpha）、我是不是最新版、**我要怎麼更新**（ZIP、git、安裝程式、工具、SDK）；維護者：升號規則、分支、tag、每版要有什麼、`scripts/release.py`；自己更新（檢查更新、`Update.bat`、退回、簽章）在 [adr/0023](adr/0023-updates-and-hotfixes.md)（已採用） |
+| [versioning.md](versioning.md) | 使用者、作者、維護者 | 版本號怎麼看（正式版／beta／alpha）、我是不是最新版、**我要怎麼更新**（ZIP、git、安裝程式、工具、SDK）；維護者：升號規則、分支、tag、每版要有什麼、`scripts/release.py`；自己更新（檢查更新、`Update.bat`、退回、簽章）在 [adr/0023](adr/0023-updates-and-hotfixes.md)（已採用）；網頁一鍵更新與啟動時補齊套件在 [adr/0047](adr/0047-web-update-and-deps-sync.md) |
 | [release-playbook.md](release-playbook.md) | 維護者（人或 Claude session） | **發版就照這一頁**：先測更新（`make_update_testkit.py`、`Update.bat -FromZip`、`SYNOX_UPDATE_API`）、SYNOX 發 pre-release → 標 Latest（`gh` 指令）、SYNOX_Libs 摘要、下載連結怎麼保持最新（`LINK_MODE`、`OFFICIAL_INDEX_URL`）、每道關卡擋什麼、出事怎麼退、給新 session 的檢查表 |
 | [sandbox-roadmap.md](sandbox-roadmap.md) | 使用者、作者、維護者、想參與的人 | 沙盒路線圖（徵求協助）：現在哪裡有隔離、哪裡沒有（Windows 還沒有）；Windows 的候選路線與取捨；志願者怎麼跑探測腳本；help wanted 任務與驗收條件 |
 | [security.md](security.md) | 使用者、作者 | 資料存在哪、誰看得到、裝別人的 pack 時的五關、信任層級、沙盒、沒有做的保護 |
@@ -32,7 +32,7 @@
 | [discord.md](discord.md) | 使用者 | Discord 通道的現況與設定（含多個 bot） |
 | [docker.md](docker.md) | 使用者、維護者 | 用 Docker 跑 SYNOX（compose、資料 volume、網頁只發佈到 127.0.0.1）與開發容器；已知限制、驗證清單、檢查表（**還沒實際建置過**） |
 | [advanced-install.md](advanced-install.md) | 使用者（工程師） | 進階安裝：從原始碼裝（venv）、Docker 指令速查、沒有螢幕的伺服器、背景服務（Windows 自動啟動、systemd 範例）、測試與打包；標出哪些沒驗證過 |
-| [guide/index.html](guide/index.html) | 使用者 | 安裝教學（一步一步，雙擊就能看；線上版 <https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F>） |
+| [guide/index.html](guide/index.html) | 使用者 | 安裝教學（一步一步，雙擊就能看；線上版 <https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F>）。`scripts/build_guide.py` 放進教學步驟與這一版的下載連結；每次發版重組、重新發佈（[release-playbook.md](release-playbook.md) 第 7 節） |
 | [handoff/](handoff/README.md) | 使用者、維護者 | 到另一台電腦用真的帳號測 connector 與 Discord：教學、Discord 交接、煙霧測試 `scripts/smoke_real.py`；空白 Windows 的安裝實測、容器與 Linux 沙盒的真機驗證；2026-11-14 那一輪的工作交接（歷史紀錄，現況看 [HANDOFF.md](HANDOFF.md)；只在 git clone／GitHub 上有） |
 | [testing/pack-warnings-checklist.md](testing/pack-warnings-checklist.md) | 維護者、測試的人 | pack 標記警告（ADR 0041）的驗收清單：自動測試涵蓋什麼、必須在真機人工驗證的項目（每項步驟、預期、結果欄）；**全部勾完才算過關** |
 | [tools.md](tools.md) | 作者 | **從這裡開始**：三條接入路怎麼選、權限欄位、secret、確認來回、測試、安全自檢表 |
@@ -50,7 +50,7 @@
 | [legacy/connectors.md](legacy/connectors.md) | 使用者、維護者 | 搬到工具庫的 4 個 connector（Notion、Todoist、Google 日曆、Apple 提醒事項）：為什麼、token／帳號怎麼接回、怎麼救回 |
 | [../examples/](../examples/) | 作者 | 可以照抄的範例：`hello`（SDK）、`any-language-cli`（不用 SDK）、`node-mcp-tool`（MCP stdio）、`mcp-remote-*`（遠端 MCP） |
 | [AGENT.md](AGENT.md) | 維護者 | 程式地圖、不能破壞的規則（invariants）、已知限制 |
-| [adr/](adr/README.md) | 維護者 | 架構決定（一件一檔）。**[adr/README.md](adr/README.md) 是索引**：全部 ADR 的標題與狀態（已採用／提案）、什麼時候要寫 ADR、編號規則（下一號 0045；0032 是空號）。最常碰到的：0001 runtime loop 與常駐助理、0003 發佈與乾淨安裝、0022／0028 生態、沙盒、簽章、0024–0026 工具服務、門禁、手機入口、0029 提醒必達、0030 工具登記；0033–0040 是「一次改好幾筆」、核准卡升級、通知分流的提案（還沒有程式；0038 第一段已做）；0041 pack.json 的標記警告（`warnings`）；0042 外觀的顏色只宣告一次與向前相容；0043 版本號的排序、升級矩陣與錯版補救 |
+| [adr/](adr/README.md) | 維護者 | 架構決定（一件一檔）。**[adr/README.md](adr/README.md) 是索引**：全部 ADR 的標題與狀態（已採用／提案）、什麼時候要寫 ADR、編號規則（下一號 0054；0032 是空號）。最常碰到的：0001 runtime loop 與常駐助理、0003 發佈與乾淨安裝、0022／0028 生態、沙盒、簽章、0024–0026 工具服務、門禁、手機入口、0029 提醒必達、0030 工具登記；0033–0040 是「一次改好幾筆」、核准卡升級、通知分流的提案（還沒有程式；0038 第一段已做）；0041 pack.json 的標記警告（`warnings`）；0042 外觀的顏色只宣告一次與向前相容；0043 版本號的排序、升級矩陣與錯版補救；0044 資料版本與遷移；0046 AI 來源分步選擇與備援；0048–0050 是 AI 一輪的核心（turn id、掛點、出口清單、追蹤檔）、對話記憶存檔、狀態卡與送出順序的提案（還沒有程式）；0051–0053 是輪中插話與中斷、子 agent 派工、AI 不可用時的延後工作的提案（還沒有程式） |
 | [keep-awake-troubleshooting.md](keep-awake-troubleshooting.md) | 使用者 | 保持清醒開著、Google Drive 還是斷線：現代待命機型的排查步驟（只看、不改設定） |
 | [presentation.md](presentation.md) | 維護者 | 呈現層（預設關）：AI 回覆的 Markdown → Telegram HTML／Discord／網頁區塊、各通道的降級規則、黃金檔案怎麼重產 |
 | [runtime-api.md](runtime-api.md) | 維護者（前端） | 主控面板用的 `/api/runtime/...` 合約（狀態、心跳設定、soul.md、任務日誌、連動規則） |

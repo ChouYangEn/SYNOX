@@ -18,6 +18,8 @@
   沒有保管箱 → data/web_chats/<tg_id>.json。
 - 封存：chat 多一個 "archived"（封存的時間）。封存的對話不出現在側欄、不算在 MAX_CHATS 裡（不會被擠掉）、不能再傳訊息；
   可以還原，或到「已封存」頁徹底刪除（只有封存過的才能刪；刪掉就沒了）。固定的兩段（工具頁、常駐助理）不能封存。
+- 段的 id（c1、c2…）不重複使用：計數只往上加，撞到現有的就跳過。整段不見了（被 MAX_CHATS 擠掉、徹底刪除）叫 on_drop，
+  伺服器拿去把 AI 對那段的記憶一起忘掉（agent/loop.py reset）。
 - message id 在這個人的所有對話裡唯一（按鈕送回來時用它找回那則訊息）。
 - rev：每次新增或改一則訊息就 +1，那則訊息記下新的 rev；網頁每 2 秒問「rev 比 N 新的有哪些」（events）。
 - 記憶體快取一份，寫入時同步存檔（每 2 秒的輪詢不用每次解密）。
@@ -70,6 +72,17 @@ class ChatStore:
         self._lock = threading.RLock()
         self._cache: Dict[int, dict] = {}
         self.media = None                  # chatmedia.ChatMedia（伺服器設）：訊息不見了，圖一起刪
+        self.on_drop: Optional[Callable[[int, str], None]] = None   # 一段對話整段不見了（被擠掉、徹底刪除）：(tg_id, 段)
+
+    def _dropped(self, tg_id: int, chat_id: str) -> None:
+        """整段對話沒了：通知伺服器（AI 對那段的記憶一起忘掉，web/server.py）。通知出錯不影響刪除本身。"""
+        if self.on_drop is None:
+            return
+        try:
+            self.on_drop(int(tg_id), chat_id)
+        except Exception:
+            import logging
+            logging.exception("[WEB] on_drop failed (ignored)")
 
     def _forget(self, tg_id: int, messages) -> None:
         if self.media is None:
@@ -162,6 +175,7 @@ class ChatStore:
             self._data(tg_id)["chats"].remove(chat)
             self._forget(tg_id, chat["messages"])
             self._save(tg_id)
+            self._dropped(tg_id, chat_id)
             return True
 
     def get(self, tg_id: int, chat_id: str) -> Optional[dict]:
@@ -171,8 +185,11 @@ class ChatStore:
     def new_chat(self, tg_id: int, title: str = "新對話", chat_id: Optional[str] = None) -> dict:
         with self._lock:
             data = self._data(tg_id)
-            if chat_id is None:
-                n = data.get("next_chat", 1)
+            if chat_id is None:                  # 新的 id 一定沒人用過（舊檔沒有 next_chat、或計數被改過時也不撞號）
+                taken = {c["id"] for c in data["chats"]}
+                n = int(data.get("next_chat", 1) or 1)
+                while f"c{n}" in taken:
+                    n += 1
                 data["next_chat"] = n + 1
                 chat_id = f"c{n}"
             now = self._clock()
@@ -181,10 +198,13 @@ class ChatStore:
             # 太多段就丟掉最久沒動的（工具頁那段不丟）
             normal = sorted((c for c in data["chats"] if c["id"] not in PINNED and not c.get("archived")),
                             key=lambda c: c.get("updated", 0))
-            for old in normal[:max(0, len(normal) - MAX_CHATS)]:
+            gone = normal[:max(0, len(normal) - MAX_CHATS)]
+            for old in gone:
                 data["chats"].remove(old)
                 self._forget(tg_id, old["messages"])
             self._save(tg_id)
+            for old in gone:
+                self._dropped(tg_id, old["id"])
             return chat
 
     def ensure(self, tg_id: int, chat_id: str, title: str) -> dict:

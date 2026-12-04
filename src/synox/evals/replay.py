@@ -223,7 +223,8 @@ def _build(tmp: str, adapter: ChatAdapter, max_steps: int, guard: str = "off"):
 
     data = os.path.join(tmp, "data")
     config = SynoxConfig.from_dict({"owner_id": EVAL_OWNER_ID, "data_dir": data, "vault": {"mode": "file"},
-                                    "llm": {"kind": "fake", "max_steps": max_steps, "completion_guard": guard}},
+                                    "llm": {"kind": "fake", "max_steps": max_steps, "completion_guard": guard},
+                                    "agent": {"trace": False}},          # 評測不寫追蹤檔（docs/adr/0048）
                                    require_token=False, root=tmp)
     api = FakeChannel()
     app = build(config, home=api, adapter=adapter, vault=Vault(os.urandom(32), data), pack_dirs=())

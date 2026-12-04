@@ -216,6 +216,14 @@ class DiscordChannel:
             return {"ok": False}
         return self.request("DELETE", f"/channels/{cid}/messages/{int(message_id)}")
 
+    def react(self, chat_id, message_id, emoji: str):
+        """在那則訊息上按一個表情（輪中插話的 👀，docs/adr/0051；選填方法，呼叫端用 getattr）。"""
+        cid = self.dm_channel(chat_id)
+        if not cid:
+            return {"ok": False}
+        from urllib.parse import quote
+        return self.request("PUT", f"/channels/{cid}/messages/{int(message_id)}/reactions/{quote(str(emoji))}/@me")
+
     def answer_callback_query(self, callback_query_id, text: Optional[str] = None, **kw):
         iid, _, token = str(callback_query_id or "").partition(":")
         if not iid or not token:

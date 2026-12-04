@@ -149,7 +149,10 @@
   #chat-list li .x { position: absolute; top: 6px; right: 6px; min-height: 0; padding: 2px 7px; font-size: 12px;
                      border-radius: 8px; opacity: 0; background: var(--surface); }
   #chat-list li:hover .x, #chat-list li:focus-within .x, #chat-list li.active .x { opacity: 1; }
-  @media (hover: none) { #chat-list li .x { opacity: 1; } }
+  @media (hover: none) {                       /* 觸控：按鈕一直看得到；標題讓出位置，不被「封存」蓋住 */
+    #chat-list li .x { opacity: 1; }
+    #chat-list li.has-x { padding-right: 58px; }
+  }
   .archive-link { display: block; margin: 6px 6px 0; padding: 6px 8px; font-size: 13px; color: var(--muted);
                   text-decoration: none; border-radius: var(--r); }
   .archive-link:hover { background: var(--sunken); color: var(--text); }
@@ -629,6 +632,9 @@
     #new-chat { width: auto; flex: none; }
     #chat-list { flex-direction: row; overflow-x: auto; gap: 6px; padding: 2px; }
     #chat-list li { min-width: 120px; max-width: 170px; background: var(--surface); border-color: var(--line); }
+    #chat-list li.has-x { min-width: 150px; max-width: 200px; }
+    #chat-list li .x { min-height: 32px; }
+    .archive-link { flex: none; margin: 0; white-space: nowrap; display: flex; align-items: center; min-height: 44px; }
     main { padding: 16px 16px 96px; }
     body[data-view="chat"] main { padding: 10px 10px 84px; height: auto; }
     #chat-main { height: calc(100vh - 210px); height: calc(100dvh - 210px); border-radius: var(--r-lg); }
@@ -775,7 +781,7 @@
         <p><a href="#chat">← 回到對話</a></p>
       </header>
       <div id="archive-list" class="archive-list"></div>
-      <p id="archive-empty" class="muted hidden">沒有封存的對話。在對話的側欄，把滑鼠移到一段對話上按「封存」就會放到這裡。</p>
+      <p id="archive-empty" class="muted hidden">沒有封存的對話。在對話側欄的那一段上按「封存」就會放到這裡（電腦上把滑鼠移過去才看得到按鈕；手機上一直都在）。</p>
     </div>
   </section>
 
@@ -812,8 +818,35 @@
       <div id="set-llm" class="card hidden" data-tour="settings.ai.source">
         <div class="card-head"><span class="tile" aria-hidden="true">🤖</span>
           <div class="txt"><h2>AI 從哪裡來</h2><p class="sub" id="llm-now"></p></div></div>
-        <label class="f" for="llm-choice">來源</label>
-        <select id="llm-choice"></select>
+        <!-- 分步選擇（docs/adr/0046）：① 來源 → ② 認證 → ③ 服務；選項來自 /api/settings/llm/catalog，不能用的反灰並寫原因 -->
+        <label class="f" for="llm-fam">① 來源</label>
+        <select id="llm-fam"></select>
+        <div id="llm-auth-wrap" class="hidden">
+          <label class="f" for="llm-auth">② 認證</label>
+          <select id="llm-auth"></select>
+        </div>
+        <div id="llm-svc-wrap" class="hidden">
+          <label class="f" for="llm-svc">③ 服務</label>
+          <select id="llm-svc"></select>
+        </div>
+        <p id="llm-svc-why" class="note-line hidden"></p>
+        <p id="llm-svc-note" class="muted hidden"></p>
+        <p id="llm-tree-hint" class="muted hidden"></p>
+        <select id="llm-choice" class="hidden" aria-hidden="true" tabindex="-1"></select>
+        <div id="llm-src-fields" class="hidden">
+          <div id="llm-src-conn"></div>
+          <label class="f" for="llm-src-pick">⑤ 模型（可以按「列出模型」從清單選，也可以自己輸入）</label>
+          <div class="row">
+            <select id="llm-src-pick"><option value="">（按「列出模型」）</option></select>
+            <button id="llm-src-list" type="button">列出模型</button>
+          </div>
+          <input id="llm-src-filter" class="hidden" type="search" size="30" placeholder="清單很長：打字篩選" aria-label="篩選模型清單">
+          <input id="llm-src-model" type="text" size="30" list="llm-src-names" aria-label="模型名稱">
+          <datalist id="llm-src-names"></datalist>
+          <p id="llm-src-msg" class="muted"></p>
+          <details id="llm-src-details" class="hidden"><summary>⑥ 細節（選填，空白＝用預設）</summary>
+            <div id="llm-src-detail-fields"></div></details>
+        </div>
         <div id="llm-cc-fields" class="hidden">
           <label class="f" for="llm-cc-model">模型</label>
           <select id="llm-cc-model"></select>
@@ -821,12 +854,19 @@
         <div id="llm-key-fields">
           <label class="f" for="llm-key">API key（留空＝沿用原本的）</label>
           <input id="llm-key" type="password" autocomplete="off" size="40">
-          <label class="f" for="llm-model">模型</label>
-          <input id="llm-model" type="text" size="30">
           <div id="llm-url-wrap">
-            <label class="f" for="llm-url">網址（例如 http://localhost:11434/v1）</label>
-            <input id="llm-url" type="text" size="40">
+            <label class="f" for="llm-url">伺服器網址（服務提供者給的，通常以 /v1 結尾）</label>
+            <input id="llm-url" type="text" size="40" placeholder="例如 https://api.example.com/v1">
           </div>
+          <label class="f" for="llm-model-pick">模型（可以按「列出模型」從清單選，也可以自己輸入）</label>
+          <div class="row">
+            <select id="llm-model-pick"><option value="">（按「列出模型」）</option></select>
+            <button id="llm-model-list" type="button">列出模型</button>
+          </div>
+          <input id="llm-model-filter" class="hidden" type="search" size="30" placeholder="清單很長：打字篩選" aria-label="篩選模型清單">
+          <input id="llm-model" type="text" size="30" list="llm-model-names" aria-label="模型名稱">
+          <datalist id="llm-model-names"></datalist>
+          <p id="llm-model-msg" class="muted"></p>
         </div>
         <div id="llm-local-fields" class="hidden">
           <label class="f" for="llm-local-server">伺服器</label>
@@ -859,6 +899,8 @@
           <p class="muted">逾時：模型只要還在回應就不會被中止；完全沒有進展超過 <span id="llm-local-timeout">450</span> 秒才中止，
             總上限 <span id="llm-local-total">1800</span> 秒（config.json 的 llm.timeout／llm.max_total_timeout）。</p>
         </div>
+        <p id="llm-model-note" class="muted hidden">模型名稱打錯不會讓 SYNOX 起不來：設定照樣存得進去、指令照常能用，只是跟 AI 聊天會失敗（說找不到模型）。
+          不確定就按「列出模型」從清單選，或按「測一下」確認。</p>
         <p id="llm-warning" class="note-line hidden"></p>
         <p id="llm-vision" class="muted hidden"></p>
         <hr class="rule">
@@ -878,6 +920,23 @@
             <button type="button" class="copy" data-copy="cmd-nix">複製</button></div>
           <p class="muted"><a id="llm-dl" target="_blank" rel="noopener noreferrer">官方安裝說明</a>
             ．裝好後如果還是找不到，重開 SYNOX（它啟動時看到的 PATH 才是新的）。</p>
+        </div>
+        <!-- 備援（docs/adr/0046）：沒設定＝只用主要來源；順序就是你排的 -->
+        <hr class="rule">
+        <h3>備援（選用）</h3>
+        <p class="muted">主要來源因為額度用完、金鑰失效、太頻繁（重試後）不能用時，換下一個。一般的錯誤不換。沒設定＝只用主要來源。</p>
+        <p id="wf-status" class="muted"></p>
+        <label class="f" for="wf-mode">模式</label>
+        <select id="wf-mode">
+          <option value="off">關（只用主要來源）</option>
+          <option value="auto">自動換（換了會告訴你）</option>
+          <option value="ask">先問我（出按鈕讓你選）</option>
+        </select>
+        <ol id="wf-list"></ol>
+        <div class="row">
+          <button id="wf-add" type="button">把上面選的加成備援</button>
+          <button id="wf-save" type="button">存備援設定</button>
+          <span id="wf-msg" class="muted"></span>
         </div>
       </div>
 
@@ -923,7 +982,7 @@
           <div class="txt"><h2>SYNOX 更新</h2><p class="sub" id="upd-now">按「檢查更新」才會連到 GitHub 問最新的正式版和最新的測試版（只看，不會自己下載或安裝；GitHub 看得到這台的 IP）。</p></div></div>
         <label class="f"><input id="upd-weekly" type="checkbox"> 每週幫我看一次有沒有新版（只看，不會自己裝）</label>
         <label class="f"><input id="upd-preview" type="checkbox"> 也提醒我有測試版</label>
-        <p class="muted">預設關著：「有新版」只算正式版。打開了，比你裝的新的測試版也會提醒你，「更新…」（Update.bat）也會裝測試版；測試版可能還有問題。
+        <p class="muted">預設關著：「有新版」只算正式版。打開了，比你裝的新的測試版也會提醒你，「更新」（網頁、Update.bat）也會裝測試版；測試版可能還有問題。
           不管開不開，查完都會列出最新的正式版和測試版（測試版的號碼比同號的正式版小：0.2.2-alpha.1 &lt; 0.2.2-beta.1 &lt; 0.2.2）。</p>
         <p class="muted">預設關著：沒打開的話，有安全更新也要你自己來按「檢查更新」才會知道。打開了，有新版時會在這裡、網頁上方和 Telegram／Discord 通知你一次。</p>
         <div class="row">
@@ -932,10 +991,23 @@
           <span id="upd-msg" class="muted" role="status"></span>
         </div>
         <div id="upd-result" class="note-line hidden" role="status"></div>
+        <!-- 網頁一鍵更新（docs/adr/0047）：有簽章的新版 →「更新到 X」→ 確認 → 背景下載、驗簽章 → Update.bat -Apply 換檔 → 自己重新整理 -->
+        <p id="upd-channel" class="muted"></p>
+        <p id="upd-last" class="note-line hidden" role="status"></p>
         <p id="upd-how" class="muted"></p>
         <div class="row">
-          <button id="upd-go" class="hidden" type="button">更新…</button>
+          <button id="upd-start" class="primary hidden" type="button">更新</button>
+          <button id="upd-go" class="hidden" type="button">打開更新視窗…</button>
+          <button id="upd-back" class="hidden" type="button">回到上一版…</button>
         </div>
+        <div id="upd-ask" class="note-line hidden" role="alertdialog" aria-labelledby="upd-ask-text">
+          <p id="upd-ask-text"></p>
+          <div class="row">
+            <button id="upd-ask-ok" class="primary" type="button">開始更新</button>
+            <button id="upd-ask-cancel" type="button">先不要</button>
+          </div>
+        </div>
+        <div id="upd-progress" class="note-line hidden" role="status" aria-live="polite"></div>
         <div id="upd-confirm" class="note-line hidden" role="alertdialog" aria-labelledby="upd-confirm-text">
           <p id="upd-confirm-text">會在這台電腦上打開「SYNOX 更新」視窗（Update.bat）：它先給你看這版改了什麼，再問你一次。
             確定之後才下載、檢查檔案，然後 SYNOX 會<strong>暫時關掉</strong>（網頁會斷線）、換好再自己打開。你的設定、資料、工具都不會動；
@@ -943,6 +1015,15 @@
           <div class="row">
             <button id="upd-launch" class="primary" type="button">打開更新視窗</button>
             <button id="upd-cancel" type="button">先不要</button>
+          </div>
+        </div>
+        <!-- 套件（docs/adr/0047 §2）：啟動時自動補裝；沒補到的在這裡說一句、可以再試一次 -->
+        <div id="upd-deps" class="note-line hidden" role="status">
+          <div id="upd-deps-lines"></div>
+          <div class="row">
+            <button id="upd-deps-retry" class="hidden" type="button">再試一次（補裝套件）</button>
+            <button id="upd-deps-restart" class="hidden" type="button" data-restart-now>重新啟動 SYNOX</button>
+            <span id="upd-deps-msg" class="muted" role="status"></span>
           </div>
         </div>
       </div>
@@ -1394,6 +1475,7 @@
         li.setAttribute("data-id", c.id);
         li.addEventListener("click", function () { openChat(c.id); });
         if (c.id !== "mother" && c.id !== "tools") {                       // 固定的兩段不能封存
+          li.classList.add("has-x");
           var x = el("button", "x sm", "封存");
           x.type = "button";
           x.setAttribute("aria-label", "封存這段對話：" + c.title);
@@ -1463,6 +1545,8 @@
             return;
           }
           clearTimeout(armed);
+          armed = null;                                                  // 沒刪成功：回到要按兩次的狀態
+          del.textContent = "徹底刪除";
           api("POST", "/api/chat/" + c.id + "/delete", {}).then(function () { toast("已徹底刪除。"); loadArchive(); })
             .catch(function (e) { toast(e.message); });
         });
@@ -1763,7 +1847,10 @@
     }
     $("llm-url-wrap").classList.toggle("hidden", !c.needs_url);
     if (c.model && !$("llm-model").value) { $("llm-model").value = c.model; }
+    $("llm-model").placeholder = c.needs_url ? "按「列出模型」選一個，或自己輸入" : "模型名稱（可以按「列出模型」）";
     $("llm-local-fields").classList.toggle("hidden", c.choice !== "local");
+    $("llm-src-fields").classList.toggle("hidden", c.choice !== "source");
+    $("llm-model-note").classList.toggle("hidden", c.choice !== "keys" && c.choice !== "source");
     if (c.choice === "local") {
       var srv = $("llm-local-server");
       if (srv.options.length === 0) {
@@ -1806,6 +1893,7 @@
                model: $("llm-local-model").value, context_size: Number($("llm-local-ctx").value || 0),
                api_key: $("llm-local-key").value };
     }
+    if (c.choice === "source") { return srcBody(); }
     return { choice: c.choice, provider: c.provider || "", api_key: $("llm-key").value,
              model: c.choice === "claude_code" ? $("llm-cc-model").value : $("llm-model").value,
              base_url: $("llm-url").value };
@@ -2241,10 +2329,11 @@
     });
     sel.value = String(pick);
     $("llm-model").value = d.llm.model || "";
-    $("llm-url").value = d.llm.base_url || "";
+    // 網址只沿用「相容服務」自己存的；別的來源（例如本地模型 127.0.0.1:…）的網址不帶過來
+    $("llm-url").value = d.llm.kind === "openai_compat" ? d.llm.base_url || "" : "";
     $("llm-key").value = "";
-    $("llm-now").textContent = "現在：" + d.llm.kind + (d.llm.model ? "（" + d.llm.model + "）" : "") +
-      (d.llm.has_key ? "，有金鑰" : "");
+    $("llm-now").textContent = "現在：" + (d.llm.source || d.llm.kind) + (d.llm.model ? "（" + d.llm.model + "）" : "") +
+      (d.llm.has_key ? "，有金鑰" : "") + (d.llm.waterfall ? "　" + d.llm.waterfall : "");
     localListed = d.llm.kind === "local";          // 本地模型：等下面填好伺服器與網址再列清單
     syncLlmFields();
     if (d.llm.kind === "claude_code") { $("llm-cc-model").value = d.llm.model || ""; }
@@ -2266,6 +2355,7 @@
     $("llm-vision").classList.toggle("hidden", !d.llm.vision);
     llmSnap = JSON.stringify(llmBody());
     updateLlmDirty();
+    loadLlmTree();
   }
   var llmSnap = "";
   function updateLlmDirty() { $("llm-save").disabled = JSON.stringify(llmBody()) === llmSnap; }
@@ -2415,6 +2505,10 @@
     api("POST", "/api/settings/llm/test", llmBody()).then(function (d) {
       $("llm-msg").textContent = d.message;
       if (d.lines) { showNotes(d.lines); }
+      if (d.relist) {                              // 模型打錯／這個帳號不能用：把「列出模型」那顆按鈕帶到眼前
+        var btn = selectedChoice().choice === "source" ? $("llm-src-list") : $("llm-model-list");
+        if (btn && btn.offsetParent !== null) { btn.focus(); }
+      }
       if (d.download_url && d.download_url.indexOf("https://") === 0) {     // 沒裝 claude：顯示安裝指令（只給複製，不替使用者執行）
         $("llm-dl").href = d.download_url;
         $("llm-install").classList.remove("hidden");
@@ -2439,6 +2533,302 @@
     api("POST", "/api/settings/llm", llmBody()).then(function (d) { $("llm-msg").textContent = d.message; loadSettings(); })
       .catch(function (e) { $("llm-msg").textContent = "❌ " + e.message; });
   });
+
+  // ── 模型清單（POST /api/settings/llm/models）：API 金鑰來源與來源目錄上的來源共用；本地內建照舊用上面那一套 ──
+  // 下拉選單＋自己輸入（輸入框掛 datalist，打字就篩選）；清單長（超過 12 個）多一格「打字篩選」給下拉選單。
+  // 列不出來（沒網路、金鑰錯、伺服器沒開）就照伺服器回的一句白話說，手打照樣可以。字一律 textContent。
+  var LIST_LONG = 12;
+  function modelPicker(ids) {                      // ids：pick（select）、input（模型名稱）、filter、names（datalist）、msg
+    var all = [];
+    function draw() {
+      var sel = $(ids.pick), q = ($(ids.filter).value || "").trim().toLowerCase();
+      var rows = !q ? all : all.filter(function (m) { return (m.id + " " + (m.label || "")).toLowerCase().indexOf(q) >= 0; });
+      clear(sel);
+      var head = el("option", "", !all.length ? "（按「列出模型」）" :
+        (rows.length ? "（選一個模型，" + rows.length + " 個）" : "（沒有符合「" + q + "」的模型）"));
+      head.value = "";
+      sel.appendChild(head);
+      rows.forEach(function (m) { var o = el("option", "", modelLine(m)); o.value = m.id; sel.appendChild(o); });
+      var cur = $(ids.input).value;
+      if (cur && rows.some(function (m) { return m.id === cur; })) { sel.value = cur; }
+    }
+    function fill(models) {
+      all = models || [];
+      $(ids.filter).value = "";
+      $(ids.filter).classList.toggle("hidden", all.length <= LIST_LONG);
+      var dl = $(ids.names);
+      clear(dl);
+      all.forEach(function (m) { var o = document.createElement("option"); o.value = m.id; dl.appendChild(o); });
+      draw();
+    }
+    $(ids.filter).addEventListener("input", draw);
+    $(ids.pick).addEventListener("change", function () {
+      if ($(ids.pick).value) { $(ids.input).value = $(ids.pick).value; updateLlmDirty(); }
+    });
+    var seq = 0;
+    return {
+      reset: function () { seq++; fill([]); $(ids.msg).textContent = ""; },
+      list: function (body, auto) {
+        var mine = ++seq;
+        $(ids.msg).textContent = "讀取模型清單中…（只讀清單，不會載入模型）";
+        return api("POST", "/api/settings/llm/models", body).then(function (d) {
+          if (mine !== seq) { return; }                    // 已經換了來源：舊的結果不畫
+          fill(d.models || []);
+          var cur = $(ids.input).value, found = d.models || [];
+          var gone = cur && found.length && !found.some(function (m) { return m.id === cur; });
+          $(ids.msg).textContent = (d.message || "") + (gone ? "　⚠️ 現在填的「" + cur + "」不在清單上，可能打錯了：從清單重選一個。" : "");
+        }).catch(function (e) {
+          if (mine !== seq) { return; }
+          $(ids.msg).textContent = (auto ? "還不能列出模型：" : "❌ ") + e.message + "　還是可以自己輸入模型名稱。";
+        });
+      }
+    };
+  }
+  var keyPicker = modelPicker({ pick: "llm-model-pick", input: "llm-model", filter: "llm-model-filter",
+                                names: "llm-model-names", msg: "llm-model-msg" });
+  var srcPicker = modelPicker({ pick: "llm-src-pick", input: "llm-src-model", filter: "llm-src-filter",
+                                names: "llm-src-names", msg: "llm-src-msg" });
+  $("llm-model-list").addEventListener("click", function () { keyPicker.list(llmBody(), false); });
+  function keyAutoList() {                         // 填好網址（相容服務）或金鑰之後自動列一次
+    var c = selectedChoice();
+    if (c.choice !== "keys") { return; }
+    var url = $("llm-url").value.trim(), key = $("llm-key").value;
+    var savedKey = llmCur.has_key && llmCur.provider === c.provider;
+    if (c.needs_url ? /^https?:\/\/./.test(url) : (key || savedKey)) { keyPicker.list(llmBody(), true); }
+  }
+  $("llm-url").addEventListener("change", keyAutoList);
+  $("llm-key").addEventListener("change", keyAutoList);
+
+  // ── AI 來源的分步選擇（docs/adr/0046）：① 來源 → ② 認證 → ③ 服務 → ④ 連線欄位 → ⑤ 模型 → ⑥ 細節 ──────────
+  // 目錄來自 GET /api/settings/llm/catalog（不連網）；選到的服務對到舊的 llm-choice（內建本地、Claude Code、四個金鑰來源照舊），
+  // 其他來源（kind=source）用 llm-src-fields 這一塊（欄位照目錄給的畫）。字一律 textContent。
+  var llmTree = null, llmCur = {}, llmSvc = null, wfState = null, wfKeep = [];
+  function choiceIndex(pred) {
+    for (var i = 0; i < llmChoices.length; i++) { if (pred(llmChoices[i])) { return i; } }
+    return -1;
+  }
+  function famOf(id) { return (llmTree && llmTree.families || []).filter(function (f) { return f.id === id; })[0] || null; }
+  function authsOf(fam) { return fam ? fam.auths || [] : []; }
+  function servicesOf(famId, authId) {
+    var a = authsOf(famOf(famId)).filter(function (x) { return x.id === authId; })[0];
+    return a ? a.services || [] : [];
+  }
+  function whereIs(cur) {                          // 現在的設定在目錄上的哪裡 → [來源, 認證, 服務 id]
+    var k = cur.kind || "none";
+    if (k === "none" || k === "fake") { return ["none", "", ""]; }
+    if (k === "local") { return ["local", "", "synox/local"]; }
+    if (k === "claude_code") { return ["remote", "subscription", "synox/claude_code"]; }
+    var path = k === "source" ? cur.source : "";
+    if (!path) {
+      (llmTree.families || []).forEach(function (f) {
+        authsOf(f).forEach(function (a) {
+          (a.services || []).forEach(function (s) { if (s.provider === k) { path = s.id; } });
+        });
+      });
+    }
+    if (path.indexOf("local/") === 0) { return ["local", "", path]; }
+    return ["remote", path.indexOf("remote/subscription/") === 0 ? "subscription" : "api_key", path];
+  }
+  function fillSelect(sel, rows, pick) {          // rows: [{value, label, disabled}]
+    clear(sel);
+    rows.forEach(function (r) {
+      var o = el("option", "", r.label); o.value = r.value; o.disabled = !!r.disabled; sel.appendChild(o);
+    });
+    if (pick !== undefined && rows.some(function (r) { return r.value === pick; })) { sel.value = pick; }
+  }
+  function loadLlmTree() {
+    return api("GET", "/api/settings/llm/catalog").then(function (d) {
+      llmTree = d.tree; llmCur = d.current || {}; wfState = d.waterfall;
+      $("llm-tree-hint").textContent = llmTree.hint || "";
+      $("llm-tree-hint").classList.toggle("hidden", !llmTree.hint);
+      var at = whereIs(llmCur);
+      fillSelect($("llm-fam"), (llmTree.families || []).map(function (f) { return { value: f.id, label: f.label }; }), at[0]);
+      drawAuth(at[1], at[2]);
+      drawWf();
+      llmSnap = JSON.stringify(llmBody());
+      updateLlmDirty();
+    }).catch(function (e) { $("llm-tree-hint").textContent = "❌ " + e.message; $("llm-tree-hint").classList.remove("hidden"); });
+  }
+  function drawAuth(authPick, svcPick) {
+    var fam = famOf($("llm-fam").value);
+    var auths = authsOf(fam);
+    var named = auths.filter(function (a) { return a.id; });
+    $("llm-auth-wrap").classList.toggle("hidden", named.length === 0);
+    fillSelect($("llm-auth"), named.map(function (a) { return { value: a.id, label: a.label }; }), authPick);
+    drawServices(svcPick);
+  }
+  function drawServices(svcPick) {
+    var famId = $("llm-fam").value;
+    var auths = authsOf(famOf(famId));
+    var authId = auths.some(function (a) { return a.id; }) ? $("llm-auth").value : "";
+    var rows = servicesOf(famId, authId);
+    $("llm-svc-wrap").classList.toggle("hidden", famId === "none");
+    var first = rows.filter(function (s) { return s.available; })[0];
+    fillSelect($("llm-svc"), rows.map(function (s) {
+      return { value: s.id, label: s.label + (s.available ? "" : "（這台還不能用）"), disabled: !s.available };
+    }), svcPick !== undefined && svcPick !== "" ? svcPick : (first ? first.id : undefined));
+    onService();
+  }
+  function onService() {
+    var famId = $("llm-fam").value;
+    var authId = $("llm-auth-wrap").classList.contains("hidden") ? "" : $("llm-auth").value;
+    var s = famId === "none" ? null : servicesOf(famId, authId).filter(function (x) { return x.id === $("llm-svc").value; })[0];
+    llmSvc = s || null;
+    var idx;
+    if (famId === "none") { idx = choiceIndex(function (c) { return c.choice === "none"; }); }
+    else if (!s) { idx = -1; }
+    else if (s.kind === "local" || s.kind === "claude_code") { idx = choiceIndex(function (c) { return c.choice === s.kind; }); }
+    else if (s.provider) { idx = choiceIndex(function (c) { return c.choice === "keys" && c.provider === s.provider; }); }
+    else { idx = choiceIndex(function (c) { return c.choice === "source"; }); }
+    // 原因寫在服務下面：反灰的那幾個（下拉選單上點不到）也列出來，讓人知道怎麼讓它能用
+    var grey = famId === "none" ? [] : servicesOf(famId, authId).filter(function (x) { return !x.available && x.reason; });
+    $("llm-svc-why").textContent = grey.length ? "反灰的：" + grey.map(function (x) { return x.reason; }).join("　") : "";
+    $("llm-svc-why").classList.toggle("hidden", !grey.length);
+    var note = s ? [s.note || "", s.builtin ? "" : (s.extra ? "（要 ntu_easy_llm[" + s.extra + "]）" : "")].join("") : "";
+    $("llm-svc-note").textContent = note;
+    $("llm-svc-note").classList.toggle("hidden", !note);
+    if (idx >= 0 && String(idx) !== $("llm-choice").value) {
+      $("llm-choice").value = String(idx);
+      var back = s && s.provider && s.provider === llmCur.provider;      // 換回現在存的那個：網址、模型照存的
+      $("llm-model").value = back ? llmCur.model || "" : "";
+      $("llm-url").value = back && s.provider === "openai_compat" ? llmCur.base_url || "" : "";
+      keyPicker.reset();
+    }
+    if (s && s.kind === "source") { drawSrcFields(s); }
+    syncLlmFields();
+    $("llm-save").disabled = !s && famId !== "none";
+    updateLlmDirty();
+    if (!s && famId !== "none") { $("llm-save").disabled = true; }
+  }
+  $("llm-fam").addEventListener("change", function () { drawAuth(); });
+  $("llm-auth").addEventListener("change", function () { drawServices(); });
+  $("llm-svc").addEventListener("change", onService);
+
+  // ④⑤⑥：kind=source 的欄位（照目錄的 FieldSpec 畫；金鑰欄位留空＝沿用原本的）
+  function fieldInput(f, value) {
+    var box = el("div", "");
+    var id = "llm-src-f-" + f.name;
+    var lab = el("label", "f", (f.label || f.name) + (f.required ? "" : "（選填）"));
+    lab.setAttribute("for", id);
+    box.appendChild(lab);
+    var input;
+    if (f.kind === "choice" || f.kind === "llop_profile" || f.kind === "bool") {
+      input = el("select", "");
+      var opts = f.kind === "bool" ? [["", "自動"], ["true", "開"], ["false", "關"]] :
+        [["", f.kind === "llop_profile" ? ((f.choices || []).length ? "（選一個）" : "（這台還沒有建好的設定檔）") : "（預設）"]]
+          .concat((f.choices || []).map(function (c) { return [String(c), String(c)]; }));
+      opts.forEach(function (p) { var o = el("option", "", p[1]); o.value = p[0]; input.appendChild(o); });
+      var want = value !== undefined && value !== null ? String(value) : (f.default !== null && f.default !== undefined ? String(f.default) : "");
+      if (want && !opts.some(function (p) { return p[0] === want; })) {
+        var extra = el("option", "", want + "（目前的設定）"); extra.value = want; input.appendChild(extra);
+      }
+      input.value = want;
+    } else {
+      input = el("input", "");
+      input.type = f.kind === "secret" ? "password" : (f.kind === "int" || f.kind === "float" ? "number" : "text");
+      if (f.kind === "secret") { input.autocomplete = "off"; input.placeholder = llmCur.has_key ? "留空＝沿用原本的" : ""; }
+      if (f.kind === "float") { input.step = "any"; }
+      input.size = f.kind === "url" || f.kind === "secret" ? 40 : 20;
+      input.value = value !== undefined && value !== null ? String(value) : "";
+      if (f.kind === "url" && !input.value && f.default) { input.placeholder = String(f.default); }
+    }
+    input.id = id;
+    input.setAttribute("data-field", f.name);
+    input.setAttribute("data-kind", f.kind);
+    input.addEventListener("input", updateLlmDirty);
+    input.addEventListener("change", updateLlmDirty);
+    box.appendChild(input);
+    if (f.help) { box.appendChild(el("p", "muted", f.help)); }
+    if (f.kind === "llop_profile") {
+      var again = el("button", "sm", "重新整理");
+      again.type = "button";
+      again.addEventListener("click", function () { loadLlmTree(); });
+      box.appendChild(again);
+    }
+    return box;
+  }
+  function drawSrcFields(s) {
+    var same = llmCur.kind === "source" && llmCur.source === s.source;
+    var opts = same ? llmCur.options || {} : {};
+    var conn = $("llm-src-conn");
+    clear(conn);
+    (s.fields || []).filter(function (f) { return f.name !== "model"; }).forEach(function (f) {
+      var v = f.name === "base_url" ? (same ? llmCur.base_url : "") : (f.name === "secret" ? "" : opts[f.name]);
+      conn.appendChild(fieldInput(f, v));
+    });
+    var details = $("llm-src-detail-fields");
+    clear(details);
+    (s.detail_fields || []).forEach(function (f) { details.appendChild(fieldInput(f, opts[f.name])); });
+    $("llm-src-details").classList.toggle("hidden", !(s.detail_fields || []).length);
+    var modelField = (s.fields || []).filter(function (f) { return f.name === "model"; })[0];
+    $("llm-src-model").value = same ? (llmCur.model || "") : "";
+    $("llm-src-model").placeholder = modelField && modelField.default ? String(modelField.default) :
+      "按「列出模型」選一個，或自己輸入";
+    srcPicker.reset();
+    // 填好網址／金鑰／LLOP 設定檔（離開那一格）就自動列一次模型
+    Array.prototype.forEach.call(conn.querySelectorAll("[data-field]"), function (input) {
+      var kind = input.getAttribute("data-kind");
+      if (kind === "url" || kind === "secret" || kind === "llop_profile") {
+        input.addEventListener("change", function () { if (input.value) { srcPicker.list(srcBody(), true); } });
+      }
+    });
+  }
+  function srcBody() {
+    var body = { choice: "source", source: llmSvc ? llmSvc.source : "", model: $("llm-src-model").value, base_url: "",
+                 api_key: "", options: {} };
+    Array.prototype.forEach.call(document.querySelectorAll("#llm-src-fields [data-field]"), function (input) {
+      var name = input.getAttribute("data-field");
+      if (name === "base_url") { body.base_url = input.value; }
+      else if (name === "secret") { body.api_key = input.value; }
+      else if (input.value !== "") { body.options[name] = input.value; }
+    });
+    return body;
+  }
+  $("llm-src-model").addEventListener("input", updateLlmDirty);
+  $("llm-src-list").addEventListener("click", function () { srcPicker.list(srcBody(), false); });
+
+  // ── 備援（POST /api/settings/llm/waterfall）：順序就是你排的；SYNOX 不預設任何來源的先後 ──────────
+  function drawWf() {
+    if (!wfState) { return; }
+    $("wf-status").textContent = wfState.status || "";
+    $("wf-mode").value = wfState.mode || "off";
+    wfKeep = (wfState.backups || []).map(function (_b, i) { return i; });
+    drawWfList();
+  }
+  function drawWfList() {
+    var ol = $("wf-list");
+    clear(ol);
+    wfKeep.forEach(function (orig, pos) {
+      var b = (wfState.backups || [])[orig] || {};
+      var li = el("li", "");
+      li.appendChild(document.createTextNode(b.label || "?"));
+      [["↑", -1], ["↓", 1]].forEach(function (mv) {
+        var btn = el("button", "ghost sm", mv[0]);
+        btn.type = "button";
+        btn.disabled = pos + mv[1] < 0 || pos + mv[1] >= wfKeep.length;
+        btn.addEventListener("click", function () {
+          var j = pos + mv[1], t = wfKeep[pos]; wfKeep[pos] = wfKeep[j]; wfKeep[j] = t; drawWfList();
+        });
+        li.appendChild(btn);
+      });
+      var rm = el("button", "ghost sm", "拿掉");
+      rm.type = "button";
+      rm.addEventListener("click", function () { wfKeep.splice(pos, 1); drawWfList(); });
+      li.appendChild(rm);
+      ol.appendChild(li);
+    });
+    if (!wfKeep.length) { ol.appendChild(el("li", "muted", "還沒有備援來源。先在上面選好一個來源（金鑰、模型），再按「把上面選的加成備援」。")); }
+  }
+  function saveWf(add) {
+    var body = { mode: $("wf-mode").value, keep: wfKeep.slice() };
+    if (add) { body.add = llmBody(); }
+    $("wf-msg").textContent = "存檔中…";
+    api("POST", "/api/settings/llm/waterfall", body).then(function (d) {
+      wfState = d.waterfall; drawWf(); $("wf-msg").textContent = d.message || "存好了。";
+    }).catch(function (e) { $("wf-msg").textContent = "❌ " + e.message; });
+  }
+  $("wf-add").addEventListener("click", function () { saveWf(true); });
+  $("wf-save").addEventListener("click", function () { saveWf(false); });
 
   // ── 保持清醒（docs/adr/0006；預設關，打開＝覆蓋 Windows 的「睡眠」設定）──────────────
   function fillAwake(ka) {
@@ -2490,15 +2880,137 @@
     if (r) {
       (r.lines || []).forEach(function (line) { box.appendChild(el("p", "", line)); });
       if (r.status === "newer" && !r.signed && r.kind === "zip") {
-        box.appendChild(el("p", "muted", "這一版沒有簽章：更新視窗會先說明，要你明確同意（Update.bat -AllowUnsigned）才會換檔。"));
+        box.appendChild(el("p", "muted", "這一版沒有簽章：網頁不會自動換。要換就按「打開更新視窗…」，視窗會先說明，"
+          + "要你明確同意（Update.bat -AllowUnsigned）才會換檔。"));
       }
       if (r.checked_at) { box.appendChild(el("p", "muted", "查的時間：" + new Date(r.checked_at * 1000).toLocaleString())); }
-      // 上次查到的是測試版、現在又改回只收正式版：不給「更新…」（Update.bat 照設定只會找正式版）
-      $("upd-go").classList.toggle("hidden", !(r.status === "newer" && d.can_launch && !(r.prerelease && d.channel !== "preview")));
     }
+    drawUpdateActions(d, r);
     updateBanner(d.notice);
     if (r && typeof r.tools_newer === "number") { libHint(r.tools_newer); }
   }
+  // ── 網頁一鍵更新、回到上一版、補裝套件（docs/adr/0047）──────────────
+  var UPD_LAST = { update_ok: "✅ 上次更新：{from} → {to}", update_back: "⚠️ 上次更新到 {to} 沒成功，已經自動退回 {from}（紀錄在 data\\logs\\update.log）。",
+                   update_fail: "❌ 上次更新到 {to} 沒成功，也沒能自動退回：請看 data\\logs\\update.log，或到 GitHub 回報。",
+                   rollback: "↩️ 上次退回到 {to}" };
+  var updAsk = "", updPoll = null, updWatching = false;
+  function fillText(s, o) { return String(s).replace(/\{(\w+)\}/g, function (_, k) { return o[k] === undefined ? "" : o[k]; }); }
+  function drawUpdateActions(d, r) {
+    $("upd-channel").textContent = d.channel === "preview" ?
+      "更新通道：正式版＋測試版（「更新」會裝兩者之中最新的；測試版可能還有問題）" : "更新通道：只收正式版（要測試版就打開上面「也提醒我有測試版」）";
+    var lu = d.last_update, lastBox = $("upd-last");
+    lastBox.classList.toggle("hidden", !lu);
+    if (lu) {
+      var key = lu.action === "rollback" ? "rollback" : (lu.ok ? "update_ok" : (lu.rolled_back ? "update_back" : "update_fail"));
+      lastBox.textContent = fillText(UPD_LAST[key], { from: lu.from || "?", to: lu.to || "?" }) + (lu.at ? "（" + lu.at.replace("T", " ") + "）" : "");
+    }
+    var newer = !!(r && r.status === "newer" && !(r.prerelease && d.channel !== "preview"));   // 改回只收正式版：上次查到的測試版不給按
+    var job = d.job, running = !!(job && (job.state === "preparing" || job.state === "launching"));
+    var oneClick = newer && d.can_update && r.signed && !running;
+    $("upd-start").classList.toggle("hidden", !oneClick);
+    if (oneClick) { $("upd-start").textContent = "更新到 " + r.latest + (r.prerelease ? "（測試版）" : ""); }
+    // 沒有簽章（或不能一鍵更新、但可以開 Update.bat）：照舊打開更新視窗，在視窗裡自己決定
+    $("upd-go").classList.toggle("hidden", !(newer && d.can_launch && !oneClick && !running));
+    var prev = d.previous || [];
+    $("upd-back").classList.toggle("hidden", !(d.can_update && prev.length && !running));
+    if (prev.length) { $("upd-back").textContent = "回到上一版（" + prev[0] + "）…"; }
+    drawJob(d);
+    drawDeps(d);
+  }
+  function drawJob(d) {
+    var box = $("upd-progress"), job = d.job;
+    clear(box);
+    box.classList.toggle("hidden", !job || updAskOpen());
+    if (!job) { return; }
+    var mark = { preparing: "⏳ ", launching: "⏳ ", launched: "🔁 ", failed: "❌ ", current: "✅ " }[job.state] || "";
+    if (job.message) { box.appendChild(el("p", "", mark + job.message)); }
+    (job.lines || []).slice(-6).forEach(function (line) { box.appendChild(el("p", "muted", line)); });
+    if (job.state === "preparing" || job.state === "launching") { pollUpdate(); }
+    else if (job.state === "launched") { waitForNewSynox(d.boot); }
+  }
+  function updAskOpen() { return !$("upd-ask").classList.contains("hidden"); }
+  function pollUpdate() {
+    if (updPoll) { return; }
+    updPoll = setTimeout(function () {
+      updPoll = null;
+      api("GET", "/api/settings/update").then(drawUpdate).catch(function () { pollUpdate(); });
+    }, 1500);
+  }
+  function waitForNewSynox(oldBoot) {
+    if (updWatching || !window.SynoxUserMenu || !oldBoot) { return; }
+    updWatching = true;
+    var line = el("p", "muted", "");
+    $("upd-progress").appendChild(line);
+    window.SynoxUserMenu.watchRestart({
+      oldBoot: oldBoot, now: Date.now, timeoutMs: 600000,               // 套件有變時要下載，最多等 10 分鐘
+      schedule: function (fn, ms) { return setTimeout(fn, ms); },
+      fetch: function (u, o) { return fetch(u, o); },
+      onTick: function (s) { if (s >= 5) { line.textContent = "SYNOX 換版本中（網頁斷線是正常的），已經等了 " + s + " 秒…"; } },
+      onBack: function () { line.textContent = "好了！重新整理中…"; location.hash = "settings:system"; location.reload(); },
+      onTimeout: function (s) {
+        updWatching = false;
+        line.textContent = "等了 " + s + " 秒 SYNOX 還沒回來：看看電腦上「SYNOX Update」視窗寫什麼；"
+          + "沒開回來的話雙擊桌面的 SYNOX 捷徑。重新整理這一頁可以再看一次結果。";
+      }
+    });
+  }
+  function drawDeps(d) {
+    var dep = d.deps, job = d.deps_job, box = $("upd-deps"), lines = $("upd-deps-lines");
+    clear(lines);
+    var problems = dep && !dep.ok && dep.problems && dep.problems.length;
+    var running = !!(job && job.state === "running");
+    var done = !!(job && job.state === "done");
+    box.classList.toggle("hidden", !problems && !running && !done);
+    if (running) { lines.appendChild(el("p", "", "⏳ 補裝套件中（要網路，可能要幾分鐘）…")); pollUpdate(); }
+    else if (done && job.ok) {
+      lines.appendChild(el("p", "", job.fixed ? "✅ 套件補好了。正在跑的 SYNOX 要重新啟動才會用新的套件。" : "✅ 套件跟這版要的一樣。"));
+    } else if (problems) {
+      lines.appendChild(el("p", "", "⚠️ 有套件沒更新到這版要的版本（SYNOX 照常可以用，只是用到它的功能會不能用）："));
+      dep.problems.forEach(function (p) { lines.appendChild(el("p", "", "・" + p.line)); });
+      if (dep.how) { lines.appendChild(el("p", "muted", dep.how)); }
+    }
+    $("upd-deps-retry").classList.toggle("hidden", running || !problems || (done && job.ok));
+    $("upd-deps-restart").classList.toggle("hidden", !(done && job.ok && job.fixed));
+  }
+  function openUpdAsk(mode, d, r) {
+    updAsk = mode;
+    var text;
+    if (mode === "update") {
+      text = "要更新到 " + r.latest + (r.prerelease ? "（測試版，可能還有問題）" : "") + " 嗎？"
+        + (r.summary ? "這版改了什麼：" + r.summary + "。" : "")
+        + "SYNOX 會先在背景下載、核對檔案和簽章（這時候照常可以用）；好了會暫時關掉（網頁斷線一下，這版的套件有變的話會久一點），"
+        + "換好自己打開，這一頁會自己重新整理。你的設定、資料、工具都不會動；舊版會留著，出問題可以按「回到上一版」。";
+      $("upd-ask-ok").textContent = "開始更新";
+    } else {
+      text = "要回到上一版（" + (d.previous || [])[0] + "）嗎？SYNOX 會暫時關掉、換回去再打開，這一頁會自己重新整理。"
+        + "你的設定、資料、工具都不會動（在新版才有的設定，舊版可能看不懂）。";
+      $("upd-ask-ok").textContent = "回到上一版";
+    }
+    $("upd-ask-text").textContent = text;
+    $("upd-ask").classList.remove("hidden");
+    $("upd-progress").classList.add("hidden");
+    $("upd-ask-ok").focus();
+  }
+  $("upd-start").addEventListener("click", function () {
+    var d = updState || {}, r = d.result || d.last;
+    if (r) { openUpdAsk("update", d, r); }
+  });
+  $("upd-back").addEventListener("click", function () { openUpdAsk("rollback", updState || {}, null); });
+  $("upd-ask-cancel").addEventListener("click", function () { $("upd-ask").classList.add("hidden"); updAsk = ""; });
+  $("upd-ask-ok").addEventListener("click", function () {
+    var d = updState || {}, r = d.result || d.last || {};
+    $("upd-ask").classList.add("hidden");
+    var req = updAsk === "update" ? api("POST", "/api/settings/update/start", { version: r.latest })
+                                  : api("POST", "/api/settings/update/rollback", { confirm: true });
+    updAsk = "";
+    $("upd-msg").textContent = "";
+    req.then(drawUpdate).catch(function (e) { $("upd-msg").textContent = "❌ " + e.message; });
+  });
+  $("upd-deps-retry").addEventListener("click", function () {
+    $("upd-deps-msg").textContent = "";
+    api("POST", "/api/settings/update/deps", {}).then(drawUpdate)
+      .catch(function (e) { $("upd-deps-msg").textContent = "❌ " + e.message; });
+  });
   function loadUpdate() {
     api("GET", "/api/settings/update").then(drawUpdate).catch(function () { $("set-update").classList.add("hidden"); });
   }

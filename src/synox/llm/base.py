@@ -16,10 +16,22 @@ Reply.text 一律是「給人看的字」：思考段（<think>…</think>）由
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Protocol, Sequence
 
 SYSTEM, USER, ASSISTANT, TOOL = "system", "user", "assistant", "tool"
+
+
+class Abortable(Protocol):
+    """強制停（docs/adr/0051 §8）時 adapter 看得到的最小介面：登記「強制停時要做的事」，回取消登記的函式。
+    adapter 不認識 agent（invariant 2）：agent 在叫 chat 之前把這一輪的取消旗標放進 ABORT。"""
+    def on_force(self, fn: Callable[[], None]) -> Callable[[], None]: ...
+
+
+# 這一次 chat 能不能被強制停：None＝不能（照舊）；agent.steering 開著時 AgentLoop._send 設、結束時 reset。
+ABORT: ContextVar[Optional[Abortable]] = ContextVar("synox_llm_abort", default=None)
+ABORTED = "aborted"          # LLMError.kind：只有強制停殺掉的那一次會丟（不在 kinds.HINTS，不給人看那句話）
 
 
 @dataclass
@@ -74,7 +86,17 @@ class Reply:
 
 
 class LLMError(Exception):
-    """叫不動 LLM；訊息是給人看的一句話。"""
+    """叫不動 LLM；訊息是給人看的一句話。
+
+    kind：錯誤的種類（ntu_easy_llm 0.6 的 ErrorKind 字串值，例如 "quota_exhausted"；docs/adr/0046）；
+    不知道＝""。備援（llm.waterfall）照它判斷要不要換來源；畫面只看訊息。"""
+
+    kind: str = ""
+
+    def __init__(self, *args, kind: str = ""):
+        super().__init__(*args)
+        if kind:
+            self.kind = str(kind)
 
 
 class ChatAdapter:
@@ -91,11 +113,15 @@ class ChatAdapter:
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = (), *, stop: Sequence[str] = ()) -> Reply:
         raise NotImplementedError
 
+    probe_kind: str = ""      # 上一次 probe 失敗的錯誤種類（kinds.py；不知道＝""）：設定頁分辨「模型打錯」與「連不到」
+
     def probe(self) -> Optional[str]:
-        """真的打一句確認接得通。None＝好；否則一句人話。"""
+        """真的打一句確認接得通。None＝好；否則一句人話（種類放在 probe_kind）。"""
+        self.probe_kind = ""
         try:
             reply = self.chat([Message(USER, "請只回一個字：好")])
         except LLMError as e:
+            self.probe_kind = str(getattr(e, "kind", "") or "")
             return str(e)
         except Exception as e:                        # 測一下不該讓精靈當掉
             return f"測試失敗：{e}"
@@ -113,8 +139,10 @@ def no_vision(name: str) -> LLMError:
     return LLMError(f"此來源不支援圖片（{name}）：圖片沒有送出。")
 
 
-def http_error(status: int, body: str = "") -> str:
-    """HTTP 狀態碼 → 一句人話（easy_llm 的四種來源共用）。"""
+def http_error(status: int, body: str = "", *, retry_after=None) -> str:
+    """HTTP 狀態碼 → 一句人話（easy_llm 的四種來源共用）。retry_after＝伺服器的 Retry-After（秒），429 時說要等多久；
+    內文有 key_disabled（金鑰被管理員停用）時說要找管理員。"""
+    from synox.llm import kinds
     hint = {
         400: "請求被拒（400）：模型名稱或參數不對",
         401: "金鑰不對（401）",
@@ -122,5 +150,10 @@ def http_error(status: int, body: str = "") -> str:
         404: "網址或模型名稱不對（404）",
         429: "用量超過上限或太頻繁（429），等一下再試或檢查額度",
     }.get(status, f"伺服器回了錯誤（{status}）")
+    wait = kinds.wait_text(retry_after)
+    if kinds.KEY_DISABLED in (body or "").lower():
+        hint = f"{kinds.KEY_DISABLED_TEXT}（{status}）。{kinds.KEY_DISABLED_HINT.rstrip('。')}"
+    elif status == 429 and wait:
+        hint = f"用量超過上限或太頻繁（429），請等{wait}再試"
     snippet = " ".join((body or "").split())[:160]
     return f"{hint}。" + (f"\n伺服器說：{snippet}" if snippet else "")
