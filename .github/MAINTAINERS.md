@@ -4,7 +4,7 @@
 
 ## 創始維護者（Founding Maintainer）
 
-- **ChouYangEn**（GitHub：ChouYangEn0401）
+- **ChouYangEn**（GitHub：ChouYangEn）
 
 ## SYNOX Team
 

@@ -4,7 +4,7 @@ SYNOX 本體的「有沒有新版」（docs/adr/0023 §1、決定 U2、U3）。
 - **只在使用者按了才連網**（`synox update --check`、網頁設定「💻 電腦與備份」→「檢查更新」），或使用者自己打開「每週看一次」
   （config.json `"updates": {"check": "weekly"}`，**預設 manual＝不查**）。查到了只顯示、通知一次，不下載、不安裝。
 - 問哪裡（寫死），每次檢查問兩件事（決定 U3，2026-11-19 修訂）：
-  (a) 最新**正式版**：`GET https://api.github.com/repos/ChouYangEn0401/SYNOX/releases/latest`（再擋一次：prerelease／draft／
+  (a) 最新**正式版**：`GET https://api.github.com/repos/ChouYangEn/SYNOX/releases/latest`（再擋一次：prerelease／draft／
       版本號有尾巴＝不算，當作「還沒有正式版」）；
   (b) 最新**測試版**：`GET …/releases?per_page=20`，草稿不算，只看預覽版（版本號有尾巴或標了 prerelease），**用 SemVer 挑最大的**
       （不看 GitHub 的時間順序）。
@@ -44,7 +44,7 @@ from urllib.parse import urljoin, urlsplit
 from synox import __version__
 from synox.packs.upgrade import semver_key
 
-OWNER_REPO = "ChouYangEn0401/SYNOX"
+OWNER_REPO = "ChouYangEn/SYNOX"
 API_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases/latest"
 API_LIST_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases?per_page=20"   # 最新測試版（預覽版）
 CHANNELS = ("stable", "preview")

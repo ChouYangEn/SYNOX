@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import release  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
-DL = "https://github.com/ChouYangEn0401/SYNOX/releases/download/"
+DL = "https://github.com/ChouYangEn/SYNOX/releases/download/"
 
 
 # ── 假的 GitHub ─────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ def release_json(version="9.0.0", *, body="### 這版改了什麼\n\n- 修好精
                  prerelease=False, assets=()):
     return json.dumps({"tag_name": "v" + version, "name": name or f"SYNOX {version}", "body": body,
                        "published_at": "2026-12-01T10:00:00Z", "prerelease": prerelease, "draft": False,
-                       "html_url": f"https://github.com/ChouYangEn0401/SYNOX/releases/tag/v{version}",
+                       "html_url": f"https://github.com/ChouYangEn/SYNOX/releases/tag/v{version}",
                        "assets": [{"name": n, "browser_download_url": DL + f"v{version}/{n}", "size": len(b),
                                    **({"digest": "sha256:" + hashlib.sha256(b).hexdigest()} if dig else {})}
                                   for n, b, dig in assets]}).encode()
@@ -137,13 +137,13 @@ def test_redirects_only_to_github():
     assert upd.allowed(upd.API_URL, first=True)
     assert upd.allowed(DL + "v1.0.0/SYNOX-1.0.0.zip", first=True)
     assert upd.allowed("https://release-assets.githubusercontent.com/x", first=False)
-    for bad in ("http://api.github.com/repos/ChouYangEn0401/SYNOX/releases/latest",
+    for bad in ("http://api.github.com/repos/ChouYangEn/SYNOX/releases/latest",
                 "https://api.github.com/repos/someone/else/releases/latest",
-                "https://github.com/ChouYangEn0401/SYNOX_Libs/releases/download/v1/x",
+                "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v1/x",
                 "https://release-assets.githubusercontent.com/x",
-                "https://user:pw@github.com/ChouYangEn0401/SYNOX/releases/download/x",   # prepublish-check: allow（假的帳密網址，測試要擋）
-                "https://github.com:8443/ChouYangEn0401/SYNOX/releases/download/x",
-                "https://github.com/ChouYangEn0401/SYNOX/releases/download/../../x"):
+                "https://user:pw@github.com/ChouYangEn/SYNOX/releases/download/x",   # prepublish-check: allow（假的帳密網址，測試要擋）
+                "https://github.com:8443/ChouYangEn/SYNOX/releases/download/x",
+                "https://github.com/ChouYangEn/SYNOX/releases/download/../../x"):
         assert not upd.allowed(bad, first=True), bad
 
 
@@ -490,7 +490,7 @@ def test_web_update_card(make_bot, tmp_path, owner):
     status, d = c.post("/api/settings/update/check", {})
     assert status == 200 and d["result"]["status"] == "newer" and d["result"]["security"]
     assert d["notice"] == {"latest": "99.0.0", "security": True,
-                           "notes_url": "https://github.com/ChouYangEn0401/SYNOX/releases/tag/v99.0.0"}
+                           "notes_url": "https://github.com/ChouYangEn/SYNOX/releases/tag/v99.0.0"}
     assert c.get("/api/settings/update")[1]["last"]["latest"] == "99.0.0"     # 存起來了（網頁重新整理還在）
     assert c.post("/api/settings/update/dismiss", {})[1]["notice"] is None
     assert c.post("/api/settings/update/weekly", {"enabled": True})[1]["weekly"] is True

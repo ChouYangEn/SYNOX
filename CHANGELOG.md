@@ -13,6 +13,9 @@
 - 開發者：`LocalAdapter.inspect()` 多 `problem_kinds`（跟 `problems` 一一對應），`probe()` 把第一條的種類放進 `probe_kind`。
 
 - ntu_easy_llm 釘版升到 0.6.0a5：LLOP SDK 隨之升到 0.4.0a3（錯誤碼補齊、訊息不再叫人 enroll）。
+- GitHub 帳號改名（`github.com/ChouYangEn/…`）：程式、網頁連結、工具庫、安裝套件網址、CI、文件全部換成新帳號名，「檢查更新」恢復正常
+  （之前為了安全不跟 GitHub 的轉址，所以一直回「無法判斷」；白名單照舊只認這個帳號的 repo，沒有放寬）。
+  已經裝了舊版的人：自己的「檢查更新」與 `Update.bat` 還在問舊名字，要先下載新版 ZIP 用 `Update.bat -FromZip <ZIP> -AllowUnsigned` 換一次，之後就正常。
 
 ## 0.3.0-alpha.3（2026-12-04）
 

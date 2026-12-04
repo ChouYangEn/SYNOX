@@ -144,7 +144,7 @@ def test_test_mode_runs_the_real_check_and_prepare_against_local_files(tmp_path,
 def test_test_mode_assets_must_be_local_too(tmp_path, monkeypatch):
     zip_path, rel = _kit(tmp_path)
     raw = json.loads(rel.read_text(encoding="utf-8"))
-    raw["assets"][0]["browser_download_url"] = "https://github.com/ChouYangEn0401/SYNOX/releases/download/v1/x.zip"
+    raw["assets"][0]["browser_download_url"] = "https://github.com/ChouYangEn/SYNOX/releases/download/v1/x.zip"
     rel.write_text(json.dumps(raw), encoding="utf-8")
     monkeypatch.setenv(upd.TEST_API_ENV, rel.as_uri())
     root = synox_folder(tmp_path)

@@ -32,13 +32,13 @@ SYNOX 公開了。在 `dev` 開發，合進 `main` 時升小版本；alpha＝內
 - 入口：網頁設定「電腦與備份」分頁一顆 **「檢查更新」**；終端機 `synox update --check`；（打開每週檢查的話）網頁頂端一條橫幅。
 - 每週檢查（選用，`config.json` 的 `"updates": {"check": "manual" | "weekly"}`，預設 `manual`）：runtime 每次啟動時看 `data/update_check.json`
   的上次時間，超過 7 天才查一次；失敗就安靜地下週再試，不重試、不打擾。
-- **查哪裡（寫死在程式裡）**：`https://github.com/ChouYangEn0401/SYNOX/releases/latest/download/release.json`。
+- **查哪裡（寫死在程式裡）**：`https://github.com/ChouYangEn/SYNOX/releases/latest/download/release.json`。
   `latest` 只指向最新的**正式版**（GitHub 不把 pre-release 當 latest），所以一般人永遠只看到正式版。轉址只跟 GitHub 自己的主機
   （跟 `catalog._allowed` 同一套，路徑限 SYNOX repo 的 releases）。不從 `config.json`、網址參數、release 說明裡讀網址。
 - **`release.json`**（新的附檔，`scripts/release.py` 之後加一個子指令產生）：
   ```json
   {"version": "0.2.3", "date": "2026-12-01", "severity": "normal | security",
-   "summary": "一句白話", "notes_url": "https://github.com/ChouYangEn0401/SYNOX/releases/tag/v0.2.3",
+   "summary": "一句白話", "notes_url": "https://github.com/ChouYangEn/SYNOX/releases/tag/v0.2.3",
    "assets": {"zip": {"file": "SYNOX-0.2.3.zip", "sha256": "…", "size": 0},
               "exe": {"file": "SYNOX-Setup-0.2.3.exe", "sha256": "…", "size": 0}},
    "rebuild_venv": false, "migrates_data": false, "min_from": "0.2.0"}
@@ -151,7 +151,7 @@ SYNOX 公開了。在 `dev` 開發，合進 `main` 時升小版本；alpha＝內
 
 | 決定 | 做法 | 在哪裡 |
 |---|---|---|
-| 檢查（P2） | `synox update --check`、網頁設定「💻 電腦與備份」→「SYNOX 更新」卡片的「檢查更新」。問 **GitHub API** `GET api.github.com/repos/ChouYangEn0401/SYNOX/releases/latest`（寫死；User-Agent `synox-update-check`，不帶版本）。latest 只會是正式版，程式再擋一次 pre-release／草稿／有尾巴的版本號（U3）。**2026-11-19 起**（[0045](0045-update-channels.md)）另外問 `releases?per_page=20` 找最新的測試版，兩行都顯示；「有新版」照通道。結果：新／一樣／裝的比較新／沒查成，加發佈說明「這版改了什麼」的前三條、`🔒 安全更新`／`強烈建議更新` → 紅字（U9）、「有 N 個工具可以更新」（工具庫清單，跟「載入工具清單」同一份）。失敗只回一句人話、記 log、不重試。代理照 urllib 預設（環境變數；Windows 的系統 Proxy），逾時 15 秒 | `src/synox/update/check.py`、`update/web_api.py`、`__main__.cmd_update` |
+| 檢查（P2） | `synox update --check`、網頁設定「💻 電腦與備份」→「SYNOX 更新」卡片的「檢查更新」。問 **GitHub API** `GET api.github.com/repos/ChouYangEn/SYNOX/releases/latest`（寫死；User-Agent `synox-update-check`，不帶版本）。latest 只會是正式版，程式再擋一次 pre-release／草稿／有尾巴的版本號（U3）。**2026-11-19 起**（[0045](0045-update-channels.md)）另外問 `releases?per_page=20` 找最新的測試版，兩行都顯示；「有新版」照通道。結果：新／一樣／裝的比較新／沒查成，加發佈說明「這版改了什麼」的前三條、`🔒 安全更新`／`強烈建議更新` → 紅字（U9）、「有 N 個工具可以更新」（工具庫清單，跟「載入工具清單」同一份）。失敗只回一句人話、記 log、不重試。代理照 urllib 預設（環境變數；Windows 的系統 Proxy），逾時 15 秒 | `src/synox/update/check.py`、`update/web_api.py`、`__main__.cmd_update` |
 | 每週檢查（U2） | `config.json` `"updates": {"check": "manual" \| "weekly"}`，**預設 manual**。安裝精靈完成頁一格「每週幫我看一次有沒有新版（只看，不會自己裝）」（預設不勾，12 種語言）、設定卡片同一個開關、`synox update --weekly on\|off`。用現有的 runtime 迴圈：任務 `system.update_check` 每 6 小時看一次，沒打開＝不連網，打開了、離上次 ≥ 7 天才查（`data/update_check.json`）。同一版只通知擁有者一次（`notify_owner`＝Telegram／Discord）；網頁上方的橫幅讀上次的結果（不連網），「知道了」＝這版不再顯示 | `update/__init__.py`、`check.weekly_tick`、`app.html` |
 | 換檔（U4） | `Update.bat` → `setup/update.ps1`（PowerShell 5.1、不要管理員）。**跟提案不一樣**：下載、SHA256、簽章、安全解壓都在 Python（`synox update --prepare`，`update/prepare.py`）——PS 5.1 沒有 Ed25519，而且這樣在 Linux 測得到；用的是現在裝著、已經信任的程式碼。順序：查 → 給人看 → 問一次 → prepare（ZIP、`SHA256SUMS.txt` 必須有；GitHub 的 asset digest 也要一樣；ZIP 只收 `SYNOX/` 底下、拒絕 `..`／絕對路徑／連結，`config.json`、`data`、`packs`… 就算在 ZIP 裡也不解；解完版本要對）→ 停 SYNOX → 舊的程式檔（KEEP 以外的全部）搬到 `_previous\<舊版>-<時間>\` → 新的搬進來 → 相依（requirements／pyproject 的相依行）變了才 `bootstrap.ps1 -Update` → 檢查 `synox.__version__` → 開 SYNOX；任何一步不過自動退回。`Update.bat` 自己會被換掉，所以 setlocal 之後只有一行 | `Update.bat`、`setup/update.ps1`、`setup/bootstrap.ps1 -Update` |
 | 永遠不動 | `config.json`、`data\`、`packs\`、`.venv\`、`runtime\`、`_previous\`、`lang.txt`、`installer-choices.json`、`.git`（`prepare.KEEP`＝update.ps1 的 `$Keep`，測試對） | |

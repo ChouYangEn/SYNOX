@@ -29,7 +29,7 @@
 最短路徑：
 
 ```
-git clone https://github.com/ChouYangEn0401/SYNOX.git && cd SYNOX && git checkout dev
+git clone https://github.com/ChouYangEn/SYNOX.git && cd SYNOX && git checkout dev
 Setup.bat                                             （或自己建 .venv、pip install -e .）
 Console.bat → /notion_token、/todoist_token、/gcal_setup …（存憑證）
 .venv\Scripts\python.exe -m synox connect apple-reminders   （Apple）
