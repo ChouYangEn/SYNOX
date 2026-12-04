@@ -1,7 +1,8 @@
 # ADR 0049：AI 對話記憶存檔（重開不會忘）
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-kernel-adr`（只有文件）
+- 狀態：**已實作**（2026-12-04，分支 `feat/ai-memory-store`；見文末「實作備註」）。原本：提案（契約定稿），分支 `docs/agent-kernel-adr`
+- 待決題（已選建議）：沒有保管箱時**不存檔**（只在記憶體）；`agent.memory_days` 預設 **30**。
 - 基準：分支 `main`，commit `6bb79e3`（**已查證**，只讀：`src/synox/agent/loop.py` 的記憶那一段 225–309 行、`src/synox/web/chats.py`、
   `src/synox/web/server.py` 的 `_forget_thread`、`src/synox/vault/vault.py`、`src/synox/datastore/`）。
 - 相關：[0044](0044-data-versions-and-migrations.md)（資料版本與遷移）、[0038](0038-wake-ai-after-card.md)（卡片結果的記號）、
@@ -177,3 +178,25 @@ self._dirty: Set[int] = set()                   # 要寫的人
 
 `agent.persist_memory: false`、沒有保管箱、或 loop 沒拿到 `agent` 設定（測試、評測、頻道 AI）：`self.memory is None`，
 `_ensure`／`_flush` 什麼都不做，記憶只在記憶體、重開就忘——**跟現在逐字相同**。已經存在的檔留著不動（不自動刪）。
+
+## 實作備註（2026-12-04）
+
+- 檔名：模組叫 `src/synox/agent/memory_store.py`（照交辦單；契約 §1 寫的 `memory.py` 是同一份東西），測試 `tests/test_agent_memory.py`。
+- 接上的地方只有 `agent.set_adapter`（`_memory`）：`agent.persist_memory` 開＋`app.extras["vault"]` 有＋config 有 `data_dir` 才
+  `loop.set_memory(MemoryStore(...))`；`AgentLoop.__init__` 永遠是 `None`（測試、評測、`prompt_chars` 臨時建的 loop、頻道 AI 都不寫檔）。
+  設定頁存設定時同一個保管箱就沿用原本的 store（只更新 `days`／`history_turns`，讀過的人不重讀）；關掉＝`set_memory(None)`、檔不刪。
+- 寫的時機比 §3 稍微一般化：`remember` 一律標 `_dirty`，**在這個人的一輪裡**（這條執行緒的 `ctx.key` 屬於同一個人）＝等 `_close_turn` 寫；
+  **一輪以外**記的（`note`／`note_card`／`note_expired` 從按鈕執行緒、`stop.py` 取消排隊輪時記的「沒做」、習慣卡、常駐助理）＝`_save_soon`
+  排到 `app.tasks`（同一個人已經排了就不再排）。這樣 §3 點名的 `note`／`note_card` 之外，叫停的那幾筆也不會只留在記憶體。
+- `_close_turn` 的順序：hook 的 `on_turn_end` → 送出匣 → **記憶存檔**（`_flush_turn`；子輪不寫，根輪收尾時一起寫）→ 追蹤 `turn.end`。
+  沒經 `run_turn` 的「detached」輪在 `_turn_body` 的 finally 寫。
+- `reset`：先 `_ensure`（檔裡的那段也要忘）、拿掉記憶體那段，**有拿掉東西或這個人本來就 dirty** 才當場寫（「＋新對話」的新段本來就空＝不寫、不建資料夾）。
+- `_flush` 先從 `_dirty` 拿掉再存（存的同時又記一筆＝又是 dirty，不漏）；存失敗＝放回 `_dirty`，下一輪收尾再寫。沒讀過檔的人不寫（不然會蓋掉檔裡還沒讀進來的段）。
+- 讀檔：`upgrade_file` 回 `failed`（解不開、步驟失敗）跟解得開但形狀不對一樣當壞檔：改名 `.corrupt-<時間>`、從空的開始，**不 frozen**（之後照常寫新的檔；
+  §4 寫的「失敗＝frozen」跟 §7 的「改名、從空的開始」以 §7 為準，跟 0053 的佇列同一種做法）。`too_new` 才 frozen（不讀不寫，位元組不動）。
+  `Vault.decrypt` 對「解得開但不是 JSON」丟的是 `ValueError`（`VaultCodec` 只轉 `VaultError`），所以 `upgrade_file` 外面再包一層，一律當壞檔。
+- 讀進來的卡片結果併進 `_card_results` 之後照 `wake.KEEP_RESULTS` 裁（跟 `note_card` 同一條）。
+- `memory_days`／`persist_memory` 跟 0051／0053／0054 一樣「只有寫了才放進 agent 區塊」（`config.AGENT_MEMORY_DEFAULTS`），寫錯＝預設＋doctor 一行。
+- doctor：`.synox.key` 在但保管箱打不開時印「AI 對話記憶不會存檔（保管箱打不開），重開會忘」（跟 0053 那一行同一個條件）。
+- 一起存得起來、重開讀得回來的（都有測試）：0051 插話的「原句＋（途中補充）＋補充」、0054 `note_expired` 的那一筆與 `keep_text` 合成的整則回答、
+  0053 延後重跑的那一輪；0052 子輪不寫（檔裡沒有子輪的字）。
