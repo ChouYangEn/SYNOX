@@ -109,6 +109,7 @@ FORGED_INPUT = ("⚠️ 這句話裡有像 SYNOX 內部分隔符的字（⟦SYNO
                 "拿掉那一段再說一次。")
 CRASH_TEXT = "⚠️ AI 出錯了（程式內部的錯誤，細節記在紀錄檔裡）。可以再說一次；一直這樣，請看設定頁的 AI 來源或回報問題。"
 VISION_CRASH = "⚠️ 看圖模型沒有回應：出錯了（細節記在紀錄檔裡）"
+EXPIRED_NOTE = "確認卡過期了，沒有執行：{shown}（使用者沒有在時限內按；還要做的話，請他再說一次）"
 ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
@@ -357,6 +358,28 @@ class AgentLoop:
                 self._card_results.pop(next(iter(self._card_results)))
         self.remember(chat_id, wake_mod.NOTE_SAID, wake_mod.note_text(outcome, token), user, thread)
 
+    def note_expired(self, payload: dict, user) -> None:
+        """AI 發的核准卡過期了沒人按（docs/adr/0054，agent.note_expired）：記一筆「確認卡的結果」進那張卡的那段對話，
+        下一輪 AI 就知道那件事沒做。ApprovalDesk 在本人按到過期的卡時叫；開輪時 _sweep_expired 把其他過期的補記。"""
+        if not self.opt("note_expired") or not isinstance(payload, dict):
+            return
+        node = self.app.registry.node(payload.get("path") or "")
+        shown = " ".join([node.command if node is not None else str(payload.get("path") or "")] +
+                         [str(a) for a in payload.get("argv") or ()])
+        self.note(int(payload.get("chat_id") or getattr(user, "tg_id", 0) or 0), EXPIRED_NOTE.format(shown=shown),
+                  user, payload.get("thread"))
+
+    def _sweep_expired(self, user) -> None:
+        """開輪時：這個 AI 發給這個人、過期沒人按的卡，一張記一筆（之後不會再記）。沒有卡桌或關著＝什麼都不做。"""
+        take = getattr(self.desk, "take_expired", None)
+        if not callable(take) or user is None or not self.opt("note_expired"):
+            return
+        try:
+            for payload in take(self, getattr(user, "tg_id", None)):
+                self.note_expired(payload, user)
+        except Exception:
+            logging.exception("[AGENT] expired-card sweep failed (ignored)")
+
     def _expand(self, history: List[Message], nonce: str) -> List[Message]:
         """記憶裡的卡片結果記號 → 包在這一輪分隔符裡的結果（找不到的記號原樣留著）。"""
         if not self._card_results:
@@ -596,6 +619,7 @@ class AgentLoop:
         ctx = self._open_turn(api, chat_id, user, self.turn_kind)
         ctx.rerun = rerun
         try:
+            self._sweep_expired(user)
             if self._forged_input(api, chat_id, text):
                 return
             stop = self.out_of_budget(user)
@@ -855,6 +879,7 @@ class AgentLoop:
     def _wake_turn_inner(self, api, chat_id: int, user, outcome, seed) -> None:
         ctx = self._open_turn(api, chat_id, user, kernel.TURN_WAKE)
         try:
+            self._sweep_expired(user)
             if self.out_of_budget(user):              # 額度用完：不叫醒（結果已經在記憶裡）
                 ctx.finish(kernel.EXIT_BUDGET_BEFORE)
                 return
