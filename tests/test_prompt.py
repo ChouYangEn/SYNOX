@@ -125,9 +125,12 @@ def test_layer_order(make_bot, owner):
 
 
 def test_room_prompt_also_gets_the_turn_layer_last():
+    """分隔符與時間一律在第 7 層（turn_layer）；頻道 AI 的開頭也不放（舊介面 head_lines 已拿掉，docs/adr/0054）。"""
+    import inspect
     from synox.agent.room import RoomAgent
-    agent = RoomAgent.__new__(RoomAgent)
-    assert agent.head_lines("abcd1234") == []                               # 分隔符與時間不再放開頭
+    assert not hasattr(RoomAgent, "head_lines")
+    src = inspect.getsource(RoomAgent.system_prompt)
+    assert "time_line" not in src and "prompt_line" not in src
 
 
 # ── W3 接上的三處 ───────────────────────────────────────────────────────

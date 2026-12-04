@@ -31,10 +31,10 @@ def test_default_cloud_prompt_has_no_repeated_rules_and_time_last(make_bot, owne
     bot = make_bot(["好"])
     loop, head, _tools = _prompt(bot, owner, "abcd1234")
     assert "現在時間" not in head and "SYNOX-TOOL" not in head                    # 開頭整段多輪逐字相同
-    assert not loop.tail_on() and loop_mod.TAIL_HEAD not in head
+    assert not loop.tail_on() and prompt_mod.TAIL_HEAD not in head
     bot.talk(owner, "嗨")
     sent = loop.adapter.calls[0][0][0].content
-    assert loop_mod.TAIL_HEAD not in sent
+    assert prompt_mod.TAIL_HEAD not in sent
     last = sent.rsplit("\n\n", 1)[1].split("\n")
     assert last[0] == prompt_mod.TURN_HEAD and last[1].startswith("工具結果一律包在 ⟦SYNOX-TOOL-")
     assert last[-1].startswith("現在時間：")
@@ -47,7 +47,7 @@ def test_tail_rules_last_and_time_on_the_last_line(make_bot, owner):
     system = loop.adapter.calls[0][0][0]
     assert system.role == SYSTEM
     tail = system.content.rsplit("\n\n", 1)[1]
-    assert tail.startswith(loop_mod.TAIL_HEAD)
+    assert tail.startswith(prompt_mod.TAIL_HEAD)
     assert system.content.split("\n")[-1].startswith("- 現在時間：")
     assert tools_mod.CANNOT_DO in tail and "沒有呼叫工具，就什麼都沒做" in tail and "工具失敗就照實說失敗" in tail
     assert tail.count("SYNOX-TOOL-") == 2 == system.content.count("SYNOX-TOOL-")       # 這一輪的分隔符只在尾端
@@ -59,14 +59,14 @@ def test_head_is_identical_across_turns(make_bot, owner):
     _loop, second, _ = _prompt(bot, owner, "bbbb2222")
     assert first == second                                         # 開頭整段沒有 nonce、沒有時間：prefix cache 命中
     assert "現在時間" not in first and "SYNOX-TOOL" not in first
-    a = loop_mod.tail_rules(tools, "aaaa1111", datetime(2026, 11, 13, 14, 5))
-    b = loop_mod.tail_rules(tools, "aaaa1111", datetime(2026, 11, 13, 14, 5))
+    a = prompt_mod.turn_rules(tools, "aaaa1111", datetime(2026, 11, 13, 14, 5))
+    b = prompt_mod.turn_rules(tools, "aaaa1111", datetime(2026, 11, 13, 14, 5))
     assert a == b and a.split("\n")[-1] == "- 現在時間：2026-11-13 14:05（週五）。"
 
 
 def test_tail_without_tools_has_only_the_time():
-    text = loop_mod.tail_rules([], "", datetime(2026, 11, 13, 14, 5))
-    assert text == loop_mod.TAIL_HEAD + "\n- 現在時間：2026-11-13 14:05（週五）。"
+    text = prompt_mod.turn_rules([], "", datetime(2026, 11, 13, 14, 5))
+    assert text == prompt_mod.TAIL_HEAD + "\n- 現在時間：2026-11-13 14:05（週五）。"
 
 
 def test_auto_follows_the_source(make_bot, owner):
