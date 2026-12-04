@@ -144,6 +144,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/apps.json`、`D/remote.json`、`D/update_check.json`、`D/remind/settings.json`、`D/runtime/state.json` | JSON | 無 | 物件 | web/apps、web/remote、update/check、notify/deskapp、runtime/loop | 設定／狀態 | 待接 |
 | `D/deps.json`（2026-11-23，[adr/0047](adr/0047-web-update-and-deps-sync.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | update/deps.sync → deps.sync、web 卡片 | 設定（記住的選裝組）／狀態（上次補裝的結果） | 待接 |
 | `D/agent_deferred/<id>.json.enc`（2026-12-04，[adr/0053](adr/0053-deferred-ai-work.md)） | 保管箱（那個人的金鑰） | `schema_version: 1`（`agent/deferred.DEFERRED`，0→1 有步驟） | 物件 | agent/deferred.DeferredStore（讀時 `upgrade_file`＋`VaultCodec`；壞檔改名 `.corrupt-<時間>`；太新＝不讀不寫） | 佇列（使用者的原句） | ✅（不進 `DATA_FILES`：每人的金鑰，同 0049） |
+| `D/agent_memory/<id>.json.enc`（2026-12-04，[adr/0049](adr/0049-agent-memory-store.md)） | 保管箱（那個人的金鑰；沒有保管箱＝不存） | `schema_version: 1`（`agent/memory_store.MEMORY`，0→1 有步驟） | 物件 | agent/memory_store.MemoryStore（讀時 `upgrade_file`＋`VaultCodec`；壞檔改名 `.corrupt-<時間>`；太新＝不讀不寫） | 使用者資料（AI 對話記憶） | ✅（讀時升級；不進 `DATA_FILES`：每人的金鑰） |
 | `D/agent_deferred/index.json`（同上） | JSON（沒有任何字：只有人、時間、件數） | `schema_version: 1`（`DEFERRED_INDEX`，0→1 有步驟） | 物件 | agent/deferred.DeferredStore（啟動時只讀它） | 索引 | ✅ |
 | `D/remind/engine.json`、`D/remind/desk/style.json`（`v: 1`） | JSON | `v: 1` | 物件 | schedule/engine、remindwin/style | 狀態／快取 | 待接 |
 | `D/users.json`、`D/blocked.json`（**清單**）、`daily_usage.json`、`rate_exemptions.json`、`muted.json`、`penalties.json`、`last_update_id` | JSON／文字 | 無 | 清單／物件 | vendor SDK（`vendor/isdtelekit`，不改） | 使用者／狀態 | 待接（SDK 檔：在 SYNOX 端包一層或旁檔） |
@@ -157,3 +158,5 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 `config.json` 多了選填的 `agent` 區塊（ADR 0048 §7）：只加不改、沒寫＝預設、舊版讀到不認得的頂層鍵本來就忽略，所以 `schema_version` 不升。
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
+ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
+ADR 0050 再多 `status_card`、`status_card_end` 兩個鍵（同樣只加不改、不升版；狀態卡與送出匣只在記憶體）。網頁對話紀錄（`D/web_chats/`）的「拿掉」（`hidden`）是直接刪掉那一則＋只在記憶體的 tombstone，**檔案格式不變**。

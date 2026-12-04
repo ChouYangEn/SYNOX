@@ -32,9 +32,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from synox.llm import kinds
+from synox.llm import context_window, kinds
 from synox.llm.base import (ASSISTANT, USER, ChatAdapter, LLMError, Message, Reply, ToolCall, ToolSpec, has_images,
                             http_error, no_vision)
 
@@ -236,8 +237,10 @@ class SourceAdapter(ChatAdapter):
     """
 
     def __init__(self, adapter, *, kind: str = "source", name: str = "", tools=None, vision: str = "auto",
-                 max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = ""):
+                 max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = "",
+                 context=None):
         self.inner = adapter
+        self.context = context              # context_window.ContextWindow（本地與 LLOP 來源）；雲端＝None（docs/adr/0055）
         self.kind = kind
         profile = getattr(adapter, "profile", None)
         self.source = str(getattr(profile, "source", "") or "")
@@ -262,23 +265,130 @@ class SourceAdapter(ChatAdapter):
 
     supports_max_tokens = True          # chat(max_tokens=) 可以這一次放大回覆上限（agent 自動接續用）
 
+    # ── 一次能讀多長（docs/adr/0055）：loop 照 loaded_context() → llm.context_size → server_context() 的順序拿預算 ──
+
+    def loaded_context(self) -> Optional[int]:
+        """確切值（伺服器回報、從錯誤解析出的數字）；沒有＝None。快取過的、逾時很短、絕不丟例外。"""
+        if self.context is None:
+            return None
+        try:
+            return self.context.detected()
+        except Exception:
+            return None
+
+    def server_context(self) -> Optional[int]:
+        """猜的值與沒有數字的學習結果（確切值有就是確切值）；雲端來源＝None（loop 照舊）。絕不丟例外。"""
+        if self.context is None:
+            return None
+        try:
+            return self.context.effective()
+        except Exception:
+            return None
+
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = (), *, stop: Sequence[str] = (),
              max_tokens: Optional[int] = None) -> Reply:
+        """一次能讀多長（docs/adr/0055，只有 self.context 有的來源：本地與 LLOP）：
+        - 知道確切的上限（或伺服器回過「太長」）時，固定提示本身就放不下＝先講人話，不送；回覆上限夾在
+          「上限 − 提示 − 256」以內（最少 512）。只有猜的值時不夾（猜錯會收到明確的錯誤，下面學）。
+        - 伺服器回「太長」：從內文學到上限（沒數字就降一檔）、縮小（context_window.shrink）**再送一次**，使用者看不到；
+          縮了還不行才丟 LLMError(kind="context_too_long")，字是人話。"""
         if has_images(messages) and not self.supports_vision:
             raise no_vision(self.name)
-        specs = to_easy_tools(tools) if tools and self.supports_tools else None
+        want = int(max_tokens or self.max_tokens)
+        use = list(tools) if tools and self.supports_tools else []
+        window = self._known_window()
+        if window and context_window.fixed_tokens(messages, use) + context_window.MIN_REPLY > window:
+            raise self._too_small(window, context_window.fixed_tokens(messages, use))
+        send = context_window.clamp_reply(want, window, context_window.prompt_tokens(messages, use))
         try:
-            reply = self.inner.chat(to_easy_messages(messages), specs, max_tokens=int(max_tokens or self.max_tokens),
+            out = self._send(messages, use, stop, send)
+        except LLMError as err:
+            if not self._overflowed(err):
+                raise
+            out, send = self._resend_smaller(messages, use, stop, want, send, err)
+        if self.context is not None:
+            try:
+                self.context.learn_success(out.usage)
+            except Exception:
+                pass
+        if out.finish == "thinking" and not out.text.strip() and not out.tool_calls:
+            if send < want and self.context is not None:          # 是長度把回覆上限夾小了，不是設定填太小
+                need = context_window.recommended_min(context_window.fixed_tokens(messages, use), self.max_tokens)
+                out.warnings.append(context_window.thinking_text(need, shared=self._shared()))
+            else:
+                out.warnings.append(THINKING_EMPTY.format(n=send))
+        return out
+
+    def _send(self, messages: Sequence[Message], tools: Sequence[ToolSpec], stop: Sequence[str], max_tokens: int) -> Reply:
+        specs = to_easy_tools(tools) if tools else None
+        try:
+            reply = self.inner.chat(to_easy_messages(messages), specs, max_tokens=int(max_tokens),
                                     temperature=self.temperature, stop=tuple(stop) if self.supports_stop else (),
                                     timeout=self.timeout)
         except Exception as e:
             if isinstance(e, (TypeError, AttributeError, AssertionError)) and kinds.kind_of(e) is None:
                 raise                                  # 程式錯誤不翻成「AI 出錯」，讓 log 看得到
-            raise error_from(e, self.where)
-        out = from_easy_reply(reply)
-        if out.finish == "thinking" and not out.text.strip() and not out.tool_calls:
-            out.warnings.append(THINKING_EMPTY.format(n=int(max_tokens or self.max_tokens)))
-        return out
+            err = error_from(e, self.where)
+            try:
+                err.detail_text = f"{getattr(e, 'body', '') or ''} {e}"      # 原文（認溢位、拿數字用；不給人看）
+            except Exception:
+                pass
+            raise err
+        return from_easy_reply(reply)
+
+    # ── 一次能讀多長：輔助 ──
+
+    def _known_window(self) -> Optional[int]:
+        if self.context is None:
+            return None
+        try:
+            return self.context.known()
+        except Exception:
+            return None
+
+    def _shared(self) -> bool:
+        """別人提供的 AI（LLOP）：調長度要請提供的人；本地來源是使用者自己的伺服器。"""
+        return not self.source.startswith("local/")
+
+    def _overflowed(self, err: LLMError) -> bool:
+        if self.context is None:
+            return False
+        return str(getattr(err, "kind", "") or "") == "context_too_long" or \
+            kinds.context_words(str(getattr(err, "detail_text", "") or ""))
+
+    def _too_small(self, window: int, fixed: int) -> LLMError:
+        need = context_window.recommended_min(fixed, self.max_tokens)
+        return LLMError(context_window.too_small_text(self.where, window, need, shared=self._shared()),
+                        kind="context_too_long")
+
+    def _resend_smaller(self, messages, use, stop, want: int, sent: int, err: LLMError):
+        """伺服器說太長：學到上限、縮小、再送一次（只一次）。回 (Reply, 這次的回覆上限)。"""
+        detail = str(getattr(err, "detail_text", "") or err)
+        fixed = context_window.fixed_tokens(messages, use)
+        before = context_window.prompt_tokens(messages, use)
+        window = self.context.learn_overflow(before, detail)
+        if fixed + context_window.MIN_REPLY > window:
+            raise self._too_small(window, fixed)
+        reserve = context_window.tools_tokens(use) + min(want, max(context_window.MIN_REPLY, window // 4)) + \
+            context_window.REPLY_MARGIN
+        smaller = context_window.shrink(messages, window, reserve)
+        send = context_window.clamp_reply(want, window, context_window.prompt_tokens(smaller, use))
+        if context_window.prompt_tokens(smaller, use) >= before and send >= sent:
+            smaller = context_window.shrink(messages, window * 3 // 4, reserve)    # 估得不準：再縮一點，不然重送也一樣
+            send = context_window.clamp_reply(want, window * 3 // 4, context_window.prompt_tokens(smaller, use))
+        logging.warning("[LLM] %s: prompt longer than the model takes (about %d tokens, limit about %d): "
+                        "resending once with %d of %d messages", self.source or self.kind, before, window,
+                        len(smaller), len(messages))
+        try:
+            return self._send(smaller, use, stop, send), send
+        except LLMError as again:
+            if not self._overflowed(again):
+                raise
+            window = self.context.learn_overflow(context_window.prompt_tokens(smaller, use),
+                                                 str(getattr(again, "detail_text", "") or again))
+            if fixed + context_window.MIN_REPLY > window:
+                raise self._too_small(window, fixed)
+            raise LLMError(context_window.history_text(self.where), kind="context_too_long")
 
     def probe(self) -> Optional[str]:
         """「測一下」：真的送一句（probe(send=True)）。None＝好；否則一句中文（種類放在 probe_kind）。
@@ -443,8 +553,51 @@ class EasyLLMAdapter(ChatAdapter):
 # ── kind=source ──────────────────────────────────────────────────────
 
 
+# 一次能讀多長（docs/adr/0055）：本地來源 → 只拿來問 context 的 LocalAdapter 用哪一種伺服器的問法
+CONTEXT_SERVERS = {"local/lmstudio": "lmstudio", "local/vllm": "vllm", "local/ollama": "ollama",
+                   "local/llamacpp": "other", "local/openai_compatible": "other"}
+CONTEXT_URLS = {"local/llamacpp": "http://127.0.0.1:8080"}       # 其他照 local.DEFAULT_URLS（跟來源目錄的預設一樣）
+LLOP_SOURCE = "remote/api_key/llop"
+DETECT_TIMEOUT = 3.0                                              # 問 context 最多等幾秒（本機）
+
+
+def llop_context(inner, model: str = "") -> tuple:
+    """LLOP：模型清單（inner.list_models）帶的 ModelInfo.context（閘道回報 LM Studio 目前載入的長度；沒載入就沒有）。
+    model 是 any／沒填、或對到好幾筆：取有回報的最小值；指定的模型沒回報＝None（猜）。回 (確切值或 None, None)。"""
+    found = inner.list_models(timeout=DETECT_TIMEOUT) or []
+    wanted = (model or "").strip()
+    rows = list(found) if wanted in ("", "any") else [m for m in found if str(getattr(m, "id", "")) == wanted]
+    values = [int(m.context) for m in rows
+              if isinstance(getattr(m, "context", None), int) and not isinstance(m.context, bool) and m.context > 0]
+    return (min(values) if values else None), None
+
+
+def context_for(source: str, model: str = "", *, base_url: str = "", api_key: str = "", options=None, inner=None,
+                opener=None, clock=None):
+    """這個來源的 ContextWindow；雲端與訂閱來源＝None（loop 行為不變）。不連網（偵測要到第一次問的時候才做）。"""
+    from synox.llm import context_window
+    options = dict(options or {})
+    if source in CONTEXT_SERVERS:
+        server = CONTEXT_SERVERS[source]
+        if source == "local/openai_compatible" and not (base_url or "").strip():
+            return context_window.ContextWindow(None, clock=clock)            # 不知道在哪：只能猜，等錯誤教
+        from synox.llm.local import DEFAULT_URLS, LocalAdapter, parse_context
+        try:
+            ctx = parse_context(options.get("context_size")) if server == "ollama" else 0
+        except ValueError:
+            ctx = 0
+        probe = LocalAdapter(model, server=server, base_url=(base_url or "").strip() or CONTEXT_URLS.get(source)
+                             or DEFAULT_URLS[server], context_size=ctx, timeout=DETECT_TIMEOUT, tools=False,
+                             opener=opener, clock=clock, vision="off", api_key=api_key, auto_context=False)
+        return context_window.ContextWindow(probe.detect_context, clock=clock)
+    if source == LLOP_SOURCE and inner is not None and callable(getattr(inner, "list_models", None)):
+        return context_window.ContextWindow(lambda: llop_context(inner, model), ttl=context_window.LIST_TTL,
+                                            clock=clock)
+    return None
+
+
 def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto",
-                 max_tokens: int = 1024) -> SourceAdapter:
+                 max_tokens: int = 1024, opener=None, clock=None) -> SourceAdapter:
     """config 的 llm（kind=source，已經過 sources.validate）→ SourceAdapter。這台不能用＝LLMError 說原因。
 
     回覆上限：來源細節填了 max_tokens 就照它（大小都照）；沒填＝全域 llm.max_tokens，但會先思考的來源
@@ -467,5 +620,8 @@ def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto
     name = f"{label}（{s['model'] or '預設模型'}）"
     if timeout in (None, ""):
         timeout = sources.default_timeout(s["source"], s["base_url"])
+    context = context_for(s["source"], s["model"], base_url=s["base_url"], api_key=api_key, options=options,
+                          inner=inner, opener=opener, clock=clock)
     return SourceAdapter(inner, kind=sources.KIND, name=name, tools=tools, vision=vision, max_tokens=max_tokens,
-                         temperature=temperature, timeout=float(timeout), where=s["base_url"] or label)
+                         temperature=temperature, timeout=float(timeout), where=s["base_url"] or label,
+                         context=context)

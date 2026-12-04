@@ -152,9 +152,10 @@ def test_ollama_sends_plain_base64_images_and_reads_capabilities_once():
     img = part()
     reply = a.chat([Message(SYSTEM, "s"), Message(USER, "合計多少", images=[img])])
     assert reply.text == "看到了" and reply.usage["input"] == 254
-    assert opener.paths()[:2] == ["/api/show", "/api/chat"]             # 先唯讀問能力（/api/ps 是原本的 context 查詢）
+    # 先唯讀問能力（/api/tags 是沒填長度時 SYNOX 自己選 num_ctx 的唯讀 inspect，docs/adr/0055；/api/ps 是原本的 context 查詢）
+    assert [p for p in opener.paths() if p != "/api/tags"][:2] == ["/api/show", "/api/chat"]
     assert "/api/generate" not in opener.paths()
-    msg = opener.calls[1]["body"]["messages"][1]
+    msg = next(c for c in opener.calls if c["path"] == "/api/chat")["body"]["messages"][1]
     assert msg["images"] == [img.b64()] and not msg["images"][0].startswith("data:")
     assert msg["content"] == "合計多少"
     a.chat([Message(USER, "再一次", images=[img])])

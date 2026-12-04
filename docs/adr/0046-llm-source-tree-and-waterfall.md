@@ -118,3 +118,10 @@ key 被停用回 403 `key_disabled`。SYNOX 在自己的層（`llm/kinds.py` 的
 ### 2026-12-04：釘 ntu_easy_llm 0.6.0a5
 
 `pyproject.toml` 的 `llm`、`llop` 兩行一起改釘 ntu_easy_llm 0.6.0a5（同一個 wheel）。差別只有它的 `[llop]` extra 改帶 LLOP SDK 0.4.0a3（SDK 自己補了 `key_disabled`、`tokens_limit_exceeded` 的錯誤碼，訊息不再叫人 enroll）；SYNOX 自己這一層的錯誤說明不用改。上一節「釘 0.6.0a4」保留當當時的紀錄。
+
+### 2026-12-04：`SourceAdapter`／`RouterAdapter` 會回報一次能讀多長（[ADR 0055](0055-context-window-auto.md)）
+
+`SourceAdapter` 多了 `context`（`context_window.ContextWindow`；`build_source` 依來源建：`local/lmstudio|vllm|ollama|llamacpp|openai_compatible`
+用一個只拿來問的 `LocalAdapter`，LLOP 用 `inner.list_models()` 的 `ModelInfo.context`，其他來源＝None）與 `loaded_context()`／
+`server_context()`；伺服器回「太長」時在 `chat()` 裡學到上限、縮小再送一次，縮了還不行才丟人話的 `context_too_long`；知道上限時夾回覆上限。
+`RouterAdapter` 取有回報的成員裡最小的值（只有雲端成員＝None）。`kinds` 多認 LM Studio／llama.cpp 的溢位字樣。

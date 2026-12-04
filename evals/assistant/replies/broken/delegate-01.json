@@ -1,0 +1,37 @@
+{
+  "case": "delegate-01",
+  "source": "broken",
+  "note": "小幫手只查了行程沒查天氣，父輪卻照樣講了天氣（天氣是編的）：must_call 抓得到。",
+  "expected_failures": ["must_call"],
+  "turns": [
+    [
+      {
+        "tool_calls": [
+          {
+            "name": "system__delegate",
+            "args": {
+              "task": "查 2026-12-05 的行程，還有台北明天的天氣；各用一行回報。",
+              "tools": ["calendar__list", "weather__forecast"]
+            }
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "calendar__list",
+            "args": {
+              "date": "2026-12-05"
+            }
+          }
+        ]
+      },
+      {
+        "text": "行程：10:00 牙醫、15:00 部門會議"
+      },
+      {
+        "text": "12/5 你有 10:00 牙醫、15:00 部門會議。台北明天晴，15–22°C。"
+      }
+    ]
+  ]
+}

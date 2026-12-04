@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0054，下一份是 **0055**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0055，下一份是 **0056**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -78,11 +78,12 @@
 | [0046](0046-llm-source-tree-and-waterfall.md) | AI 來源改成分步選擇（ntu_easy_llm 0.6 的來源目錄、`kind: "source"`）、錯誤照種類說人話、可選的備援 `llm.waterfall`（ask＝按鈕卡） | 已採用（router 與新 adapter 合併後待實測） |
 | [0047](0047-web-update-and-deps-sync.md) | 網頁一鍵更新（只收有簽章的；背景 prepare＋`Update.bat -Apply`）、網頁「回到上一版」、啟動時把 `.venv` 的套件補到這版要的（選裝組記在 `data/deps.json`）；修訂 0023 | 提案（已照建議實作；W1～W4 待擁有者決定） |
 | [0048](0048-turn-kernel.md) | 一輪的核心：`TurnContext`（turn id、對話鍵、父輪、深度、限制、取消旗標、收件匣、追蹤、送出匣）、進行中的輪的登記表、`_turn_body` 拆成有掛點的步驟（`before_model`／`after_tool`／`on_turn_end`…）、現有出口清單（特徵測試的依據）、追蹤檔 `data/agent_trace/`（參數值不落檔）；之後的插話、中斷、子 agent 掛在哪 | 已實作（分支 `feat/turn-kernel`；插話、中斷、子 agent 只有位置） |
-| [0049](0049-agent-memory-store.md) | AI 對話記憶存檔：`data/agent_memory/<id>.json.enc`（保管箱、每人自己的金鑰；沒有保管箱就不存）、版本與讀時遷移、輪數與天數上限、`/ai_reset`／＋新對話／被擠掉／徹底刪除的語意不變、壞檔不擋啟動 | 提案（還沒有程式） |
+| [0049](0049-agent-memory-store.md) | AI 對話記憶存檔：`data/agent_memory/<id>.json.enc`（保管箱、每人自己的金鑰；沒有保管箱就不存）、版本與讀時遷移、輪數與天數上限、`/ai_reset`／＋新對話／被擠掉／徹底刪除的語意不變、壞檔不擋啟動 | 已實作（2026-12-04，gent/memory_store.py） |
 | [0050](0050-turn-delivery-status-card.md) | 一輪的送出：不響的狀態卡（人話步驟、結束收掉）、送出順序「答案 → 面板 → 核准卡」、出錯只響一則；`agent.status_card`（預設關），通道撐不住就照現行；跟 0037／0038 的關係 | 提案（還沒有程式） |
 | [0051](0051-steering-and-stop.md) | 輪中插話與中斷：每段對話一條先進先出的佇列（叫醒輪也排進去、插話只收人話）、AI 在跑時的新話接進正在跑的那一輪（👀、`before_model` 接、同一步還沒開始的呼叫跳過）、`/ai_stop`／狀態卡〔⏹ 停〕／整句「停」＝中斷、再按一次＝強制停（殺 `claude -p` 整棵程序樹）；`agent.steering` | 已實作（狀態卡上的〔⏹ 停〕等 0050） |
-| [0052](0052-subagent-delegation.md) | 子 agent 派工：內部工具 `system__delegate`、子輪全新 context、工具只能收窄（每次仍過 `ai_decision`）、不發核准卡、深度預設 2 上限 3、每輪最多 3 次、循序、預算從父輪切、結果包分隔符、證據併回父輪帳本；`agent.subagents`（預設關） | 提案（還沒有程式） |
+| [0052](0052-subagent-delegation.md) | 子 agent 派工：內部工具 `system__delegate`、子輪全新 context、工具只能收窄（每次仍過 `ai_decision`）、不發核准卡、深度預設 2 上限 3、每輪最多 3 次、循序、預算從父輪切、結果包分隔符、證據併回父輪帳本；`agent.subagents`（預設關） | 已實作（分支 `feat/sub-agents`） |
 | [0053](0053-deferred-ai-work.md) | AI 不可用時的延後工作：`ClaudeCodeAdapter` 帶錯誤種類與 `retry_after`（逾時也是一種）、只在一層重試、可排的才排、四個叫 AI 的地方同一個入口、佇列存保管箱、恢復後零工具的輪自動重跑一次／做到一半的先問、`/ai_retry_list`；`agent.deferred` | 已實作 |
 | [0054](0054-agent-loop-a-pack.md) | 一輪的幾個小改（前身專案 agent loop 的 A 包）：工具呼叫前寫的字不掉、停在核准卡那一輪先說話再出卡、使用者原話裡偽造的分隔符不交給 AI（E21）、未知例外只給固定一句、系統提示多答案的兩條要求、AI 發的卡過期記進 AI 記憶；loop 清理；`agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired` | 已實作（分支 `feat/agent-loop-a-pack`） |
+| [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

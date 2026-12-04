@@ -7,8 +7,11 @@ AI 助理的一輪（spec §5、§7）：
 - **AI 能不能用一個節點只有一個判斷：ai_decision()**（invariant 1，照 前身專案 invariant 12）。工具清單、每次呼叫、
   排程裡包的指令都問它。
 - adapter 支援原生 tool-calling 就給工具；不支援就把工具說明寫進系統提示，從文字裡解析 JSON（textproto）。
-- 對話記憶：每個聊天只在記憶體留最近 history_turns 輪的「人話 → 最後回答」（不留工具的中間過程；重啟就沒了）。
+- 對話記憶：每個聊天留最近 history_turns 輪的「人話 → 最後回答」（不留工具的中間過程）。
   鍵是 memory_key(chat_id, user)：私訊＝這個人；chat_id 不是這個人時＝(chat_id, 這個人)，群組裡不共用。
+  存檔（docs/adr/0049，agent/memory_store.py）：agent.persist_memory 開著而且有保管箱（set_adapter 才接上）＝每個人一個加密檔，
+  第一次碰到某個人才讀（_ensure）、一輪收尾時寫（_close_turn）、一輪以外記的（按鈕、叫停）排到背景寫、忘掉（reset）當場寫。
+  沒有保管箱、關掉、AgentLoop(agent=None)、頻道 AI＝只在記憶體（重開就忘，跟以前一樣）。
 - 核准卡一律送這個人的私訊（ApprovalDesk.request），不進群組。
 - 用量：adapter 回的 usage 累計到 data/llm_usage.json，/ai_usage 看。
 - log：工具呼叫只印名字；過了第 4 關才印參數的「欄位名(長度)」，值永遠不進 log（arg_shape）。
@@ -44,6 +47,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import defaultdict
@@ -63,10 +67,14 @@ from synox.agent import aicall
 from synox.agent import auto as auto_mod
 from synox.agent import claims as claims_mod
 from synox.agent import deferred as deferred_mod
+from synox.agent import delegate as delegate_mod
 from synox.agent import context as context_mod
 from synox.agent import delimit
 from synox.agent import kernel
 from synox.agent import lanes as lanes_mod
+from synox.agent import memory_store as memory_mod
+from synox.agent import turnout as outbox_mod
+from synox.agent import statuscard as card_mod
 from synox.agent import prompt as prompt_mod
 from synox.agent import quote as quote_mod
 from synox.agent import said as said_mod
@@ -111,6 +119,10 @@ FORGED_INPUT = ("⚠️ 這句話裡有像 SYNOX 內部分隔符的字（⟦SYNO
 CRASH_TEXT = "⚠️ AI 出錯了（程式內部的錯誤，細節記在紀錄檔裡）。可以再說一次；一直這樣，請看設定頁的 AI 來源或回報問題。"
 VISION_CRASH = "⚠️ 看圖模型沒有回應：出錯了（細節記在紀錄檔裡）"
 EXPIRED_NOTE = "確認卡過期了，沒有執行：{shown}（使用者沒有在時限內按；還要做的話，請他再說一次）"
+RESET_FROZEN = ("（存檔裡的這段還沒刪掉：那個檔是比較新版本的 SYNOX 寫的，這一版不改它。"
+                "換回新版再忘一次，或刪掉 data/agent_memory/ 裡你的檔。）")
+RESET_RETRY = "（存檔裡的這段還沒刪掉：現在寫不進去，稍後會在背景再試一次；一直這樣請看紀錄檔。）"
+SWEEP_EVERY = 86400                  # 記憶存檔的過期清理最多每天一次（docs/adr/0049）
 ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
@@ -257,6 +269,7 @@ class AgentLoop:
     steering = False                        # 類別預設（沒經 __init__ 的物件＝插話關）；__init__ 照 config 設
     deferred = False                        # 同上：AI 延後工作（docs/adr/0053）
     _lanes = None
+    memory: Optional[memory_mod.MemoryStore] = None   # 對話記憶存檔（docs/adr/0049）：只有 set_adapter 接上；None＝只在記憶體
 
     def __init__(self, app, adapter: ChatAdapter, *, max_steps: int = 6, history_turns: int = 6, desk=None,
                  budget=None, llm: Optional[dict] = None, agent: Optional[dict] = None):
@@ -284,6 +297,19 @@ class AgentLoop:
         self._side_key = ""
         self._wakes: Dict[object, int] = {}               # 每段對話「連續叫醒了幾次」（人說話就歸零；規劃 11.10）
         self._card_results: Dict[str, str] = {}           # 記憶裡的卡片結果記號 → 給 AI 的結果（組訊息時才包分隔符）
+        # 對話記憶存檔（docs/adr/0049）：這裡永遠是 None（測試、評測、頻道 AI 不寫檔）；agent.set_adapter 照設定接上 MemoryStore
+        self.memory = None
+        self._loaded: set = set()                        # 讀過檔的人
+        self._dirty: set = set()                         # 記憶改了、還沒寫進檔的人
+        self._saving: set = set()                        # 已經排了背景寫的人（同一個人併成一次）
+        self._mem_guard = threading.Lock()               # 管上面三個與 _mem_locks
+        self._mem_locks: Dict[int, threading.Lock] = {}  # 每個人一把：讀檔與寫檔不交錯
+        self._scrub = None                               # 存檔關著但有保管箱：reset 用它從檔裡刪那段（set_scrubber）
+        self._swept_at = 0.0                             # 上次過期清理的時間
+        self._sweeping = False
+        self._busy: set = set()                          # 檔讀不到（別的程序在升級）的人：之後讀到時接在後面
+        self._tomb: Dict[int, set] = {}                  # 忘掉了、但還沒從檔裡刪掉的段（人 → 檔裡的段名）：讀檔時跳過、寫成功才拿掉
+        self._card_owner: Dict[str, object] = {}         # 卡片結果記號 → 屬於誰（每人各自的上限，_cap_cards）
         # 輪中插話與中斷（docs/adr/0051）：只在這裡讀一次（set_adapter 不改它；換值要重開），頻道 AI 永遠關。
         # 關＝每段對話一把 threading.Lock（照舊）；開＝每段對話一條先進先出的佇列（TurnLane）＋插話的 hook。
         self.steering: bool = steer_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
@@ -294,6 +320,11 @@ class AgentLoop:
         self.deferred: bool = deferred_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
         if self.deferred:
             self.add_hook(deferred_mod.DeferredHook(app))
+        # 狀態卡＋送出匣（docs/adr/0050）：預設關。開著才登記 StatusCardHook（只登記一次；設定頁之後打開也在第一次用到時登記）。
+        self._card_hook_lock = threading.Lock()
+        self._card_hook = False
+        if card_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM:
+            self._ensure_card_hook()
 
     # ── 記憶 ─────────────────────────────────────────────────────────
 
@@ -312,6 +343,7 @@ class AgentLoop:
 
     def remember(self, chat_id: int, said: str, answer: str, user=None, thread=None) -> None:
         key = self.memory_key(chat_id, user, thread)
+        self._ensure(key)                                 # 存檔（docs/adr/0049）：先讀這個人的檔，才不會蓋掉檔裡的別段
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.steered and turn.key == key and said == turn.said:
             said = steer_mod.memory_said(said, turn.steered)    # 途中補充（docs/adr/0051 §6）：原句＋（途中補充）＋每一則
@@ -319,9 +351,271 @@ class AgentLoop:
         h += [Message(USER, said), Message(ASSISTANT, answer)]
         del h[:max(0, len(h) - 2 * self.history_turns)]
         self._touched[key] = time.time()
+        self._mark(key)
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.key == key:         # 這一輪記進記憶的回答（追蹤的 turn.end.reply，agent.trace_text 才寫）
             turn.trace.note_reply(answer)
+
+    # ── 記憶存檔（docs/adr/0049，agent/memory_store.py）─────────────────────────
+    # self.memory 是 None（沒有保管箱、關掉、測試與評測自己建的 loop、頻道 AI）＝下面每一個都什麼都不做。
+
+    def set_memory(self, store: Optional[memory_mod.MemoryStore]) -> None:
+        """接上（或拿掉）存檔。換了＝之後碰到的人重新讀檔（記憶體裡已經有的段以記憶體為準）；拿掉＝檔不刪、只是不再讀寫
+        （`/ai_reset` 還是會從檔裡刪掉那段，見 set_scrubber）。新接上＝背景做一次過期清理。"""
+        with self._mem_guard:
+            if store is self.memory:
+                return
+            self.memory = store
+            self._loaded.clear()
+            self._dirty.clear()
+            self._busy.clear()
+        if store is not None:
+            self._sweep_soon(force=True)
+
+    def set_scrubber(self, store: Optional[memory_mod.MemoryStore]) -> None:
+        """記憶存檔關著、但有保管箱：忘掉（reset）時用它從檔裡刪掉那段（不讀別的、不寫別的）。開著時不用它。
+        新接上＝背景清一次超過 memory_days 的壞檔證據與升級前備份（段本身不動：關著就不讀不寫段），並重試還沒刪成的段。"""
+        if store is getattr(self, "_scrub", None):
+            return
+        self._scrub = store
+        if store is None:
+            return
+        if store.days and os.path.isdir(store.folder):
+            self._later(lambda: store.sweep(self._mem_lock, segments=False), "agent-memory-sweep")
+        for person in list(self._tomb):
+            self._later(lambda person=person: self._scrub_pending(person))
+
+    def _mem_lock(self, person: int) -> threading.Lock:
+        with self._mem_guard:
+            lock = self._mem_locks.get(person)
+            if lock is None:
+                lock = self._mem_locks[person] = threading.Lock()
+            return lock
+
+    def _ensure(self, key=None, *, person: Optional[int] = None) -> None:
+        """第一次碰到某個人的記憶：讀他的檔、合併進記憶體（記憶體裡已經有的段以記憶體為準：同一次執行剛記的比檔新）。
+        檔現在讀不到（別的程序在升級）＝這次不算讀過，下次再讀（也不會寫，免得蓋掉檔裡的段）。不往外丟。"""
+        store = self.memory
+        if store is None:
+            return
+        if person is None:
+            person = memory_mod.person_of(key)
+        if person is None or person <= 0 or person in self._loaded:
+            return
+        try:
+            with self._mem_lock(person):
+                if person in self._loaded or self.memory is not store:
+                    return
+                status, history, touched, cards = store.load_status(person)
+                if status == memory_mod.BUSY:
+                    with self._mem_guard:
+                        self._busy.add(person)
+                    return
+                with self._mem_guard:
+                    late = person in self._busy           # 之前讀不到：這段時間記的接在檔裡那段的後面（重疊的不重複接）
+                    self._busy.discard(person)
+                    gone = set(self._tomb.get(person, ()))   # 忘掉了、還沒從檔裡刪掉的段：不准讀回來
+                    keep = 2 * self.history_turns
+                    used = set()
+                    for k, messages in history.items():
+                        if memory_mod.key_name(k, person) in gone:
+                            continue
+                        mine = self.history.get(k)
+                        if mine and late:
+                            joined = memory_mod.join_messages(messages, mine)
+                            self.history[k] = joined[len(joined) - keep:] if keep and len(joined) > keep else joined
+                        elif mine:
+                            continue
+                        else:
+                            self.history[k] = messages
+                            self._touched[k] = touched.get(k, 0.0)
+                        used.update(t for m in self.history[k] for t in wake_mod.MARK_RE.findall(m.content or ""))
+                    for token, result in cards.items():
+                        if token in used and token not in self._card_results:
+                            self._card_results[token] = result
+                            self._card_owner[token] = person
+                    self._cap_cards(person)
+                    self._loaded.add(person)
+                    pending = bool(gone)
+                    if pending:
+                        self._dirty.add(person)
+            if pending:                                   # 檔裡還有忘掉的段：馬上排一次寫（寫的是記憶體，沒有那段）
+                self._save_soon(person)
+        except Exception:
+            logging.exception("[AGENT] could not merge the saved AI memory (kept what is in memory)")
+
+    def _cap_cards(self, owner) -> None:
+        """卡片結果每個人各自最多 wake.KEEP_RESULTS 份（丟那個人最舊的）：讀進 A 的舊結果不會擠掉 B 的。"""
+        mine = [t for t in list(self._card_results) if self._card_owner.get(t) == owner]
+        for token in mine[:max(0, len(mine) - wake_mod.KEEP_RESULTS)]:
+            self._card_results.pop(token, None)
+            self._card_owner.pop(token, None)
+
+    def _mark(self, key) -> None:
+        """這份記憶改了：這個人要寫檔。在這個人的一輪裡＝收尾時寫（_close_turn）；一輪以外（核准卡的按鈕、叫停、
+        習慣卡、常駐助理）＝排到背景寫（保管箱每次存檔都跑一次 scrypt，不在按鈕的執行緒上做）。"""
+        if self.memory is None:
+            return
+        person = memory_mod.person_of(key)
+        if person is None:
+            return
+        with self._mem_guard:
+            self._dirty.add(person)
+        turn = getattr(self._ctx, "turn", None)
+        if turn is not None and memory_mod.person_of(turn.key) == person:
+            return
+        self._save_soon(person)
+
+    def _later(self, fn, name: str = "agent-memory") -> bool:
+        try:
+            self.app.tasks.run(fn, name=name)
+            return True
+        except Exception:
+            logging.exception("[AGENT] could not schedule an AI memory job (it is retried after the next turn)")
+            return False
+
+    def _save_soon(self, person: int) -> None:
+        """排到背景寫一次（同一個人已經排了就不再排）。背景那次再失敗＝留在 _dirty，下一輪收尾再寫（不會一直重排）。"""
+        with self._mem_guard:
+            if person in self._saving:
+                return
+            self._saving.add(person)
+
+        def job():
+            with self._mem_guard:
+                self._saving.discard(person)
+            self._flush(person)
+        if not self._later(job):
+            with self._mem_guard:
+                self._saving.discard(person)
+
+    def _flush(self, person: int) -> bool:
+        """把這個人的記憶寫進檔（讀過檔才寫：不然會蓋掉檔裡還沒讀進來的段）。寫失敗＝留在 _dirty。不往外丟。"""
+        store = self.memory
+        if store is None:
+            return False
+        try:
+            self._ensure(person=person)
+            with self._mem_lock(person):
+                if person not in self._loaded or self.memory is not store:
+                    return False
+                with self._mem_guard:
+                    self._dirty.discard(person)      # 先拿掉再存：存的時候又記了一筆＝又是 dirty，不會漏
+                ok = store.save(person, self.history, self._touched, self._card_results)
+                with self._mem_guard:
+                    forgot = bool(ok and self._tomb.pop(person, None))   # 寫的是讀過檔的記憶體（忘掉的段不在裡面）
+                    if not ok and not store.frozen(person):
+                        self._dirty.add(person)
+                if forgot:
+                    memory_mod.drop_backups(store.folder, person)        # 舊版的升級前備份裡還有那段的字
+                return ok
+        except Exception:
+            logging.exception("[AGENT] AI memory save failed (ignored)")
+            return False
+
+    def _flush_turn(self, ctx) -> None:
+        """一輪收尾：這一輪的人記憶改了就當場寫（一輪在背景執行緒，可以等 scrypt）；寫不進去＝排背景再試一次。
+        子輪不寫（根輪收尾時一起寫）。順便看要不要做每天一次的過期清理。"""
+        if ctx is None or getattr(ctx, "parent", None) is not None:
+            return
+        person = memory_mod.person_of(ctx.key)
+        if self.memory is None:
+            if person is not None and person in self._tomb and getattr(self, "_scrub", None) is not None:
+                self._scrub_pending(person)               # 存檔關著：還沒從檔裡刪成的段，每輪收尾再試
+            return
+        if person is not None and person in self._dirty:
+            store = self.memory
+            if not self._flush(person) and store is not None and not store.frozen(person):
+                self._save_soon(person)
+        self._sweep_soon()
+
+    def _sweep_soon(self, force: bool = False) -> None:
+        """過期清理（memory_days）：接上存檔時一次、之後最多每天一次，排到背景；資料夾不在＝不排。"""
+        store = self.memory
+        if store is None or not store.days:
+            return
+        now = time.time()
+        with self._mem_guard:
+            if self._sweeping or (not force and now - self._swept_at < SWEEP_EVERY):
+                return
+            self._swept_at = now
+            if not os.path.isdir(store.folder):
+                return
+            self._sweeping = True
+
+        def job():
+            try:
+                store.sweep(self._mem_lock)
+            except Exception:
+                logging.exception("[AGENT] AI memory sweep failed (ignored)")
+            finally:
+                with self._mem_guard:
+                    self._sweeping = False
+        if not self._later(job, "agent-memory-sweep"):
+            with self._mem_guard:
+                self._sweeping = False
+
+    def _forget_saved(self, key, changed: bool) -> str:
+        """reset 之後：檔裡的那段也拿掉。回給人看的一句（空字串＝沒事）。那段先記進「已忘掉」名單（_tomb）：
+        還沒從檔裡刪成之前，讀檔一律跳過它、這個人一直是 dirty（存檔開著）或每輪收尾再刪一次（關著，scrubber）。
+        存檔開著＝把記憶體寫回去（寫成功＝名單清掉）；關著但有保管箱＝scrubber 從檔裡刪（不管開關，檔在就刪）。"""
+        person = memory_mod.person_of(key)
+        if person is None:
+            return ""
+        try:
+            name = memory_mod.key_name(key, person)
+        except (ValueError, TypeError):
+            name = None
+        store = self.memory
+        if store is not None:
+            if not changed and person not in self._dirty and person in self._loaded:
+                return ""                                 # 讀過檔、記憶體裡沒有＝檔裡也沒有
+            if name:
+                with self._mem_guard:
+                    self._tomb.setdefault(person, set()).add(name)
+                    self._dirty.add(person)
+            if self._flush(person):
+                return ""
+            if store.frozen(person):
+                return RESET_FROZEN
+            self._save_soon(person)
+            return RESET_RETRY
+        if getattr(self, "_scrub", None) is None or not name:
+            return ""
+        with self._mem_guard:
+            self._tomb.setdefault(person, set()).add(name)
+        status = self._scrub_pending(person)
+        if status == memory_mod.OK:
+            return ""
+        if status == memory_mod.FROZEN:
+            return RESET_FROZEN
+        self._later(lambda: self._scrub_pending(person))
+        return RESET_RETRY
+
+    def _scrub_pending(self, person: int) -> str:
+        """存檔關著：把名單上這個人還沒刪成的段從檔裡刪掉（scrubber）。刪成的拿掉；回最差的狀態（OK／FROZEN／FAILED）。"""
+        scrub = getattr(self, "_scrub", None)
+        names = list(self._tomb.get(person, ()))
+        if scrub is None or not names:
+            return memory_mod.OK
+        worst = memory_mod.OK
+        try:
+            with self._mem_lock(person):
+                for name in names:
+                    status = scrub.forget(person, name)
+                    if status == memory_mod.OK:
+                        with self._mem_guard:
+                            self._tomb.get(person, set()).discard(name)
+                        memory_mod.drop_backups(scrub.folder, person)   # 舊版的升級前備份裡還有那段的字
+                    elif worst != memory_mod.FROZEN:
+                        worst = status
+        except Exception:
+            logging.exception("[AGENT] could not remove forgotten segments from the AI memory file")
+            worst = memory_mod.FAILED
+        with self._mem_guard:
+            if not self._tomb.get(person):
+                self._tomb.pop(person, None)
+        return worst
 
     def offer_fallback(self, api, chat_id: int, user, error, text: Optional[str], *, later=None) -> None:
         """備援的「先問我」（docs/adr/0046）：出按鈕卡（agent/fallback_card.py）。text＝這一輪還沒做任何事、
@@ -357,8 +651,9 @@ class AgentLoop:
             import secrets as _secrets
             token = _secrets.token_hex(8)
             self._card_results[token] = outcome.result
-            while len(self._card_results) > wake_mod.KEEP_RESULTS:
-                self._card_results.pop(next(iter(self._card_results)))
+            owner = memory_mod.person_of(self.memory_key(chat_id, user, thread))
+            self._card_owner[token] = owner
+            self._cap_cards(owner)                         # 每個人各自最多 KEEP_RESULTS 份（docs/adr/0049）
         self.remember(chat_id, wake_mod.NOTE_SAID, wake_mod.note_text(outcome, token), user, thread)
 
     def note_expired(self, payload: dict, user) -> None:
@@ -406,16 +701,22 @@ class AgentLoop:
         return out
 
     def reset(self, chat_id: int, user=None, thread=None) -> int:
-        """忘掉這一份記憶（/ai_reset、網頁「＋新對話」、徹底刪除、被擠掉的段）。回忘掉了幾則訊息。
+        return self.reset_with_note(chat_id, user, thread)[0]
+
+    def reset_with_note(self, chat_id: int, user=None, thread=None) -> Tuple[int, str]:
+        """reset，另外回一句給人看的話：存檔裡的那段沒刪成（較新版本的檔、寫不進去）時照實說；沒事＝""。
+        忘掉這一份記憶（/ai_reset、網頁「＋新對話」、徹底刪除、被擠掉的段）。回忘掉了幾則訊息。
         連同「最後寫入的時間」「連續叫醒幾次」、那份記憶裡的卡片結果一起拿掉：同一個鍵之後再用就是乾淨的起點。
         鎖：沒人拿著才拿掉（有一輪正拿著就留著；docs/adr/0054）。"""
         key = self.memory_key(chat_id, user, thread)
+        self._ensure(key)                                 # 存檔（docs/adr/0049）：檔裡的那一段也要忘掉
         self._touched.pop(key, None)
         self._wakes.pop(key, None)
         gone = self.history.pop(key, [])
         self._forget_card_results(gone)
         self._drop_lock(key)
-        return len(gone)
+        note = self._forget_saved(key, bool(gone))     # 當場寫：之後檔裡沒有那一段的字、也沒有它引用的卡片結果
+        return len(gone), note
 
     def _forget_card_results(self, messages: List[Message]) -> None:
         """忘掉的那份記憶裡的卡片結果記號（wake.mark）：對應的結果一起拿掉。記號一張卡一個，只在一份記憶裡。"""
@@ -424,6 +725,7 @@ class AgentLoop:
         for m in messages or ():
             for token in wake_mod.MARK_RE.findall(m.content or ""):
                 self._card_results.pop(token, None)
+                self._card_owner.pop(token, None)
 
     @contextmanager
     def _key_lock(self, key):
@@ -451,6 +753,7 @@ class AgentLoop:
 
     def latest_history(self, user_id: int) -> List[Message]:
         """這個人最近有動靜的那一份記憶（私訊或網頁的某一段對話）：常駐助理巡的時候看「他最近交代了什麼」用。"""
+        self._ensure(person=user_id if isinstance(user_id, int) and not isinstance(user_id, bool) else None)
         best, best_at = None, -1.0
         for key, at in list(self._touched.items()):
             mine = key == user_id or (isinstance(key, tuple) and key[0] == user_id)
@@ -596,9 +899,74 @@ class AgentLoop:
     def say(self, api, chat_id: int, text: str) -> str:
         """送出 AI 的回答；回實際送出的字（記進對話記憶的就是這個）。
         經呈現層（synox.present.deliver）：config presentation.enabled 關著（預設）＝原本的 api.send_message(chat_id, text)；
-        開著＝照通道畫成 Telegram HTML／Discord Markdown／網頁區塊，太長的切成幾則。記憶裡記的一律是 AI 原本的字。"""
+        開著＝照通道畫成 Telegram HTML／Discord Markdown／網頁區塊，太長的切成幾則。記憶裡記的一律是 AI 原本的字。
+        這一輪有送出匣（docs/adr/0050）＝登記成「答案」，輪結束、狀態卡收掉之後才送（字一樣）。"""
+        box = self._outbox()
+        if box is not None:
+            box.add(outbox_mod.ANSWER, lambda quiet: present.deliver(self.app, api, chat_id, text))
+            return text
         present.deliver(self.app, api, chat_id, text)
         return text
+
+    # ── 送出匣（docs/adr/0050；這一輪沒有送出匣＝下面每一個都跟以前一樣當場送）────────────────
+
+    def _outbox(self):
+        """這個執行緒正在跑的那一輪的送出匣；沒有（關著、通道撐不住、子輪、一輪以外）＝None。"""
+        ctx = getattr(getattr(self, "_ctx", None), "turn", None)   # 測試用 __new__ 建的 loop 沒有 _ctx：當作沒有
+        return getattr(ctx, "outbox", None) if ctx is not None else None
+
+    def _emit(self, api, chat_id: int, kind: str, text, reply_markup=None) -> None:
+        """一輪裡直接送的那幾則（額度、錯誤、步數用完、提醒…）：有送出匣＝登記成 kind（輪結束照順序送）；沒有＝當場
+        api.send_message（跟以前一字不差）。"""
+        box = self._outbox()
+        if box is not None:
+            box.add(kind, outbox_mod.sender(self.app, api, chat_id, text, reply_markup))
+            return
+        if reply_markup is not None:
+            api.send_message(chat_id, text, reply_markup=reply_markup)
+        else:
+            api.send_message(chat_id, text)
+
+    def _emit_call(self, kind: str, fn: Callable[[], None]) -> None:
+        """一整段送出（例如備援卡 offer_fallback）：有送出匣＝整段登記成 kind、輪結束才叫；沒有＝當場叫。"""
+        box = self._outbox()
+        if box is not None:
+            box.add(kind, lambda quiet: fn())
+            return
+        fn()
+
+    def _desk_kw(self) -> dict:
+        """loop 自己出的核准卡：有送出匣才多傳 outbox（卡的資料當場建好、只有送出延後）；沒有＝呼叫跟以前一字不差。"""
+        box = self._outbox()
+        return {"outbox": box} if box is not None else {}
+
+    def _ensure_card_hook(self) -> None:
+        with self._card_hook_lock:
+            if not self._card_hook:
+                self.add_hook(card_mod.StatusCardHook())
+                self._card_hook = True
+
+    def _card_for(self, ctx: TurnContext, api, chat_id: int, user, kind: str) -> None:
+        """開輪時決定這一輪有沒有狀態卡與送出匣（docs/adr/0050 §2）：開關開著、通道撐得住、私訊（聊天就是這個人）、
+        人話或叫醒的主輪、不是頻道 AI。其他＝都沒有（整輪跟以前一樣）。這裡出錯＝記 log、不開卡。"""
+        try:
+            if self.turn_kind == kernel.TURN_ROOM or kind not in (kernel.TURN_USER, kernel.TURN_WAKE):
+                return
+            if not card_mod.enabled(getattr(self, "agent", None)):
+                return
+            uid = int(getattr(user, "tg_id", 0) or 0)
+            if not uid or int(chat_id) != uid:
+                return
+            mode = card_mod.support(api)
+            if mode is None:
+                return
+            self._ensure_card_hook()
+            ctx.outbox = outbox_mod.TurnOutbox(ctx.turn_id)
+            ctx.card = card_mod.StatusCard(self.app, ctx, mode, end=card_mod.end_mode(self.agent),
+                                               stop_button=self.steering)
+        except Exception:
+            logging.exception("[AGENT] could not set up the status card (ignored)")
+            ctx.outbox = ctx.card = None
 
     def run_turn(self, api, chat_id: int, user, text: str, images=None, files=None, quote=None, *, seq=None,
                  lane: str = lanes_mod.LANE_USER, ticket=None, rerun: Optional[str] = None, resume=None) -> None:
@@ -649,7 +1017,7 @@ class AgentLoop:
                 return
             stop = self.out_of_budget(user)
             if stop:
-                api.send_message(chat_id, stop)
+                self._emit(api, chat_id, outbox_mod.ERROR, stop)
                 self._sent(kernel.SENT_ERROR)
                 ctx.finish(kernel.EXIT_BUDGET_BEFORE)
                 return
@@ -673,7 +1041,7 @@ class AgentLoop:
             return False
         logging.warning("[AGENT] chat %s: message looks like a forged SYNOX delimiter; not sent to the AI (%d chars)",
                         chat_id, len(text))
-        api.send_message(chat_id, FORGED_INPUT)
+        self._emit(api, chat_id, outbox_mod.ERROR, FORGED_INPUT)
         self._sent(kernel.SENT_ERROR)
         self._finish(kernel.EXIT_FORGED_INPUT)
         return True
@@ -730,6 +1098,7 @@ class AgentLoop:
         ctx = TurnContext(turn_id=turn_id, key=self.memory_key(chat_id, user), chat_id=chat_id,
                           user_id=int(getattr(user, "tg_id", 0) or 0), kind=kind, limits=TurnLimits(self.max_steps),
                           api=api, trace=trace)
+        self._card_for(ctx, api, chat_id, user, kind)    # 狀態卡＋送出匣（docs/adr/0050）：關著＝都是 None
         ctx.restore = getattr(self._ctx, "turn", None)   # 可重入：收尾時還原開輪前這個執行緒上的那一輪
         if ctx.restore is None:                          # 這個執行緒上一輪留下的證據帳本與回執不帶進這一輪（提早結束的輪
             self._ctx.ledger, self._ctx.receipts, self._ctx.outcome = [], [], ""   # last_ledger() 才不會拿到上一輪的）
@@ -739,7 +1108,8 @@ class AgentLoop:
 
     def _close_turn(self, ctx: TurnContext, user=None) -> None:
         """一定跑（finally）。順序固定：沒有出口＝crash → 收件匣關上、剩下的插話排成下一輪（docs/adr/0051 §6）
-        → 每個 hook 的 on_turn_end → 送出匣（ADR 0050；這一批沒有）→ 追蹤寫 turn.end → 從登記表拿掉、還原開輪前的那一輪。
+        → 每個 hook 的 on_turn_end（狀態卡在這裡收掉）→ 送出匣照順序送（ADR 0050；沒有＝不做）→ 記憶存檔（ADR 0049；沒接上＝不做）→ 追蹤寫 turn.end
+        → 從登記表拿掉、還原開輪前的那一輪。
         不吞 body 的例外（呼叫端照舊往外丟）。"""
         try:
             if not ctx.exit:
@@ -763,6 +1133,7 @@ class AgentLoop:
                     flush()
                 except Exception:
                     logging.exception("[AGENT] turn outbox flush failed (ignored)")
+            self._flush_turn(ctx)                         # 記憶存檔（docs/adr/0049）：這一輪的人記憶改了就寫；不往外丟
             try:
                 ctx.trace.end(ctx)
             except Exception:
@@ -805,7 +1176,11 @@ class AgentLoop:
         labels = list(ctx.dropped) + [lanes_mod.label_of(t) for t in rest]
         text = stop_mod.LATE_DONE.format(done=stop_mod.done_text(self.app, ctx.ledger_view())) + \
             stop_mod.dropped_line(labels)
-        if ctx.stop_ack or labels:
+        card = ctx.card
+        if ctx.outbox is not None and not ctx.stop_ack and card is not None and card.stop_shown:
+            # 狀態卡（docs/adr/0050）：「⏹ 收到」寫在卡上、卡收尾就刪了——補一則不響的，排在答案後面（沒卡時是改那一則，也不多響）
+            ctx.outbox.add(outbox_mod.NOTE, outbox_mod.sender(self.app, ctx.api, chat_id, text))
+        elif ctx.stop_ack or labels:
             stop_mod.deliver(ctx.api, ctx, text)
         logging.info("[AGENT] chat %s: stop arrived after turn %s had finished (%d cancelled)", chat_id, ctx.turn_id,
                      len(labels))
@@ -980,8 +1355,8 @@ class AgentLoop:
         except Exception as e:
             plain_errors = self.opt("plain_errors") and not isinstance(e, LLMError)
             logging.warning("[AGENT] chat %s: vision model failed: %s", chat_id, type(e).__name__, exc_info=plain_errors)
-            api.send_message(chat_id, VISION_CRASH if plain_errors else
-                             f"⚠️ 看圖模型沒有回應：{e if isinstance(e, LLMError) else type(e).__name__}")
+            self._emit(api, chat_id, outbox_mod.ERROR, VISION_CRASH if plain_errors else
+                       f"⚠️ 看圖模型沒有回應：{e if isinstance(e, LLMError) else type(e).__name__}")
             return None
         self._record(user, usage)
         return vision.DESCRIBE_HEAD + "\n" + delimit.wrap(text, nonce)
@@ -1182,7 +1557,7 @@ class AgentLoop:
                                      source=state.get("source", "config"), **state["stats"])
         if note:
             try:
-                api.send_message(chat_id, note)              # 另一則、不進對話記憶：截斷不靜默
+                self._emit(api, chat_id, outbox_mod.NOTE, note)   # 另一則、不進對話記憶：截斷不靜默（送出匣：不響、排最後）
                 self._sent(kernel.SENT_NOTE)
             except Exception:
                 logging.exception("[AGENT] could not send the context-budget note")
@@ -1232,6 +1607,7 @@ class AgentLoop:
         finally:
             if detached:
                 self._ctx.turn = None
+                self._flush_turn(ctx)                     # 沒有 _close_turn 的輪：記憶存檔在這裡收（docs/adr/0049）
 
     def _prepare(self, api, chat_id: int, user, text: str, *, images=(), shown: Optional[str] = None,
                  route: str = vision.NATIVE, seed=(), wake: bool = False, files=(), quote=None):
@@ -1247,6 +1623,8 @@ class AgentLoop:
         commands = [t for t in tools if t.name != skills_mod.SKILL_READ]
         if commands:                                 # 做不到的出口（docs/adr/0011）：有指令工具才給，沒有工具的對話照舊
             tools.append(tools_mod.cannot_do_spec())
+        if commands and delegate_mod.offer(self, self._turn_ctx(), 0):   # 子 agent 派工（docs/adr/0052；關著＝不加）
+            tools.append(tools_mod.delegate_spec(delegate_mod.offerable(self, tools)))
         native = bool(self.adapter.supports_tools)
         nonce = delimit.new_nonce()                 # 這一輪的分隔符（第 5 關）
         if callable(asked):                          # 〔▶ 接著做〕（docs/adr/0053）：做過的要包在這一輪的分隔符裡
@@ -1291,6 +1669,7 @@ class AgentLoop:
                 prompt_mod.status(unavailable, [vision.PROMPT_NOTE] if had_images else []),
                 self.turn_layer(offered, nonce))
 
+        self._ensure(self.memory_key(chat_id, user))     # 存檔（docs/adr/0049）：第一次碰到這個人才讀檔
         history = self.history.get(self.memory_key(chat_id, user), [])   # 只讀：不替忘掉的段重建空項目
         messages = [Message(SYSTEM, build_prompt(tools))] + \
             self._expand(history, nonce) + [Message(USER, asked, images=images)]
@@ -1319,7 +1698,7 @@ class AgentLoop:
         ctx = self._turn_ctx()
         stop = self.out_of_budget(user) if (st.step or st.retries) else ""
         if stop:
-            api.send_message(chat_id, stop)
+            self._emit(api, chat_id, outbox_mod.ERROR, stop)
             self.remember(chat_id, st.text, "（額度用完，沒做完）", user)
             self._sent(kernel.SENT_ERROR)
             self._finish(kernel.EXIT_BUDGET_MID)
@@ -1346,12 +1725,14 @@ class AgentLoop:
                 later = None                                 # 卡上的〔⏰ 恢復後自動重跑〕（docs/adr/0053 §8）：開著、可以整句重送才有
                 if self.deferred and fresh and ctx is not None and not ctx.rerun:
                     later = deferred_mod.later_for(self, api, chat_id, user, ctx, st, e)
-                self.offer_fallback(api, chat_id, user, e, st.text if fresh else None, later=later)
+                resend = st.text if fresh else None          # 送出匣（docs/adr/0050）：整段在輪結束才叫，卡的期限從送出時算
+                self._emit_call(outbox_mod.ERROR,
+                                lambda error=e: self.offer_fallback(api, chat_id, user, error, resend, later=later))
                 self._finish(kernel.EXIT_FALLBACK_ASK)
                 return _STOP
             if self.deferred and deferred_mod.on_llm_error(self, api, chat_id, user, ctx, st, e):
                 return _STOP                                 # 排起來了（或重跑又失敗的卡）：已送、出口已標（docs/adr/0053 §5）
-            api.send_message(chat_id, f"⚠️ AI 沒有回應：{e}")
+            self._emit(api, chat_id, outbox_mod.ERROR, f"⚠️ AI 沒有回應：{e}")
             self._sent(kernel.SENT_ERROR)
             self._finish(kernel.EXIT_LLM_ERROR)
             return _STOP
@@ -1360,7 +1741,7 @@ class AgentLoop:
                 self._stopped(api, chat_id, user, st.text, st.ledger)
                 return _STOP
             logging.exception("[AGENT] adapter failed")
-            api.send_message(chat_id, self._crash_text(e))
+            self._emit(api, chat_id, outbox_mod.ERROR, self._crash_text(e))
             self._sent(kernel.SENT_ERROR)
             self._finish(kernel.EXIT_ADAPTER_CRASH, type(e).__name__)
             return _STOP
@@ -1463,7 +1844,7 @@ class AgentLoop:
             code = kernel.EXIT_ANSWERED
         self._sent(kernel.SENT_ANSWER)
         if st.warned:                    # 本地模型的提醒（例如提示很可能被截斷）：另一則、不進對話記憶，不靜默
-            api.send_message(chat_id, "⚠️ AI 來源的提醒：" + st.warned[0])
+            self._emit(api, chat_id, outbox_mod.NOTE, "⚠️ AI 來源的提醒：" + st.warned[0])
             self._sent(kernel.SENT_NOTE)
         self._finish(code, verdict.reason if code != kernel.EXIT_ANSWERED else "")
         return _STOP
@@ -1477,12 +1858,16 @@ class AgentLoop:
         """執行這一步的工具呼叫：做不到（E14）、核准卡（E15）、連續失敗（E16）；結果包分隔符回餵；清單外的工具退回全集。
         回 _STOP（這一輪結束）或 None（下一步）。"""
         ctx = self._turn_ctx()
+        sub = self._sub_of(ctx)                            # 子輪（docs/adr/0052）：出口不送東西給人、不寫記憶，結果記在 sub
         st.messages.append(Message(ASSISTANT, said if st.native else raw, tool_calls=calls if st.native else []))
-        keep = self.opt("keep_text")
+        keep = self.opt("keep_text") and sub is None
         st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
+                if sub is not None:
+                    self._sub_cancelled(ctx)
+                    return _STOP
                 self._stopped(api, chat_id, user, st.text, st.ledger)
                 return _STOP
             if self._steer_waiting(ctx):                   # 使用者補充了話：這一步還沒開始的呼叫都先跳過（正在跑的不打斷）
@@ -1495,25 +1880,38 @@ class AgentLoop:
                 ctx.tool_calls += 1
             self._hooks("before_tool", ctx, call, st.step + 1)
             if call.name == tools_mod.CANNOT_DO:
+                if sub is not None:                        # 子輪做不到：不送，原因交回父輪
+                    sub.status, sub.text = delegate_mod.CANNOT, self._cannot_do_reason(call, user)
+                    self._finish(kernel.EXIT_CANNOT_DO)
+                    return _STOP
                 lead = self._with_lead(chat_id, st, st.ledger) if keep else ""
                 self.cannot_do(api, chat_id, user, st.text, call, lead=lead)
                 self._sent(kernel.SENT_ANSWER)
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
-            self._ctx.receipts = []
-            self._ctx.outcome = ""
-            began = time.monotonic()
-            self._phase(ctx, "tool")
-            self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
-            try:
-                result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
-            finally:
-                self._ctx.speak = None
-                self._phase(ctx, "idle")
-            receipts = getattr(self._ctx, "receipts", None)
-            st.ledger.append(self._evidence(call, ok, carded, result, receipts))
-            if ctx is not None:
-                self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
+            if call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
+                result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
+            else:
+                self._ctx.receipts = []
+                self._ctx.outcome = ""
+                began = time.monotonic()
+                self._phase(ctx, "tool")
+                self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
+                try:
+                    if sub is not None and call.name not in sub.allowed:   # 子輪只叫得到給它的（只能收窄；給的仍經 decide）
+                        self._outcome("denied")
+                        result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
+                    else:
+                        result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
+                finally:
+                    self._ctx.speak = None
+                    self._phase(ctx, "idle")
+                if carded and sub is not None:             # 子輪永遠不出卡（_card_or_run 已經攔了；這裡是最後一道）
+                    result, carded, ok = self._held(sub, call.name)
+                receipts = getattr(self._ctx, "receipts", None)
+                st.ledger.append(self._evidence(call, ok, carded, result, receipts))
+                if ctx is not None:
+                    self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
             if carded:
                 if keep and not st.spoken:                 # 工具自己畫的卡沒先叫 announce_card：字補在卡後面（不丟）
                     self._speak_before_card(api, chat_id, st, call)
@@ -1530,7 +1928,11 @@ class AgentLoop:
                 st.last_fail = key
             if st.fail_count >= 3:                         # 同一個呼叫連續失敗 3 次：結束這一輪（docs/adr/0012）
                 logging.warning("[AGENT] chat %s: %s failed 3 times in a row, stopping the turn", chat_id, call.name)
-                api.send_message(chat_id, REPEAT_STOP)
+                if sub is not None:                        # 子輪：不送，交回父輪
+                    sub.status, sub.text = delegate_mod.FAILED, REPEAT_MEMORY
+                    self._finish(kernel.EXIT_REPEAT_FAIL)
+                    return _STOP
+                self._emit(api, chat_id, outbox_mod.ERROR, REPEAT_STOP)
                 self.remember(chat_id, st.text, REPEAT_MEMORY, user)
                 self._sent(kernel.SENT_ERROR)
                 self._finish(kernel.EXIT_REPEAT_FAIL)
@@ -1647,8 +2049,10 @@ class AgentLoop:
 
     @staticmethod
     def _phase(ctx: Optional[TurnContext], phase: str) -> None:
-        if ctx is not None:
+        """子輪（docs/adr/0052）的 phase 一路同步到根輪：強制停看的是根輪（正在等模型還是正在跑工具）。主輪 up＝None，照舊。"""
+        while ctx is not None:
             ctx.phase = phase
+            ctx = ctx.up
 
     def _outcome_of(self, carded: bool, ok: bool) -> str:
         """after_tool 的 outcome（docs/adr/0048 §4）：出卡優先；否則 _call_tool 留下的字；都沒有就看 ok。"""
@@ -1696,18 +2100,26 @@ class AgentLoop:
     def cannot_do(self, api, chat_id: int, user, text: str, call: ToolCall, *, lead: str = "") -> None:
         """AI 呼叫 system__cannot_do(reason)：不是指令樹的節點、不經 ai_decision，也**什麼都不做**——這一輪結束，
         送「做不到：{reason}」（reason 遮掉 secret 與 token 樣式、最多 200 字），記進對話記憶。"""
-        from synox.agent.room import stored_secrets
-        from synox.packs.mcp import redact
-        reason = " ".join(str((call.args or {}).get("reason") or "").split())
-        try:
-            reason = kit.mask_tokens(redact(reason, stored_secrets(self.app, user)))
-        except Exception:
-            reason = kit.mask_tokens(reason)
-        if len(reason) > CANNOT_DO_MAX:
-            reason = reason[:CANNOT_DO_MAX] + "…"
+        reason = self._cannot_do_reason(call, user)
         logging.info("[AGENT] chat %s: AI said it cannot do this (reason %d chars)", chat_id, len(reason))
         answer = self.say(api, chat_id, said_mod.merge([lead] if lead else [], f"做不到：{reason or '（AI 沒有說原因）'}"))
         self.remember(chat_id, text, answer, user)
+
+    def _cannot_do_reason(self, call: ToolCall, user) -> str:
+        """system__cannot_do 的原因：壓成一行、遮掉 secret 與 token 樣式、最多 CANNOT_DO_MAX 字（子輪交回父輪也用這一份）。"""
+        return self._masked(" ".join(str((call.args or {}).get("reason") or "").split()), user, CANNOT_DO_MAX)
+
+    def _masked(self, text: str, user, limit: int = 0) -> str:
+        """遮掉已存的 secret 與 token 樣式（跟頻道 AI 同一份：room.stored_secrets＋mcp.redact＋kit.mask_tokens）；limit＞0 再截斷。"""
+        from synox.agent.room import stored_secrets
+        from synox.packs.mcp import redact
+        try:
+            text = kit.mask_tokens(redact(text, stored_secrets(self.app, user)))
+        except Exception:
+            text = kit.mask_tokens(text)
+        if limit and len(text) > limit:
+            text = text[:limit] + "…"
+        return text
 
     def _out_of_steps(self, api, chat_id: int, user, text: str, messages, stop_words, ledger, guard: bool,
                       promise: bool = False) -> None:
@@ -1746,7 +2158,7 @@ class AgentLoop:
             self._stopped(api, chat_id, user, text, ledger)
             return
         if not summary:
-            api.send_message(chat_id, fallback)
+            self._emit(api, chat_id, outbox_mod.ANSWER, fallback)
             self.remember(chat_id, text, "（步數用完，沒做完）", user)
             self._sent(kernel.SENT_NOTE)
             self._finish(kernel.EXIT_OUT_OF_STEPS, "fallback")
@@ -1766,6 +2178,230 @@ class AgentLoop:
         self.remember(chat_id, text, "（步數用完，沒做完）" + summary, user)
         self._sent(kernel.SENT_ANSWER)
         self._finish(kernel.EXIT_OUT_OF_STEPS, "summary")
+
+    # ── 子 agent 派工（docs/adr/0052，agent/delegate.py；agent.subagents 關＝這一段一個都不會被叫）────────────
+
+    @staticmethod
+    def _sub_of(ctx: Optional[TurnContext]):
+        """這一輪是子輪就回它的 SubRun（出口記在這裡、不送東西給人）；主輪＝None。"""
+        if ctx is not None and ctx.kind == kernel.TURN_SUB and ctx.sub is not None:
+            return ctx.sub
+        return None
+
+    def _held(self, sub, what: str) -> Tuple[str, bool, bool]:
+        """子輪攔下一個要確認的動作（沒有做）：記進 needs_confirm，回一般的失敗結果給子輪的模型（它可以換做法或回報）。"""
+        sub.needs_confirm.append(str(what or ""))
+        self._outcome("held")
+        return delegate_mod.HELD.format(command=what), False, False
+
+    def _sub_cancelled(self, ctx: TurnContext) -> None:
+        """子輪在檢查點發現叫停（取消沿樹往下，0051 的 cancel.link）：不送字；父輪回來之後在自己的檢查點停。"""
+        ctx.sub.status, ctx.sub.text = delegate_mod.CANCELLED, ""
+        ctx.finish(kernel.EXIT_FORCED if ctx.cancel.forced else kernel.EXIT_CANCELLED)
+
+    def _run_delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall,
+                      ctx: Optional[TurnContext]) -> Tuple[str, bool, bool]:
+        """_run_calls 裡的派工分支：跑子輪、記派工本身的證據（effect=read，不能背書寫入）、after_tool、
+        派滿了或到上限就從之後的工具清單拿掉。回 (結果, False, ok)：之後照一般工具結果包分隔符、算連續失敗。"""
+        began = time.monotonic()
+        result, ok = self._delegate(api, chat_id, user, st, call)
+        st.ledger.append(claims_mod.Evidence(tools_mod.DELEGATE, "read", bool(ok), False, {}, (result or "")[:200], []))
+        if ctx is not None:
+            self._after_tool(ctx, st, call, ok, False, result, None, began, outcome="ok" if ok else "fail")
+        if (any(t.name == tools_mod.DELEGATE for t in st.full_tools)
+                and not delegate_mod.offer(self, ctx, st.step + 1)):      # 下一步起不再給（不靠提示）
+            st.tools = [t for t in st.tools if t.name != tools_mod.DELEGATE]
+            st.full_tools = [t for t in st.full_tools if t.name != tools_mod.DELEGATE]
+            if not st.native:                              # 文字協定的工具清單寫在系統提示裡
+                st.messages[0] = Message(SYSTEM, st.build_prompt(st.tools))
+        return result, False, ok
+
+    def _delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall) -> Tuple[str, bool]:
+        """一次派工（ADR 0052 §2）：offer → check_args → narrow → 從父輪剩下的切預算 → 子輪（同一條執行緒、循序）
+        → 步數算回父輪、證據併回父輪帳本 → (result_text, 完成?)。超過次數或深度、參數不對＝一句話交回 AI，不丟例外。"""
+        ctx = self._turn_ctx()
+        sub = self._sub_of(ctx)
+        if (not delegate_mod.offer(self, ctx, st.step)     # 文字裡救回來的、或用完了還叫：不執行
+                or (sub is not None and tools_mod.DELEGATE not in sub.allowed)):   # 父輪沒給這個子輪派工工具
+            return delegate_mod.CANNOT_NOW, False
+        args = call.args if isinstance(call.args, dict) else {}
+        problem = delegate_mod.check_args(call.args)
+        if problem:
+            return problem, False
+        ctx.delegations += 1
+        tools, allow, held = delegate_mod.narrow(self, user, chat_id, st.full_tools, args.get("tools"))
+        remaining = ctx.limits.steps - st.step
+        usage = ctx.usage or {}
+        used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
+        limits = ctx.limits.slice(steps=min(delegate_mod.wanted_steps(args, self.agent), remaining - 1),
+                                  seconds=delegate_mod.sub_seconds(self.agent),
+                                  used_steps=st.step, used_tokens=used_tokens, elapsed=ctx.elapsed)
+        child = ctx.child(limits=limits)
+        logging.info("[AGENT] chat %s step %d: handing a sub-task to a helper (depth %d, %d tool(s), up to %d step(s))",
+                     chat_id, st.step + 1, child.depth, len(tools), max(0, limits.steps))
+        outcome = self._sub_turn(api, chat_id, user, child, args["task"].strip(), tools, allow, held, st)
+        st.step += outcome.steps                           # 子輪用掉的步數算回父輪（整棵樹一個上限）
+        if sub is not None:                                # 父輪自己也是子輪：往上報的步數也要算進去
+            sub.nested += outcome.steps
+        delegate_mod.merge_evidence(st.ledger, outcome)
+        if outcome.touched_omit:                           # 子輪碰過「內容不寫」的工具：父輪這一行結果也不寫進追蹤
+            ctx.trace.touch_omit()
+        logging.info("[AGENT] chat %s: helper finished (%s, %d step(s), %d action(s))", chat_id, outcome.status,
+                     outcome.steps, len(outcome.ledger))
+        return delegate_mod.result_text(outcome), outcome.status == delegate_mod.DONE
+
+    def _sub_turn(self, api, chat_id: int, user, child: TurnContext, task: str, tools, allow: bool, held,
+                  parent: TurnState) -> "delegate_mod.SubOutcome":
+        """子輪本身（ADR 0052 §4）：開（只登記 turn id）→ 準備 → 同一套步驟 → 收（hook、追蹤、登記表、換回父輪的執行緒狀態）。
+        子輪裡的例外不往外丟（父輪拿到 status=failed）。"""
+        run = child.sub = delegate_mod.SubRun()
+        saved = self._open_sub(child)
+        st = None
+        try:
+            st = self._sub_prepare(api, user, child, task, tools, allow, held, parent)
+            self._hooks("on_turn_start", child, st.start)
+            self._sub_body(api, chat_id, user, child, st)
+        except Exception as e:
+            logging.exception("[AGENT] chat %s: sub-agent turn failed", chat_id)
+            self._turn_error(child, "body", e)
+            run.status, run.text = delegate_mod.FAILED, llm_kinds.label_of("unknown")
+        finally:
+            self._close_sub(child, saved)
+        ledger = list(st.ledger) if st is not None else []
+        known = set(run.allowed) | {e.tool for e in ledger if tools_mod.node_for(self.app.registry, e.tool) is not None}
+        return delegate_mod.SubOutcome(status=run.status or delegate_mod.FAILED, text=run.text, steps=run.used,
+                                       ledger=ledger, known=frozenset(known),
+                                       needs_confirm=list(run.needs_confirm), turn_id=child.turn_id,
+                                       touched_omit=bool(getattr(child.trace, "touched_omit", False)))
+
+    _SUB_SAVED = ("turn", "ledger", "receipts", "outcome", "budget", "speak")
+
+    def _open_sub(self, child: TurnContext) -> dict:
+        """子輪期間這條執行緒上的 turn／帳本／回執／context 預算換成子輪的（同一條執行緒，所以先存起來、收的時候放回去）。
+        context 預算：同一個上限、同一份統計（截了什麼一起算進父輪最後的提醒），起點換成子輪的任務那一則。"""
+        saved = {k: getattr(self._ctx, k, None) for k in self._SUB_SAVED}
+        child.restore = saved["turn"]
+        budget = saved["budget"]
+        self._ctx.budget = dict(budget, start=None, soul="") if isinstance(budget, dict) else None
+        self._ctx.ledger, self._ctx.receipts, self._ctx.outcome, self._ctx.speak = [], [], "", None
+        kernel.turns_of(self.app).begin(child)            # 子輪只登記 turn id（不佔對話鍵）
+        self._ctx.turn = child
+        return saved
+
+    def _close_sub(self, child: TurnContext, saved: dict) -> None:
+        try:
+            self._close_turn(child)                        # 沒有出口＝crash → on_turn_end → 追蹤 turn.end → 登記表拿掉、換回父輪
+        finally:
+            for k in self._SUB_SAVED:
+                setattr(self._ctx, k, saved.get(k))
+
+    def _sub_prepare(self, api, user, child: TurnContext, task: str, tools, allow: bool, held,
+                     parent: TurnState) -> TurnState:
+        """子輪的 messages：子輪的系統提示（沒有 soul、自訂指令名稱、對話記憶）＋一則任務說明（不包分隔符：是父輪的指令）。
+        工具：narrow 的結果；這一層還能派就再給派工工具；本地／弱來源照樣挑工具（docs/adr/0014）。"""
+        skills = parent.skills if any(t.name == skills_mod.SKILL_READ for t in tools) else []
+        native = parent.native
+        nonce = delimit.new_nonce()                       # 子輪自己的分隔符：它的工具結果包這個
+        offered = list(tools)
+        commands = [t for t in offered if t.name not in (skills_mod.SKILL_READ, tools_mod.CANNOT_DO)]
+        if allow and commands and delegate_mod.offer(self, child, 0):
+            offered.append(tools_mod.delegate_spec(delegate_mod.offerable(self, offered)))
+        picked = self.pick_tools(offered, task)
+        child.sub.allowed = frozenset([t.name for t in offered] + list(held or ()))
+        tail = self.tail_on()
+
+        def build_prompt(given) -> str:
+            return prompt_mod.join(self.system_prompt(skills, given, native, user, nonce), prompt_mod.sub_rules(),
+                                   prompt_mod.turn_rules(given, nonce, repeat=tail))
+
+        asked = delegate_mod.SUB_HEAD + task
+        messages = [Message(SYSTEM, build_prompt(picked)), Message(USER, asked)]
+        if isinstance(getattr(self._ctx, "budget", None), dict):
+            self._ctx.budget["start"] = 1
+        ledger: List[claims_mod.Evidence] = []
+        self._ctx.ledger = ledger
+        child.nonce = nonce
+        child.ledger_view = lambda: list(ledger)
+        return TurnState(
+            text=task, asked=asked, shown=None, skills=skills, tools=picked, full_tools=offered, commands=commands,
+            native=native, nonce=nonce, tail=tail, had_images=False, wake=False, files=[], quote=None,
+            messages=messages, build_prompt=build_prompt, guard=False, promise=False, max_retries=0,
+            stop_words=self.stop_words(native), ledger=ledger, warned=[], typing=getattr(api, "typing", None),
+            start=StartInfo(tools=len(picked), tools_all=len(offered), history=0, images=0, files=0, quote=False,
+                            native=native, chars=len(asked), model=str(getattr(self.adapter, "name", "") or ""),
+                            prompt=task))
+
+    def _sub_body(self, api, chat_id: int, user, child: TurnContext, st: TurnState) -> None:
+        """子輪的步驟：同一套 _parse_reply、_run_calls（出口由 ctx.kind 分流）；沒有閘門、不 say、不寫記憶。
+        步數用完不叫總結：sub_limit，交回最後一次的話。"""
+        run = child.sub
+        while st.step < child.limits.steps:                # SPENT（-1）＝一步都沒有
+            reply = self._sub_step(api, chat_id, user, child, st)
+            if reply is _STOP:
+                return
+            calls, said, raw = self._parse_reply(st, reply)
+            if (said or "").strip():
+                run.last_said = said.strip()
+            if not calls:                                  # 回答：不跑閘門（父輪的閘門看併回去的帳本）、不送、不記
+                run.status, run.text = delegate_mod.DONE, self._masked(said.strip(), user)
+                child.trace.note_reply(run.text)
+                child.finish(kernel.EXIT_ANSWERED)
+                return
+            if self._run_calls(api, chat_id, user, st, calls, said, raw) is _STOP:
+                return
+            st.step += 1
+        run.status, run.text = delegate_mod.SUB_LIMIT, self._masked(run.last_said, user)
+        child.finish(kernel.EXIT_SUB_LIMIT, "steps")
+
+    def _sub_step(self, api, chat_id: int, user, child: TurnContext, st: TurnState):
+        """子輪的一次「叫模型」：額度、before_model、叫停、秒數／token 上限、_chat；出錯不送任何東西給人、不出備援卡、
+        不排延後（docs/adr/0053 只排人話主輪）。回 Reply，或 _STOP。"""
+        run = child.sub
+        if self.out_of_budget(user):                       # 額度用完：子輪停，父輪下一步的額度檢查走 E06
+            run.status, run.text = delegate_mod.BUDGET, ""
+            child.finish(kernel.EXIT_BUDGET_MID)
+            return _STOP
+        child.steps_used, child.retries = st.step + 1, 0
+        self._hooks("before_model", child, st.messages, "step")
+        if self._stop_now(child):
+            self._sub_cancelled(child)
+            return _STOP
+        usage = child.usage or {}
+        tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
+        over = ("seconds" if TurnLimits.over(child.limits.seconds, child.elapsed) else
+                "tokens" if TurnLimits.over(child.limits.tokens, tokens) else "")
+        if over:
+            run.status, run.text = delegate_mod.SUB_LIMIT, self._masked(run.last_said, user)
+            child.finish(kernel.EXIT_SUB_LIMIT, over)
+            return _STOP
+        if callable(st.typing):
+            st.typing(chat_id)
+        began = time.monotonic()
+        self._phase(child, "model")
+        run.calls += 1
+        try:
+            reply = self._chat(st.messages, st.tools if st.native else (), st.stop_words)
+        except Exception as e:
+            if self._stop_now(child):                      # 叫停之後的錯誤（含強制停殺掉的）：走停
+                self._sub_cancelled(child)
+                return _STOP
+            if isinstance(e, LLMError):
+                logging.warning("[AGENT] chat %s: helper's model call failed (%s)", chat_id,
+                                llm_kinds.kind_of(e) or "unknown")
+            else:
+                logging.exception("[AGENT] helper's adapter failed")
+            run.status, run.text = delegate_mod.FAILED, llm_kinds.label_of(llm_kinds.kind_of(e) or "unknown")
+            child.finish(kernel.EXIT_LLM_ERROR if isinstance(e, LLMError) else kernel.EXIT_ADAPTER_CRASH,
+                         "" if isinstance(e, LLMError) else type(e).__name__)
+            return _STOP
+        finally:
+            self._phase(child, "idle")
+        self._record(user, reply.usage)
+        self._after_model(child, reply, st.step + 1, 0, began, "step")
+        if self._stop_now(child):
+            self._sub_cancelled(child)
+            return _STOP
+        return reply
 
     def call_tool(self, api, chat_id: int, user, call: ToolCall, skills) -> Tuple[str, bool, bool]:
         """回 (給 AI 看的結果, 是否送了核准卡, ok)。ok＝真的執行成功或走到確認卡；第 4 關拒絕、失敗信封、不認得的工具、
@@ -1830,7 +2466,7 @@ class AgentLoop:
                 return "缺必填參數：" + "、".join(f"{f.name}（{f.ask}）" for f in missing) + "。先問使用者。", False, False
         return self._card_or_run(
             api, chat_id, user, node, call, card=needs_card(node, argv) or gate4.wants_confirm(self.app, node),
-            request=lambda: self.desk.request(api, chat_id, user, node, argv, waker=self),
+            request=lambda: self.desk.request(api, chat_id, user, node, argv, waker=self, **self._desk_kw()),
             execute=lambda capture: node.fn(capture, chat_id, user, argv))
 
     def _card_or_run(self, api, chat_id: int, user, node: Node, call: ToolCall, *, card: bool,
@@ -1838,14 +2474,25 @@ class AgentLoop:
         """過了第 4 關之後的最後一段（_call_tool 與 call_schema_tool 共用）：要卡＝request() 送核准卡（沒有卡桌＝不執行）；
         否則用 CaptureApi 執行 execute(capture)，丟例外記進隔離清單、回 AI 一行 FAIL，成功交給 tool_result。"""
         speak = getattr(self._ctx, "speak", None)        # 先說話再出卡（docs/adr/0054；agent.keep_text 關＝None）
+        sub = self._sub_of(self._turn_ctx())             # 子輪（docs/adr/0052）：不出卡、不送東西給人
         if card:
+            if sub is not None:                          # 要卡的動作子輪不做：交回父輪（不叫 desk.request）
+                return self._held(sub, node.command)
             if self.desk is None:
                 return NO_DESK, False, False
             if callable(speak):
                 speak()
             request()
             return "", True, True
-        capture = CaptureApi(api, chat_id, waker=self)
+        box = self._outbox() if sub is None else None
+        if sub is not None:
+            capture = delegate_mod.SubCaptureApi(api, chat_id)
+        elif box is not None:                            # 送出匣（docs/adr/0050）：cli／mcp 的面板與宣告過的卡延後到輪結束
+            pack = self._pack(node)
+            capture = CaptureApi(api, chat_id, waker=self, outbox=box,
+                                 panels=pack is not None and pack.manifest.kind in ("cli", "mcp"))
+        else:
+            capture = CaptureApi(api, chat_id, waker=self)
         capture.before_card = speak                      # 工具執行中要確認（needs_confirm）：卡送出之前先說
         try:
             execute(capture)
@@ -1853,6 +2500,9 @@ class AgentLoop:
             logging.exception("[AGENT] tool %s failed", call.name)
             capture.close()
             return self.tool_failed(capture, node, user, e), False, False
+        if sub is not None and (capture.carded or capture.wanted_card):   # 執行中才要確認：卡被攔下了，這個動作沒有做
+            capture.close()
+            return self._held(sub, node.command)
         return self.tool_result(capture, node, user)
 
     def tool_failed(self, capture: CaptureApi, node: Node, user, error: Exception) -> str:
@@ -1917,7 +2567,8 @@ class AgentLoop:
         def request() -> None:
             lines = mcp_schema.describe(gate4.schema_of(self.app, node), args)
             self.desk.request(api, chat_id, user, node, [], lines=lines,
-                              run=lambda api2, chat2, clicker: runner(api2, chat2, clicker, args), waker=self)
+                              run=lambda api2, chat2, clicker: runner(api2, chat2, clicker, args), waker=self,
+                              **self._desk_kw())
         return self._card_or_run(api, chat_id, user, node, call,
                                  card=needs_card(node, []) or gate4.wants_confirm(self.app, node), request=request,
                                  execute=lambda capture: runner(capture, chat_id, user, args))

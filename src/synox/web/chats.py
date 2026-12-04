@@ -22,6 +22,8 @@
   伺服器拿去把 AI 對那段的記憶一起忘掉（agent/loop.py reset）。
 - message id 在這個人的所有對話裡唯一（按鈕送回來時用它找回那則訊息）。
 - rev：每次新增或改一則訊息就 +1，那則訊息記下新的 rev；網頁每 2 秒問「rev 比 N 新的有哪些」（events）。
+- 拿掉（edit(hidden=True)，AI 的狀態卡收卡用，docs/adr/0050）：那一則直接從紀錄刪掉、不留「已刪除」；開著的網頁從 events
+  收到 {"id", "rev", "hidden": true} 把泡泡拿掉（這份清單只在記憶體；檔案格式不變）。
 - 記憶體快取一份，寫入時同步存檔（每 2 秒的輪詢不用每次解密）。
 """
 
@@ -36,6 +38,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from isdtelekit.core import jsonstore
 
 KEEP = 50
+HIDDEN_KEEP = 100                  # 拿掉的訊息（hidden）記最近幾筆給開著的網頁收
 EXCERPT_MAX = 120                  # reply_to 存的那一小段（畫面上的引用）
 MAX_CHATS = 30
 TOOLS_CHAT = "tools"
@@ -73,6 +76,7 @@ class ChatStore:
         self._cache: Dict[int, dict] = {}
         self.media = None                  # chatmedia.ChatMedia（伺服器設）：訊息不見了，圖一起刪
         self.on_drop: Optional[Callable[[int, str], None]] = None   # 一段對話整段不見了（被擠掉、徹底刪除）：(tg_id, 段)
+        self._hidden: Dict[int, List[Tuple[str, int, int]]] = {}   # 拿掉的訊息（段, id, rev）：給開著的網頁收（只在記憶體）
 
     def _dropped(self, tg_id: int, chat_id: str) -> None:
         """整段對話沒了：通知伺服器（AI 對那段的記憶一起忘掉，web/server.py）。通知出錯不影響刪除本身。"""
@@ -277,13 +281,25 @@ class ChatStore:
             return dict(msg)
 
     def edit(self, tg_id: int, message_id: int, text: Optional[str] = None, buttons=_KEEP_BUTTONS,
-             deleted: bool = False, blocks=None, images=None) -> bool:
-        """images：None＝圖不變；清單（可以是空的）＝換成這幾張（舊的圖刪掉）。"""
+             deleted: bool = False, blocks=None, images=None, hidden: bool = False) -> bool:
+        """images：None＝圖不變；清單（可以是空的）＝換成這幾張（舊的圖刪掉）。
+        hidden（docs/adr/0050，WebChannel.retract_message）：那一則從紀錄裡拿掉、**不留**「（這則訊息已刪除）」，
+        收掉之後不佔 KEEP 則的位子（顯示期間它是一則真的訊息，佔一格）；開著的網頁經 events 收到 {"id", "rev", "hidden": true} 就把那個泡泡拿掉（只在記憶體記，
+        重開之後那一則本來就不在紀錄裡了）。"""
         with self._lock:
             data = self._data(tg_id)
-            _chat, msg = self.find(tg_id, message_id)
+            chat, msg = self.find(tg_id, message_id)
             if msg is None:
                 return False
+            if hidden:
+                chat["messages"].remove(msg)
+                self._forget(tg_id, [msg])
+                data["rev"] = int(data.get("rev", 0)) + 1
+                gone = self._hidden.setdefault(int(tg_id), [])
+                gone.append((chat["id"], int(message_id), data["rev"]))
+                del gone[:-HIDDEN_KEEP]
+                self._save(tg_id)
+                return True
             if text is not None:
                 msg["text"] = str(text)
                 msg.pop("blocks", None)                  # 字換了，舊的區塊就不對了（新的字有自己的區塊就換上）
@@ -305,12 +321,17 @@ class ChatStore:
             return True
 
     def events(self, tg_id: int, chat_id: str, since: int = 0) -> Tuple[List[dict], int]:
+        """rev 比 since 新的訊息；since > 0 時另外附上這段之後被拿掉的（hidden）：{"id", "rev", "hidden": true}。"""
         with self._lock:
             chat = self.get(tg_id, chat_id)
             rev = self.rev(tg_id)
             if chat is None:
                 return [], rev
-            return [dict(m) for m in chat["messages"] if m.get("rev", 0) > since], rev
+            out = [dict(m) for m in chat["messages"] if m.get("rev", 0) > since]
+            if since > 0:
+                out += [{"id": mid, "rev": r, "hidden": True}
+                        for c, mid, r in self._hidden.get(int(tg_id), ()) if c == chat_id and r > since]
+            return out, rev
 
     def has_button(self, tg_id: int, chat_id: str, message_id: int, data: str) -> Optional[dict]:
         """這段對話裡的這則訊息上真的有這顆按鈕嗎（有 → 回那則訊息）。偽造的按鈕在這裡就擋掉。"""

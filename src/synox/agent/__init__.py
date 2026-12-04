@@ -18,6 +18,7 @@ agent 群組本身不給 AI 當工具（HIDDEN_GROUPS）。
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from isdtelekit.core.dispatcher import FALLBACK, Route
@@ -192,8 +193,9 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
 
     def cmd_reset(api, chat_id, user, args):
         loop = cur()
-        n = loop.reset(chat_id, user, getattr(api, "thread", None)) if loop is not None else 0
-        api.send_message(chat_id, f"🤖 好，忘掉這裡的對話紀錄了（{n // 2} 輪）。")
+        n, note = loop.reset_with_note(chat_id, user, getattr(api, "thread", None)) if loop is not None else (0, "")
+        # 存檔裡的那段沒刪成（docs/adr/0049）才多一行照實說；平常回覆字一字不改
+        api.send_message(chat_id, f"🤖 好，忘掉這裡的對話紀錄了（{n // 2} 輪）。" + (f"\n{note}" if note else ""))
 
     def cmd_approve(api, chat_id, user, args):
         api.send_message(chat_id, "這是 AI 確認卡的按鈕用的，不用自己打。")
@@ -276,6 +278,7 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
         desk.on_done = loop.note
         app.dispatcher.fallback = AgentFallback(app, loop)
     app.extras["synox_agent"] = loop
+    _memory(app, loop, agent, config)
     _deferred_adapter(app, adapter, agent)
     from synox.agent import deferred as _deferred
     rel = _deferred.of(app)
@@ -286,6 +289,45 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
     if rt is not None:                                  # 常駐助理（母 session）用同一個 adapter
         rt.mother.adapter = adapter
     return loop
+
+
+def _memory(app, loop: Optional[AgentLoop], agent: dict, config) -> None:
+    """AI 對話記憶存檔（docs/adr/0049）：agent.persist_memory 開著而且有保管箱＝接上 MemoryStore（data/agent_memory/）；
+    關掉＝拿掉（檔不刪，但「忘掉」照樣從檔裡刪那段：scrubber）；沒有保管箱＝不存（只在記憶體、重開就忘，跟以前一樣；不寫明文的退路）。頻道 AI 不經這裡（永遠不存）。"""
+    if loop is None:
+        return
+    import logging
+    from synox.agent import memory_store
+    vault = app.extras.get("vault") if hasattr(app, "extras") else None
+    data_dir = getattr(config, "data_dir", None)
+    if not data_dir:
+        loop.set_memory(None)
+        loop.set_scrubber(None)
+        return
+    if not memory_store.enabled(agent):
+        loop.set_memory(None)                             # 關掉＝不讀不寫；但 /ai_reset 等「忘掉」照樣從已經存在的檔裡刪掉那段
+        current = getattr(loop, "_scrub", None)
+        if vault is None:
+            loop.set_scrubber(None)
+        elif current is None or getattr(current, "_vault", None) is not vault:
+            loop.set_scrubber(memory_store.MemoryStore(data_dir, vault, history_turns=loop.history_turns,
+                                                       days=memory_store.days_of(agent)))
+        return
+    loop.set_scrubber(None)
+    if vault is None:
+        if loop.memory is not None or not getattr(loop, "_memory_warned", False):
+            logging.warning("[AGENT] AI conversation memory is not saved (no vault): it is forgotten on restart")
+            loop._memory_warned = True
+        loop.set_memory(None)
+        return
+    days = memory_store.days_of(agent)
+    current = loop.memory
+    if current is not None and current.folder == os.path.join(data_dir, memory_store.FOLDER) \
+            and getattr(current, "_vault", None) is vault:
+        current.days = days                               # 設定頁存了別的設定：同一個保管箱就沿用（讀過的人不重讀）
+        current.history_turns = loop.history_turns
+        return
+    loop.set_memory(memory_store.MemoryStore(data_dir, vault, history_turns=loop.history_turns, days=days))
 
 
 def _deferred_adapter(app, adapter, agent: dict) -> None:

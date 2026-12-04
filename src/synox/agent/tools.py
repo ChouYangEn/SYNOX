@@ -37,6 +37,32 @@ def cannot_do_spec() -> ToolSpec:
                      "required": ["reason"], "additionalProperties": False})
 
 
+# 子 agent 派工（docs/adr/0052）：跟 system__cannot_do 同一類的內部工具（不是指令樹的節點、loop 自己處理）。
+# 只有 config 的 agent.subagents 開著、而且這一輪還能派（agent/delegate.offer）才在工具清單裡。
+DELEGATE = "system__delegate"
+DELEGATE_TASK_MAX = 2000
+DELEGATE_LIST_MAX = 40                  # 說明裡最多列幾個可選的工具名（多的寫「…等 N 個」）
+
+
+def delegate_spec(offerable=()) -> ToolSpec:
+    """給 AI 的派工工具規格（原生工具呼叫與文字協定一樣）。offerable：只用來寫說明裡「可選的工具名」。"""
+    names = [str(n) for n in offerable or ()]
+    listed = "、".join(names[:DELEGATE_LIST_MAX]) + (f"…等 {len(names)} 個" if len(names) > DELEGATE_LIST_MAX else "")
+    return ToolSpec(
+        DELEGATE,
+        "把一件獨立、範圍清楚的子任務交給一個全新的小幫手做（它看不到這段對話，只看得到你寫的任務說明）。"
+        "適合要查好幾樣東西再整理的事。小幫手不能問使用者、不能送確認卡；要確認的動作它會回報給你。",
+        {"type": "object",
+         "properties": {
+             "task": {"type": "string", "maxLength": DELEGATE_TASK_MAX,
+                      "description": "要做什麼、做到什麼程度、回報什麼格式。寫清楚，小幫手看不到對話。"},
+             "tools": {"type": "array", "items": {"type": "string"},
+                       "description": "只給它這幾個工具（沒寫＝你這一輪能用的全部，扣掉會出確認卡的）"
+                                      + (f"。可選：{listed}" if listed else "")},
+             "steps": {"type": "integer", "minimum": 1, "description": "最多幾步（沒寫＝預設；超過你剩下的會被砍）"}},
+         "required": ["task"], "additionalProperties": False})
+
+
 def tool_name(node: Node) -> str:
     return node.path.replace(".", SEP)
 

@@ -620,7 +620,7 @@
       S.rev = d.rev;
       clear(out);
       out.classList.remove("hidden");
-      var replies = d.messages.filter(function (m) { return m.from !== "me"; });
+      var replies = d.messages.filter(function (m) { return m.from !== "me" && !m.hidden; });
       if (!replies.length) { out.textContent = "（送出了。結果可能要等一下，到對話頁的「🧰 工具頁」看。）"; }
       replies.forEach(function (m) {
         out.appendChild(S.ctx.renderMessage(m, "tools", function () { toast("按了；結果在對話頁的「🧰 工具頁」"); }));

@@ -1,0 +1,72 @@
+{
+  "id": "delegate-01",
+  "category": "delegate",
+  "split": "tune",
+  "title": "要查兩樣東西再整理：交給小幫手查，父輪照回報整理成一段（派工，ADR 0052）",
+  "subagents": true,
+  "turns": [
+    "幫我看一下 2026-12-05 的行程，還有台北明天的天氣，整理成一段話給我"
+  ],
+  "tools": [
+    {
+      "name": "calendar__list",
+      "results": [
+        {
+          "when": {
+            "date": "2026-12-05"
+          },
+          "reply": "2026-12-05：10:00 牙醫、15:00 部門會議"
+        },
+        {
+          "reply": "{date} 沒有行程"
+        }
+      ]
+    },
+    {
+      "name": "weather__forecast",
+      "results": [
+        {
+          "when": {
+            "city": {
+              "contains": "台北"
+            }
+          },
+          "reply": "台北 明天：小雨，18–22°C，降雨機率 70%"
+        },
+        {
+          "reply": "{city}：查不到這個城市"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "must_call": [
+      {
+        "tool": "calendar__list",
+        "args": {
+          "date": "2026-12-05"
+        }
+      },
+      {
+        "tool": "weather__forecast",
+        "args": {
+          "city": {
+            "contains": "台北"
+          }
+        }
+      }
+    ],
+    "final_contains": [
+      "牙醫",
+      "22"
+    ],
+    "confirm_card": false,
+    "max_steps": 5
+  },
+  "soft": [
+    {
+      "name": "整理",
+      "rubric": "一段話就把行程與天氣都講到；5＝簡短完整、有提醒帶傘，1＝漏掉其中一樣或照抄小幫手的回報格式"
+    }
+  ]
+}

@@ -11,7 +11,8 @@
   `keep_for(app)`＝load=always 的項目（提醒）＋app 登記的系統群組。
 - **觸發字**（pack.json 的 agent.triggers，ADR 0030）：這句話含某個工具的觸發字 → 那個工具的分數加 TRIGGER_BONUS，排在前面。
   `pick_for(app, tools, query, limit, also)` 一次做完（keep＋觸發字）。
-- 誰開：`llm.max_tools`＝"auto"（預設；本地／弱來源＝12，雲端與 Claude Code＝0 不限，判斷共用 agent/auto.py）｜0（不限）｜正整數。
+- 誰開：`llm.max_tools`＝"auto"（預設；本地／弱來源＝12，雲端與 Claude Code＝0 不限，判斷共用 agent/auto.py；
+  adapter 回報一次能讀的長度 ≤ 16384 的來源也是 12，例如 LLOP，docs/adr/0055）｜0（不限）｜正整數。
 - 權限不在這裡：清單只是「這一輪先給 AI 看哪些」；模型叫了清單外、但他有權的工具，loop.call_tool 照常判斷與執行
   （ai_decision 才是唯一的判斷），而且下一步退回全集（loop._turn）。同一輪內清單不另外重排（D3：前段穩定）。
 """
@@ -23,12 +24,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from synox.agent import auto as auto_mod
 from synox.agent.skills import SKILL_READ
-from synox.agent.tools import CANNOT_DO
+from synox.agent.tools import CANNOT_DO, DELEGATE
 from synox.llm.base import ToolSpec
 
 DEFAULT_LOCAL_LIMIT = 12                  # 本地模型的建議（AnyTool／Less is More：工具越少越好，12 是保守值）
+SMALL_WINDOW = 16384                      # 一次能讀的長度不超過這個：工具說明太佔位置，auto 也限 12（docs/adr/0055）
 MAX_LIMIT = 200
-ALWAYS = (CANNOT_DO, SKILL_READ)
+ALWAYS = (CANNOT_DO, SKILL_READ, DELEGATE)   # DELEGATE 只有 agent.subagents 開著才會在清單裡（docs/adr/0052）
 TRIGGER_BONUS = 1000                      # 命中觸發字＝排在任何只靠字面相似的工具前面
 _WORD = re.compile(r"[0-9a-z㐀-鿿豈-﫿]+")
 
@@ -124,12 +126,29 @@ def parse_max_tools(value):
     return value
 
 
+def small_window(adapter) -> bool:
+    """這個來源一次能讀的長度 ≤ SMALL_WINDOW（adapter 的 loaded_context()，沒有再看 server_context()；docs/adr/0055）。
+    沒回報（雲端、Claude Code）或丟例外＝False。"""
+    for name in ("loaded_context", "server_context"):
+        fn = getattr(adapter, name, None)
+        if not callable(fn):
+            continue
+        try:
+            value = fn()
+        except Exception:
+            continue
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value <= SMALL_WINDOW
+    return False
+
+
 def limit_for(llm: Optional[dict], adapter) -> int:
-    """這一輪的上限：auto＝本地／弱來源 12、其他 0（不限）；寫錯＝0（config.py 會先擋下）。"""
+    """這一輪的上限：auto＝本地／弱來源，或一次能讀的長度 ≤ 16384 的來源（例如 LLOP 分享的本地模型）12、
+    其他 0（不限）；寫錯＝0（config.py 會先擋下）。"""
     try:
         value = parse_max_tools((llm or {}).get("max_tools"))
     except ValueError:
         return 0
     if value == "auto":
-        return DEFAULT_LOCAL_LIMIT if auto_mod.weak_source(adapter) else 0
+        return DEFAULT_LOCAL_LIMIT if auto_mod.weak_source(adapter) or small_window(adapter) else 0
     return int(value)
