@@ -367,7 +367,11 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 
 ## 實作備註（2026-12-04，跟上面的契約不一樣的地方）
 
-- **待決題照建議**：`agent.deferred` 預設開（A）、Claude Code 內建重試 2 次（A）、錯誤種類一律帶（A）、只有完全沒執行工具的才自動（A）。
+- **待決題**：`agent.deferred` 預設開（A）、Claude Code 內建重試 2 次（A）、只有完全沒執行工具的才自動（A）。
+  **錯誤種類改成 B（只有開關開時才帶）**：獨立審核發現「一律帶」會在開關關著時改變備援的行為（以前 Claude Code 的錯誤一律 `unknown`，
+  帶了種類之後預設 `triggers` 會因額度、限流、沒登入而換來源或出卡），違反「關掉＝逐字照舊」。所以 `ClaudeCodeAdapter.classify_errors`
+  預設 False，`agent.set_adapter` 在開關開時跟內建重試一起打開。**開著時，Claude Code 在備援鏈裡會因額度、限流、沒登入而換來源或出卡**
+  （CHANGELOG 有寫）。`LLMError.retry_after` 欄位、`easy_llm` 與 router 帶 `retry_after` 不受開關影響（字不變、那些來源本來就有種類）。
 - **config**：五個鍵照插話（0051）的做法，只在 `config.json` 有寫時才放進 `config.agent`（`DEFAULT_AGENT` 不變）；沒寫＝`config.AGENT_DEFERRED_DEFAULTS`
   （`deferred.enabled()`：有 `agent` 區塊而沒寫＝開；`AgentLoop(agent=None)`、評測、臨時建的 loop＝關）。`deferred_ask_after_min` 的上限寫 10080（一週）。
   `AgentLoop.deferred` 跟 `steering` 一樣只在 `__init__` 讀一次。
@@ -389,8 +393,29 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
   Discord＝`discord_entries[bot].channel`，bot 的範圍用 `discord_specs[bot]`；網頁＝`app.extras["synox_web"].chats` 建那一段的 `WebChannel`（已有，不用另外登記）。
 - **常駐助理的巡邏**：開關開、`AiHealth` 是 down 而且 `until` 還沒到＝回空的 `Verdict()`（`called=False`）、不叫 AI。
 - **doctor**：開關開、`.synox.key` 在、保管箱卻打不開時印一行「AI 延後工作不會存檔」。
-- **重開之前放到一半的**（`state=running`）讀回來當成還在等（那一輪沒有跑完）。
+- **重開之前放到一半的**（`state=running`）讀回來改成先問（見下面 M1）。
 - **還沒做／沒驗到**：真的 `claude -p` 在額度用完、限流、過載、沒登入時的輸出（分類用的是假樣本，`tests/test_claude_code_classify.py`）；
   Discord 的放出來只有單元路徑；備援 `RouterAdapter` 的探測只測主要來源（`probe()` 本來就這樣），備援還能用時佇列會等主要來源恢復。
 - **既有測試**：`tests/test_turn_kernel.py`（hook 清單多 `deferred`）、`tests/test_runtime.py`（任務清單多 `system.agent_deferred`）兩個斷言跟著新的預設改；
   其他 `test_agent*`、`test_ai_wake`、`test_claims*`、`test_llm_router`、`test_evals*` 沒有改。
+
+### 獨立審核之後的修正（2026-12-04）
+
+原則：**任何路徑都不能自動重放已做過的寫入；使用者取消了就絕不能再跑。**
+
+- **M1 放到一半的不自動再跑**：重開 Host 時讀回 `state=running` 的那件、或放出去超過 15 分鐘沒收尾（當作卡住）的那件，一律改成
+  `mode=ask`、`why=interrupted`，卡上寫「上次重跑到一半被中斷了（可能已經做了一部分）」、按鈕〔▶ 再跑一次〕由人決定。
+  `expired()` 只保留還在 `active` 的 id，所以卡住改過的那件照樣會過期收掉。
+- **M2 接著做那一輪又失敗**：帶 seed（〔▶ 接著做〕）或跑過任何工具的輪，`consider` 一律判 `ask`，`done`＝帳本裡成功的（含 seed）。
+- **M3 重跑那一輪跑了工具才失敗**：`still_failed` 拿這一輪的狀態，`done` 換成這一輪成功的部分、字是「做到一半又失敗了（已經做了：…）」、
+  按鈕〔▶ 接著做〕帶 resume。帶 seed 的輪 `fresh=False`：備援卡不出「改用 X 重送」、也不出〔⏰ 恢復後自動重跑〕。
+- **M4 探測期間取消**：探測之後在佇列的鎖裡 `claim(job_id)`：還在、還在等才放（auto 同一把鎖裡標 `running`，其他的拿掉）；
+  取消（`cancel`）也在同一把鎖、只拿得掉還在等的。`Releaser.tick` 同時只有一個（`_ticking`），runtime 逾時之後的下一次 tick 不會跟還沒回來的那次一起放。
+- **M5 全體共用的探測退避**：`next_probe_at`／`probe_failures` 在 `Releaser` 上；探測失敗之後到時間之前 tick 一律回 `backoff`、不探測（不管幾件到期）；
+  `next_hint` 回 `max(最早的 due, next_probe_at)`；探測成功歸零。
+- **M6**：見上面「待決題」（錯誤種類只有開關開時才帶）。
+- **來源**：佇列自己放的那一輪明確用 `Origin("system")`；按卡跑的用按的那一刻的來源（人）。
+- **放出去之前再問一次權限**：`registry.authorize(user, agent.ai, TYPED, chat_id)`（照那個 bot 的範圍），不過＝送一則「沒有重跑：你現在不能用 AI 助理」、拿掉。
+- **`DeferredHook` 跳過重跑的輪**：佇列放出來的那一輪成功，不把同一段其他排著的改成先問。
+- 狀態碼的字樣要有邊界（`429`、`529`、`api error: 5xx`），「14290」這類 id 不會被當成限流。
+- 原本的 commit 太大，審核修正照兩組分開：M6＋狀態碼邊界一個 commit、M1～M5＋來源＋權限＋hook 一個 commit（同一個檔案裡互相牽動，拆不開成每項一個）。
