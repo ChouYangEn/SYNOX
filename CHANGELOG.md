@@ -1,6 +1,9 @@
 # Changelog
 
-## 未發佈
+## 0.3.0-alpha.2（2026-12-04）
+
+這版重點：AI 叫不動（額度用完、太頻繁、忙、逾時、連不上）時，你那句話不再整個丟掉——還沒做任何事的會在 AI 恢復後自動重跑一次，做到一半的會問你要不要接著做。
+怎麼更新：從 0.3.0-alpha.1 或 0.2.2-alpha.4 來的人照舊更新（預覽版：`Update.bat -IncludePrerelease`；這版沒有簽章，加 `-AllowUnsigned`，或 `Update.bat -FromZip <ZIP> -AllowUnsigned`）。設定、資料、工具都不動。
 
 - **AI 叫不動時，那句話不再整個丟掉**（ADR 0053，`config.json` 的 `agent.deferred`，預設開）：額度用完、太頻繁、服務忙、
   等太久、連不上、伺服器出錯時，回覆變成「⚠️ AI 沒有回應：…」再加一行「⏰ 這句先排著…」，AI 恢復後：
@@ -22,6 +25,7 @@
   （以前一律當成「出錯了」）；`triggers` 寫了 `unknown` 的，Claude Code 的逾時現在算 `timeout`。關著＝跟以前一樣。
 - 使用者自己設的 API 花費上限（有些服務回 400）現在算「額度用完」，不再說成「請求有誤」。內文有「spend limit」「usage limit」
   這類字樣的 4xx 錯誤，標籤也會變成「額度用完」。
+
 
 ## 0.3.0-alpha.1（2026-12-04）
 
