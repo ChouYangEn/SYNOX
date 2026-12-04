@@ -27,6 +27,22 @@
       "status": "pending", "last_run": null, "last_result": null
     },
     {
+      "id": "subagent-delegation",
+      "what": "子 agent 派工（ADR 0052）：關著逐字照舊、子輪全新 context、工具只能收窄且每次過 decide、不發核准卡（要確認的回父輪）、深度預設 2 上限 3、每輪最多 3 次、步數算回父輪、秒數上限、證據併回父輪（Evidence.via）、結果包父輪分隔符且限 1500 字、取消到孫輪與強制停、插話只給根輪、子輪不送東西給人也不寫記憶、追蹤帶 parent、用量同一個人、頻道 AI 與叫醒輪沒有派工工具；TurnLimits 的 SPENT(-1)；評測派工題",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_subagents.py", "tests/test_turn_kernel.py", "tests/test_evals.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: full suite 4861 passed, 17 skipped, only the known test_this_repo failure (baseline); test_subagents 38 passed"
+    },
+    {
+      "id": "eval-assistant-all-with-delegate",
+      "what": "對話助理離線評測（含 delegate 類）：44 題全過、分數不比 42/42 退",
+      "run": ["python", "scripts/eval_assistant.py", "--split", "all"],
+      "cwd": ".", "env": {"PYTHONIOENCODING": "utf-8"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "44/44 (tune 27/27, holdout 17/17); before this branch 42/42"
+    },
+    {
       "id": "deferred-probe-no-loss",
       "what": "AI 延後工作：探測不丟資料（ADR 0053 文末）——要修的錯暫停、句子全留、每人每次暫停通知一次、每小時再探、換來源立刻探；看不懂的連 3 次才暫停；本地伺服器沒開（connection）只退避；ask 卡過期那件仍在 /ai_retry_list 並可〔▶ 現在做〕；notify 送到才刪；找不到送去哪裡就留著；重跑又失敗留成 ask 並算一次探測失敗；重開 ASKED 改回等；過期與權限收回附原句；tick 不呼叫 store.clear；LocalAdapter.probe 保留 probe_kind",
       "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_local_llm.py"],

@@ -157,3 +157,4 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 `config.json` 多了選填的 `agent` 區塊（ADR 0048 §7）：只加不改、沒寫＝預設、舊版讀到不認得的頂層鍵本來就忽略，所以 `schema_version` 不升。
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
+ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。

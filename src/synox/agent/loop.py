@@ -63,6 +63,7 @@ from synox.agent import aicall
 from synox.agent import auto as auto_mod
 from synox.agent import claims as claims_mod
 from synox.agent import deferred as deferred_mod
+from synox.agent import delegate as delegate_mod
 from synox.agent import context as context_mod
 from synox.agent import delimit
 from synox.agent import kernel
@@ -1247,6 +1248,8 @@ class AgentLoop:
         commands = [t for t in tools if t.name != skills_mod.SKILL_READ]
         if commands:                                 # 做不到的出口（docs/adr/0011）：有指令工具才給，沒有工具的對話照舊
             tools.append(tools_mod.cannot_do_spec())
+        if commands and delegate_mod.offer(self, self._turn_ctx(), 0):   # 子 agent 派工（docs/adr/0052；關著＝不加）
+            tools.append(tools_mod.delegate_spec(delegate_mod.offerable(self, tools)))
         native = bool(self.adapter.supports_tools)
         nonce = delimit.new_nonce()                 # 這一輪的分隔符（第 5 關）
         if callable(asked):                          # 〔▶ 接著做〕（docs/adr/0053）：做過的要包在這一輪的分隔符裡
@@ -1477,12 +1480,16 @@ class AgentLoop:
         """執行這一步的工具呼叫：做不到（E14）、核准卡（E15）、連續失敗（E16）；結果包分隔符回餵；清單外的工具退回全集。
         回 _STOP（這一輪結束）或 None（下一步）。"""
         ctx = self._turn_ctx()
+        sub = self._sub_of(ctx)                            # 子輪（docs/adr/0052）：出口不送東西給人、不寫記憶，結果記在 sub
         st.messages.append(Message(ASSISTANT, said if st.native else raw, tool_calls=calls if st.native else []))
-        keep = self.opt("keep_text")
+        keep = self.opt("keep_text") and sub is None
         st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
+                if sub is not None:
+                    self._sub_cancelled(ctx)
+                    return _STOP
                 self._stopped(api, chat_id, user, st.text, st.ledger)
                 return _STOP
             if self._steer_waiting(ctx):                   # 使用者補充了話：這一步還沒開始的呼叫都先跳過（正在跑的不打斷）
@@ -1495,25 +1502,38 @@ class AgentLoop:
                 ctx.tool_calls += 1
             self._hooks("before_tool", ctx, call, st.step + 1)
             if call.name == tools_mod.CANNOT_DO:
+                if sub is not None:                        # 子輪做不到：不送，原因交回父輪
+                    sub.status, sub.text = delegate_mod.CANNOT, self._cannot_do_reason(call, user)
+                    self._finish(kernel.EXIT_CANNOT_DO)
+                    return _STOP
                 lead = self._with_lead(chat_id, st, st.ledger) if keep else ""
                 self.cannot_do(api, chat_id, user, st.text, call, lead=lead)
                 self._sent(kernel.SENT_ANSWER)
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
-            self._ctx.receipts = []
-            self._ctx.outcome = ""
-            began = time.monotonic()
-            self._phase(ctx, "tool")
-            self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
-            try:
-                result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
-            finally:
-                self._ctx.speak = None
-                self._phase(ctx, "idle")
-            receipts = getattr(self._ctx, "receipts", None)
-            st.ledger.append(self._evidence(call, ok, carded, result, receipts))
-            if ctx is not None:
-                self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
+            if call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
+                result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
+            else:
+                self._ctx.receipts = []
+                self._ctx.outcome = ""
+                began = time.monotonic()
+                self._phase(ctx, "tool")
+                self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
+                try:
+                    if sub is not None and call.name not in sub.allowed:   # 子輪只叫得到給它的（只能收窄；給的仍經 decide）
+                        self._outcome("denied")
+                        result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
+                    else:
+                        result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
+                finally:
+                    self._ctx.speak = None
+                    self._phase(ctx, "idle")
+                if carded and sub is not None:             # 子輪永遠不出卡（_card_or_run 已經攔了；這裡是最後一道）
+                    result, carded, ok = self._held(sub, call.name)
+                receipts = getattr(self._ctx, "receipts", None)
+                st.ledger.append(self._evidence(call, ok, carded, result, receipts))
+                if ctx is not None:
+                    self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
             if carded:
                 if keep and not st.spoken:                 # 工具自己畫的卡沒先叫 announce_card：字補在卡後面（不丟）
                     self._speak_before_card(api, chat_id, st, call)
@@ -1530,6 +1550,10 @@ class AgentLoop:
                 st.last_fail = key
             if st.fail_count >= 3:                         # 同一個呼叫連續失敗 3 次：結束這一輪（docs/adr/0012）
                 logging.warning("[AGENT] chat %s: %s failed 3 times in a row, stopping the turn", chat_id, call.name)
+                if sub is not None:                        # 子輪：不送，交回父輪
+                    sub.status, sub.text = delegate_mod.FAILED, REPEAT_MEMORY
+                    self._finish(kernel.EXIT_REPEAT_FAIL)
+                    return _STOP
                 api.send_message(chat_id, REPEAT_STOP)
                 self.remember(chat_id, st.text, REPEAT_MEMORY, user)
                 self._sent(kernel.SENT_ERROR)
@@ -1647,8 +1671,10 @@ class AgentLoop:
 
     @staticmethod
     def _phase(ctx: Optional[TurnContext], phase: str) -> None:
-        if ctx is not None:
+        """子輪（docs/adr/0052）的 phase 一路同步到根輪：強制停看的是根輪（正在等模型還是正在跑工具）。主輪 up＝None，照舊。"""
+        while ctx is not None:
             ctx.phase = phase
+            ctx = ctx.up
 
     def _outcome_of(self, carded: bool, ok: bool) -> str:
         """after_tool 的 outcome（docs/adr/0048 §4）：出卡優先；否則 _call_tool 留下的字；都沒有就看 ok。"""
@@ -1696,18 +1722,26 @@ class AgentLoop:
     def cannot_do(self, api, chat_id: int, user, text: str, call: ToolCall, *, lead: str = "") -> None:
         """AI 呼叫 system__cannot_do(reason)：不是指令樹的節點、不經 ai_decision，也**什麼都不做**——這一輪結束，
         送「做不到：{reason}」（reason 遮掉 secret 與 token 樣式、最多 200 字），記進對話記憶。"""
-        from synox.agent.room import stored_secrets
-        from synox.packs.mcp import redact
-        reason = " ".join(str((call.args or {}).get("reason") or "").split())
-        try:
-            reason = kit.mask_tokens(redact(reason, stored_secrets(self.app, user)))
-        except Exception:
-            reason = kit.mask_tokens(reason)
-        if len(reason) > CANNOT_DO_MAX:
-            reason = reason[:CANNOT_DO_MAX] + "…"
+        reason = self._cannot_do_reason(call, user)
         logging.info("[AGENT] chat %s: AI said it cannot do this (reason %d chars)", chat_id, len(reason))
         answer = self.say(api, chat_id, said_mod.merge([lead] if lead else [], f"做不到：{reason or '（AI 沒有說原因）'}"))
         self.remember(chat_id, text, answer, user)
+
+    def _cannot_do_reason(self, call: ToolCall, user) -> str:
+        """system__cannot_do 的原因：壓成一行、遮掉 secret 與 token 樣式、最多 CANNOT_DO_MAX 字（子輪交回父輪也用這一份）。"""
+        return self._masked(" ".join(str((call.args or {}).get("reason") or "").split()), user, CANNOT_DO_MAX)
+
+    def _masked(self, text: str, user, limit: int = 0) -> str:
+        """遮掉已存的 secret 與 token 樣式（跟頻道 AI 同一份：room.stored_secrets＋mcp.redact＋kit.mask_tokens）；limit＞0 再截斷。"""
+        from synox.agent.room import stored_secrets
+        from synox.packs.mcp import redact
+        try:
+            text = kit.mask_tokens(redact(text, stored_secrets(self.app, user)))
+        except Exception:
+            text = kit.mask_tokens(text)
+        if limit and len(text) > limit:
+            text = text[:limit] + "…"
+        return text
 
     def _out_of_steps(self, api, chat_id: int, user, text: str, messages, stop_words, ledger, guard: bool,
                       promise: bool = False) -> None:
@@ -1766,6 +1800,230 @@ class AgentLoop:
         self.remember(chat_id, text, "（步數用完，沒做完）" + summary, user)
         self._sent(kernel.SENT_ANSWER)
         self._finish(kernel.EXIT_OUT_OF_STEPS, "summary")
+
+    # ── 子 agent 派工（docs/adr/0052，agent/delegate.py；agent.subagents 關＝這一段一個都不會被叫）────────────
+
+    @staticmethod
+    def _sub_of(ctx: Optional[TurnContext]):
+        """這一輪是子輪就回它的 SubRun（出口記在這裡、不送東西給人）；主輪＝None。"""
+        if ctx is not None and ctx.kind == kernel.TURN_SUB and ctx.sub is not None:
+            return ctx.sub
+        return None
+
+    def _held(self, sub, what: str) -> Tuple[str, bool, bool]:
+        """子輪攔下一個要確認的動作（沒有做）：記進 needs_confirm，回一般的失敗結果給子輪的模型（它可以換做法或回報）。"""
+        sub.needs_confirm.append(str(what or ""))
+        self._outcome("held")
+        return delegate_mod.HELD.format(command=what), False, False
+
+    def _sub_cancelled(self, ctx: TurnContext) -> None:
+        """子輪在檢查點發現叫停（取消沿樹往下，0051 的 cancel.link）：不送字；父輪回來之後在自己的檢查點停。"""
+        ctx.sub.status, ctx.sub.text = delegate_mod.CANCELLED, ""
+        ctx.finish(kernel.EXIT_FORCED if ctx.cancel.forced else kernel.EXIT_CANCELLED)
+
+    def _run_delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall,
+                      ctx: Optional[TurnContext]) -> Tuple[str, bool, bool]:
+        """_run_calls 裡的派工分支：跑子輪、記派工本身的證據（effect=read，不能背書寫入）、after_tool、
+        派滿了或到上限就從之後的工具清單拿掉。回 (結果, False, ok)：之後照一般工具結果包分隔符、算連續失敗。"""
+        began = time.monotonic()
+        result, ok = self._delegate(api, chat_id, user, st, call)
+        st.ledger.append(claims_mod.Evidence(tools_mod.DELEGATE, "read", bool(ok), False, {}, (result or "")[:200], []))
+        if ctx is not None:
+            self._after_tool(ctx, st, call, ok, False, result, None, began, outcome="ok" if ok else "fail")
+        if (any(t.name == tools_mod.DELEGATE for t in st.full_tools)
+                and not delegate_mod.offer(self, ctx, st.step + 1)):      # 下一步起不再給（不靠提示）
+            st.tools = [t for t in st.tools if t.name != tools_mod.DELEGATE]
+            st.full_tools = [t for t in st.full_tools if t.name != tools_mod.DELEGATE]
+            if not st.native:                              # 文字協定的工具清單寫在系統提示裡
+                st.messages[0] = Message(SYSTEM, st.build_prompt(st.tools))
+        return result, False, ok
+
+    def _delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall) -> Tuple[str, bool]:
+        """一次派工（ADR 0052 §2）：offer → check_args → narrow → 從父輪剩下的切預算 → 子輪（同一條執行緒、循序）
+        → 步數算回父輪、證據併回父輪帳本 → (result_text, 完成?)。超過次數或深度、參數不對＝一句話交回 AI，不丟例外。"""
+        ctx = self._turn_ctx()
+        sub = self._sub_of(ctx)
+        if (not delegate_mod.offer(self, ctx, st.step)     # 文字裡救回來的、或用完了還叫：不執行
+                or (sub is not None and tools_mod.DELEGATE not in sub.allowed)):   # 父輪沒給這個子輪派工工具
+            return delegate_mod.CANNOT_NOW, False
+        args = call.args if isinstance(call.args, dict) else {}
+        problem = delegate_mod.check_args(call.args)
+        if problem:
+            return problem, False
+        ctx.delegations += 1
+        tools, allow, held = delegate_mod.narrow(self, user, chat_id, st.full_tools, args.get("tools"))
+        remaining = ctx.limits.steps - st.step
+        usage = ctx.usage or {}
+        used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
+        limits = ctx.limits.slice(steps=min(delegate_mod.wanted_steps(args, self.agent), remaining - 1),
+                                  seconds=delegate_mod.sub_seconds(self.agent),
+                                  used_steps=st.step, used_tokens=used_tokens, elapsed=ctx.elapsed)
+        child = ctx.child(limits=limits)
+        logging.info("[AGENT] chat %s step %d: handing a sub-task to a helper (depth %d, %d tool(s), up to %d step(s))",
+                     chat_id, st.step + 1, child.depth, len(tools), max(0, limits.steps))
+        outcome = self._sub_turn(api, chat_id, user, child, args["task"].strip(), tools, allow, held, st)
+        st.step += outcome.steps                           # 子輪用掉的步數算回父輪（整棵樹一個上限）
+        if sub is not None:                                # 父輪自己也是子輪：往上報的步數也要算進去
+            sub.nested += outcome.steps
+        delegate_mod.merge_evidence(st.ledger, outcome)
+        if outcome.touched_omit:                           # 子輪碰過「內容不寫」的工具：父輪這一行結果也不寫進追蹤
+            ctx.trace.touch_omit()
+        logging.info("[AGENT] chat %s: helper finished (%s, %d step(s), %d action(s))", chat_id, outcome.status,
+                     outcome.steps, len(outcome.ledger))
+        return delegate_mod.result_text(outcome), outcome.status == delegate_mod.DONE
+
+    def _sub_turn(self, api, chat_id: int, user, child: TurnContext, task: str, tools, allow: bool, held,
+                  parent: TurnState) -> "delegate_mod.SubOutcome":
+        """子輪本身（ADR 0052 §4）：開（只登記 turn id）→ 準備 → 同一套步驟 → 收（hook、追蹤、登記表、換回父輪的執行緒狀態）。
+        子輪裡的例外不往外丟（父輪拿到 status=failed）。"""
+        run = child.sub = delegate_mod.SubRun()
+        saved = self._open_sub(child)
+        st = None
+        try:
+            st = self._sub_prepare(api, user, child, task, tools, allow, held, parent)
+            self._hooks("on_turn_start", child, st.start)
+            self._sub_body(api, chat_id, user, child, st)
+        except Exception as e:
+            logging.exception("[AGENT] chat %s: sub-agent turn failed", chat_id)
+            self._turn_error(child, "body", e)
+            run.status, run.text = delegate_mod.FAILED, llm_kinds.label_of("unknown")
+        finally:
+            self._close_sub(child, saved)
+        ledger = list(st.ledger) if st is not None else []
+        known = set(run.allowed) | {e.tool for e in ledger if tools_mod.node_for(self.app.registry, e.tool) is not None}
+        return delegate_mod.SubOutcome(status=run.status or delegate_mod.FAILED, text=run.text, steps=run.used,
+                                       ledger=ledger, known=frozenset(known),
+                                       needs_confirm=list(run.needs_confirm), turn_id=child.turn_id,
+                                       touched_omit=bool(getattr(child.trace, "touched_omit", False)))
+
+    _SUB_SAVED = ("turn", "ledger", "receipts", "outcome", "budget", "speak")
+
+    def _open_sub(self, child: TurnContext) -> dict:
+        """子輪期間這條執行緒上的 turn／帳本／回執／context 預算換成子輪的（同一條執行緒，所以先存起來、收的時候放回去）。
+        context 預算：同一個上限、同一份統計（截了什麼一起算進父輪最後的提醒），起點換成子輪的任務那一則。"""
+        saved = {k: getattr(self._ctx, k, None) for k in self._SUB_SAVED}
+        child.restore = saved["turn"]
+        budget = saved["budget"]
+        self._ctx.budget = dict(budget, start=None, soul="") if isinstance(budget, dict) else None
+        self._ctx.ledger, self._ctx.receipts, self._ctx.outcome, self._ctx.speak = [], [], "", None
+        kernel.turns_of(self.app).begin(child)            # 子輪只登記 turn id（不佔對話鍵）
+        self._ctx.turn = child
+        return saved
+
+    def _close_sub(self, child: TurnContext, saved: dict) -> None:
+        try:
+            self._close_turn(child)                        # 沒有出口＝crash → on_turn_end → 追蹤 turn.end → 登記表拿掉、換回父輪
+        finally:
+            for k in self._SUB_SAVED:
+                setattr(self._ctx, k, saved.get(k))
+
+    def _sub_prepare(self, api, user, child: TurnContext, task: str, tools, allow: bool, held,
+                     parent: TurnState) -> TurnState:
+        """子輪的 messages：子輪的系統提示（沒有 soul、自訂指令名稱、對話記憶）＋一則任務說明（不包分隔符：是父輪的指令）。
+        工具：narrow 的結果；這一層還能派就再給派工工具；本地／弱來源照樣挑工具（docs/adr/0014）。"""
+        skills = parent.skills if any(t.name == skills_mod.SKILL_READ for t in tools) else []
+        native = parent.native
+        nonce = delimit.new_nonce()                       # 子輪自己的分隔符：它的工具結果包這個
+        offered = list(tools)
+        commands = [t for t in offered if t.name not in (skills_mod.SKILL_READ, tools_mod.CANNOT_DO)]
+        if allow and commands and delegate_mod.offer(self, child, 0):
+            offered.append(tools_mod.delegate_spec(delegate_mod.offerable(self, offered)))
+        picked = self.pick_tools(offered, task)
+        child.sub.allowed = frozenset([t.name for t in offered] + list(held or ()))
+        tail = self.tail_on()
+
+        def build_prompt(given) -> str:
+            return prompt_mod.join(self.system_prompt(skills, given, native, user, nonce), prompt_mod.sub_rules(),
+                                   prompt_mod.turn_rules(given, nonce, repeat=tail))
+
+        asked = delegate_mod.SUB_HEAD + task
+        messages = [Message(SYSTEM, build_prompt(picked)), Message(USER, asked)]
+        if isinstance(getattr(self._ctx, "budget", None), dict):
+            self._ctx.budget["start"] = 1
+        ledger: List[claims_mod.Evidence] = []
+        self._ctx.ledger = ledger
+        child.nonce = nonce
+        child.ledger_view = lambda: list(ledger)
+        return TurnState(
+            text=task, asked=asked, shown=None, skills=skills, tools=picked, full_tools=offered, commands=commands,
+            native=native, nonce=nonce, tail=tail, had_images=False, wake=False, files=[], quote=None,
+            messages=messages, build_prompt=build_prompt, guard=False, promise=False, max_retries=0,
+            stop_words=self.stop_words(native), ledger=ledger, warned=[], typing=getattr(api, "typing", None),
+            start=StartInfo(tools=len(picked), tools_all=len(offered), history=0, images=0, files=0, quote=False,
+                            native=native, chars=len(asked), model=str(getattr(self.adapter, "name", "") or ""),
+                            prompt=task))
+
+    def _sub_body(self, api, chat_id: int, user, child: TurnContext, st: TurnState) -> None:
+        """子輪的步驟：同一套 _parse_reply、_run_calls（出口由 ctx.kind 分流）；沒有閘門、不 say、不寫記憶。
+        步數用完不叫總結：sub_limit，交回最後一次的話。"""
+        run = child.sub
+        while st.step < child.limits.steps:                # SPENT（-1）＝一步都沒有
+            reply = self._sub_step(api, chat_id, user, child, st)
+            if reply is _STOP:
+                return
+            calls, said, raw = self._parse_reply(st, reply)
+            if (said or "").strip():
+                run.last_said = said.strip()
+            if not calls:                                  # 回答：不跑閘門（父輪的閘門看併回去的帳本）、不送、不記
+                run.status, run.text = delegate_mod.DONE, self._masked(said.strip(), user)
+                child.trace.note_reply(run.text)
+                child.finish(kernel.EXIT_ANSWERED)
+                return
+            if self._run_calls(api, chat_id, user, st, calls, said, raw) is _STOP:
+                return
+            st.step += 1
+        run.status, run.text = delegate_mod.SUB_LIMIT, self._masked(run.last_said, user)
+        child.finish(kernel.EXIT_SUB_LIMIT, "steps")
+
+    def _sub_step(self, api, chat_id: int, user, child: TurnContext, st: TurnState):
+        """子輪的一次「叫模型」：額度、before_model、叫停、秒數／token 上限、_chat；出錯不送任何東西給人、不出備援卡、
+        不排延後（docs/adr/0053 只排人話主輪）。回 Reply，或 _STOP。"""
+        run = child.sub
+        if self.out_of_budget(user):                       # 額度用完：子輪停，父輪下一步的額度檢查走 E06
+            run.status, run.text = delegate_mod.BUDGET, ""
+            child.finish(kernel.EXIT_BUDGET_MID)
+            return _STOP
+        child.steps_used, child.retries = st.step + 1, 0
+        self._hooks("before_model", child, st.messages, "step")
+        if self._stop_now(child):
+            self._sub_cancelled(child)
+            return _STOP
+        usage = child.usage or {}
+        tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
+        over = ("seconds" if TurnLimits.over(child.limits.seconds, child.elapsed) else
+                "tokens" if TurnLimits.over(child.limits.tokens, tokens) else "")
+        if over:
+            run.status, run.text = delegate_mod.SUB_LIMIT, self._masked(run.last_said, user)
+            child.finish(kernel.EXIT_SUB_LIMIT, over)
+            return _STOP
+        if callable(st.typing):
+            st.typing(chat_id)
+        began = time.monotonic()
+        self._phase(child, "model")
+        run.calls += 1
+        try:
+            reply = self._chat(st.messages, st.tools if st.native else (), st.stop_words)
+        except Exception as e:
+            if self._stop_now(child):                      # 叫停之後的錯誤（含強制停殺掉的）：走停
+                self._sub_cancelled(child)
+                return _STOP
+            if isinstance(e, LLMError):
+                logging.warning("[AGENT] chat %s: helper's model call failed (%s)", chat_id,
+                                llm_kinds.kind_of(e) or "unknown")
+            else:
+                logging.exception("[AGENT] helper's adapter failed")
+            run.status, run.text = delegate_mod.FAILED, llm_kinds.label_of(llm_kinds.kind_of(e) or "unknown")
+            child.finish(kernel.EXIT_LLM_ERROR if isinstance(e, LLMError) else kernel.EXIT_ADAPTER_CRASH,
+                         "" if isinstance(e, LLMError) else type(e).__name__)
+            return _STOP
+        finally:
+            self._phase(child, "idle")
+        self._record(user, reply.usage)
+        self._after_model(child, reply, st.step + 1, 0, began, "step")
+        if self._stop_now(child):
+            self._sub_cancelled(child)
+            return _STOP
+        return reply
 
     def call_tool(self, api, chat_id: int, user, call: ToolCall, skills) -> Tuple[str, bool, bool]:
         """回 (給 AI 看的結果, 是否送了核准卡, ok)。ok＝真的執行成功或走到確認卡；第 4 關拒絕、失敗信封、不認得的工具、
@@ -1838,14 +2096,17 @@ class AgentLoop:
         """過了第 4 關之後的最後一段（_call_tool 與 call_schema_tool 共用）：要卡＝request() 送核准卡（沒有卡桌＝不執行）；
         否則用 CaptureApi 執行 execute(capture)，丟例外記進隔離清單、回 AI 一行 FAIL，成功交給 tool_result。"""
         speak = getattr(self._ctx, "speak", None)        # 先說話再出卡（docs/adr/0054；agent.keep_text 關＝None）
+        sub = self._sub_of(self._turn_ctx())             # 子輪（docs/adr/0052）：不出卡、不送東西給人
         if card:
+            if sub is not None:                          # 要卡的動作子輪不做：交回父輪（不叫 desk.request）
+                return self._held(sub, node.command)
             if self.desk is None:
                 return NO_DESK, False, False
             if callable(speak):
                 speak()
             request()
             return "", True, True
-        capture = CaptureApi(api, chat_id, waker=self)
+        capture = CaptureApi(api, chat_id, waker=self) if sub is None else delegate_mod.SubCaptureApi(api, chat_id)
         capture.before_card = speak                      # 工具執行中要確認（needs_confirm）：卡送出之前先說
         try:
             execute(capture)
@@ -1853,6 +2114,9 @@ class AgentLoop:
             logging.exception("[AGENT] tool %s failed", call.name)
             capture.close()
             return self.tool_failed(capture, node, user, e), False, False
+        if sub is not None and (capture.carded or capture.wanted_card):   # 執行中才要確認：卡被攔下了，這個動作沒有做
+            capture.close()
+            return self._held(sub, node.command)
         return self.tool_result(capture, node, user)
 
     def tool_failed(self, capture: CaptureApi, node: Node, user, error: Exception) -> str:

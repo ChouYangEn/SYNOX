@@ -284,13 +284,32 @@ def test_limits_slice():
     parent = TurnLimits(6)
     assert parent.slice(steps=3).steps == 3
     assert parent.slice(steps=10, used_steps=4).steps == 2
-    assert parent.slice(steps=3, used_steps=6).steps == 0                 # 剩 0＝子輪一開始就到上限
+    # 剩 0＝子輪一開始就到上限：SPENT（-1），不是 0（0 是「不限」；docs/adr/0052 改的語意）
+    assert parent.slice(steps=3, used_steps=6).steps == kernel.SPENT == -1
     assert parent.slice(steps=3, tokens=500, seconds=9.0).tokens == 500   # 父輪不限＝要的
     limited = TurnLimits(6, tokens=100, seconds=10.0)
     s = limited.slice(steps=2, tokens=50, seconds=30.0, used_tokens=30, elapsed=4.0)
     assert (s.steps, s.tokens, s.seconds) == (2, 50, 6.0)
     assert limited.slice(steps=2, tokens=200, used_tokens=30).tokens == 70
     assert limited.slice(steps=2, used_tokens=30).tokens == 70            # 要的不限＝父輪剩的
+
+
+def test_limits_slice_spent_is_not_unlimited():
+    """父輪的 token／秒數用完了：子輪那一項是 SPENT（已經用完），不會變成 0（不限）。"""
+    limited = TurnLimits(6, tokens=100, seconds=10.0)
+    s = limited.slice(steps=2, tokens=50, seconds=30.0, used_tokens=100, elapsed=12.0)
+    assert (s.tokens, s.seconds) == (kernel.SPENT, kernel.SPENT)
+    assert limited.slice(steps=2, used_tokens=150).tokens == kernel.SPENT          # 要的不限也一樣
+    # 已經用完的再往下切：還是用完（孫輪）
+    again = s.slice(steps=1, tokens=10, seconds=5.0)
+    assert (again.tokens, again.seconds) == (kernel.SPENT, kernel.SPENT)
+    # 不限的照舊不限
+    free = TurnLimits(6).slice(steps=2)
+    assert (free.tokens, free.seconds) == (0, 0.0)
+    # over：0＝不限、SPENT＝到了、其他照用量
+    assert not TurnLimits.over(0, 10 ** 9)
+    assert TurnLimits.over(kernel.SPENT, 0)
+    assert TurnLimits.over(5, 5) and not TurnLimits.over(5, 4)
 
 
 def test_child_context_links_parent():
@@ -301,6 +320,7 @@ def test_child_context_links_parent():
     assert child.limits.steps == 2
     grandchild = child.child(limits=TurnLimits(1))
     assert grandchild.depth == 2 and grandchild.parent == child.turn_id
+    assert grandchild.up is child and child.up is parent and parent.up is None
     assert not child.cancel.requested
     parent.cancel.request("使用者說停")
     assert child.cancel.requested and grandchild.cancel.requested and child.cancel.reason == "使用者說停"

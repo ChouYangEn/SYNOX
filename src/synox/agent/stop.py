@@ -78,7 +78,7 @@ def done_text(app, ledger) -> str:
     good: dict = {}
     bad: dict = {}
     for e in ledger or ():
-        if getattr(e, "carded", False):
+        if getattr(e, "carded", False) or getattr(e, "tool", "") == "system__delegate":   # 派工本身不是動作（docs/adr/0052）
             continue
         name = feature_name(app, getattr(e, "tool", ""))
         bucket = good if getattr(e, "ok", False) else bad

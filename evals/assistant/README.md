@@ -1,6 +1,6 @@
 # 對話助理評測集（離線重放）
 
-量「改了系統提示、工具說明、上下文處理之後，對話助理有沒有變好」用的：32 題固定的日常任務、每題有自動判定的硬檢查，
+量「改了系統提示、工具說明、上下文處理之後，對話助理有沒有變好」用的：44 題固定的日常任務、每題有自動判定的硬檢查，
 把「某個模型對每一題的回覆」錄成檔案，**離線重放**在真的對話迴圈上、重新評分。
 
 - 全部離線：AI 是「照劇本回話」的假 adapter，工具是假工具；不連網、不開埠、不花錢、不呼叫任何真的 AI。
@@ -35,7 +35,7 @@
 
 | 路徑 | 內容 |
 |---|---|
-| `evals/assistant/cases/<id>.json` | 一題一檔（32 題），檔名＝id |
+| `evals/assistant/cases/<id>.json` | 一題一檔（44 題），檔名＝id |
 | `evals/assistant/tools.json` | 共用的假工具定義（題目裡只寫名字就套用這裡的） |
 | `evals/assistant/replies/reference/` | 參考劇本回覆：每一題一份、全部會 pass |
 | `evals/assistant/replies/broken/` | 故意會失敗的回覆（測試用），每份寫了 `expected_failures` |
@@ -67,7 +67,8 @@
 | `vision` | 看圖（假圖，[ADR 0021](../../docs/adr/0021-vlm-vision.md)） | 1 | 1 |
 | `remind` | 設提醒：照排程回執唸回絕對時間與管道（[ADR 0029](../../docs/adr/0029-reminder-delivery-on-notify-hub.md) §3.2） | 1 | 1 |
 | `promise` | 未來承諾：沒有回執不能說「會提醒」；沒有能力就說做不到並提替代 | 1 | 1 |
-| | 合計 | 26 | 16 |
+| `delegate` | 派工給小幫手（子 agent，[ADR 0052](../../docs/adr/0052-subagent-delegation.md)）：查好幾樣再整理、要確認的動作回父輪出卡 | 1 | 1 |
+| | 合計 | 27 | 17 |
 
 **tune／holdout 的用法**：調系統提示、工具說明時**只看 tune**；holdout 是保留驗收用的，改完一輪才跑一次確認沒有退步。
 不要拿 holdout 的失敗回頭調提示（那樣 holdout 就失去意義了）；holdout 一直過不了的，記下來，下一輪換新的 holdout 題目再驗。
@@ -89,6 +90,7 @@
 ```
 
 - `turns`：使用者依序說的話；每一句跑一輪（同一段對話，迴圈的對話記憶照常運作）。
+- `subagents`：`true`＝重放時開 `agent.subagents`（派工題才寫；AI 看得到 `system__delegate`）。沒寫＝關，跟以前一字不差。
 - `tools`：這題可用的假工具。名字是 `群組__動作`（小寫英數，例如 `note__add`，對應指令 `/note_add`）。
   `tools.json` 有的只寫 `{"name": …}`；要改哪個欄位（最常見的是 `results`）就在題目裡寫，會蓋過 `tools.json` 的那一欄。
   - `summary`：工具說明（AI 看到的）。
@@ -156,6 +158,8 @@
 ```
 
 - `turns` 的每一項是一輪；每一步是 `{"text": …}`、`{"tool_calls": […]}` 或兩個都有（同一次回覆）。
+  派工題（`subagents`）的子輪也是同一串：照**叫模型的順序**排（父輪叫 `system__delegate` 那一步之後，接著是小幫手的每一步，
+  小幫手回話之後才回到父輪；例子 `replies/reference/delegate-01.json`）。`system__delegate` 的 `result` 是交回父輪的整段回報。
 - `result`：錄的時候這個呼叫交回 AI 的字（拿掉分隔符之後）。用 `--stamp` 產生，不要手打。
 - `completion_guard`：`"on"`＝錄的時候完成宣稱檢查開著（劇本裡會有「宣稱 → 系統修正 → 真的呼叫」那幾步，例如 `fake_done-01`）；
   沒寫＝`"off"`（以前的劇本都是沒有閘門的外框）。未來承諾的檢查（「會提醒」要有排程回執）也跟著這個開關：

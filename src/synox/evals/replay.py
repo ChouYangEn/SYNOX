@@ -16,6 +16,9 @@ SYNOX：暫存資料夾、真的保管箱、空的 pack 資料夾＋這題的假
 完成宣稱檢查（agent/claims.py，docs/adr/0008）：劇本可以寫 `"completion_guard": "on"`（錄的時候閘門開著，
 劇本裡就有「宣稱 → 系統修正 → 真的呼叫」那幾步）；沒寫＝"off"（以前錄的劇本都是沒有閘門的外框）。
 內建的系統指令（remind__add…）真的執行了也算進 executed（從迴圈的證據帳本拿，不是假工具的紀錄）。
+
+派工題（題目寫 "subagents": true，docs/adr/0052）：重放時開 agent.subagents；子輪（小幫手）的每一步跟父輪排在同一串劇本裡，
+照叫模型的順序吐；父輪 system__delegate 的結果要等子輪做完、父輪下一次叫模型才收得到（_collect 會留著等）。
 """
 
 from __future__ import annotations
@@ -140,7 +143,10 @@ class ReplayAdapter(ChatAdapter):
         if not self._pending:
             return
         results = {m.tool_call_id: delimit.unwrap(m.content)[1] for m in messages if m.role == TOOL}
-        pending, self._pending = self._pending, []
+        pending = self._pending
+        # 這次的 messages 裡沒有的留著等下一次（派工：父輪的 system__delegate 的結果要等子輪做完、父輪下一次叫模型才看得到；
+        # 子輪的 messages 是全新的，docs/adr/0052）。一輪開始時清掉。
+        self._pending = [p for p in pending if p[0] not in results]
         for call_id, call, key in pending:
             if call_id not in results:
                 continue
@@ -214,7 +220,7 @@ class CaseRun:
     observed: Dict[Tuple[int, int, int], str] = field(default_factory=dict)
 
 
-def _build(tmp: str, adapter: ChatAdapter, max_steps: int, guard: str = "off"):
+def _build(tmp: str, adapter: ChatAdapter, max_steps: int, guard: str = "off", subagents: bool = False):
     from isdtelekit.testing import FakeChannel
 
     from synox.app import build
@@ -222,9 +228,12 @@ def _build(tmp: str, adapter: ChatAdapter, max_steps: int, guard: str = "off"):
     from synox.vault import Vault
 
     data = os.path.join(tmp, "data")
+    agent = {"trace": False}                   # 評測不寫追蹤檔（docs/adr/0048）
+    if subagents:                                # 派工題才開（docs/adr/0052；其他題跟以前一字不差）
+        agent["subagents"] = True
     config = SynoxConfig.from_dict({"owner_id": EVAL_OWNER_ID, "data_dir": data, "vault": {"mode": "file"},
                                     "llm": {"kind": "fake", "max_steps": max_steps, "completion_guard": guard},
-                                    "agent": {"trace": False}},          # 評測不寫追蹤檔（docs/adr/0048）
+                                    "agent": agent},
                                    require_token=False, root=tmp)
     api = FakeChannel()
     app = build(config, home=api, adapter=adapter, vault=Vault(os.urandom(32), data), pack_dirs=())
@@ -262,7 +271,7 @@ def run_case(case: Case, recording: dict, *, max_steps: int = DEFAULT_MAX_STEPS,
         return run
     adapter = ReplayAdapter(turns, check_results=check_results)
     with tempfile.TemporaryDirectory(prefix="synox-eval-", ignore_cleanup_errors=True) as tmp:
-        app, api = _build(tmp, adapter, max_steps, recording.get("completion_guard", "off"))
+        app, api = _build(tmp, adapter, max_steps, recording.get("completion_guard", "off"), case.subagents)
         log = fake_tools.install(app, case)
         fakes = {t.name for t in case.tools}
         registry = app.registry
