@@ -130,6 +130,8 @@ def install(app) -> None:
             return
         ttl = app.timing.confirm_ttl
         token = cards.put({"line": info["line"]}, user.tg_id, ttl)
+        from synox.agent.capture import announce_card
+        announce_card(api)                                  # 經 AI：AI 這一步已經寫的字排在卡前面（docs/adr/0054）
         sent = api.send_message(user.tg_id, card_text(info, max(1, int(ttl // 60))), reply_markup={"inline_keyboard": [[
             {"text": "✅ 寫進去", "callback_data": f"{PREFIX}go:{token}"},
             {"text": "❌ 不要", "callback_data": f"{PREFIX}no:{token}"}]]})

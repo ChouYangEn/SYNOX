@@ -9528,6 +9528,10 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       input.size = f.kind === "url" || f.kind === "secret" ? 40 : 20;
       input.value = value !== undefined && value !== null ? String(value) : "";
       if (f.kind === "url" && !input.value && f.default) { input.placeholder = String(f.default); }
+      // 數字欄位的預設只當淡色提示（例如會先思考的來源的回覆上限 4096）；空白照舊不寫進設定
+      if ((f.kind === "int" || f.kind === "float") && !input.value && f.default !== null && f.default !== undefined) {
+        input.placeholder = String(f.default);
+      }
     }
     input.id = id;
     input.setAttribute("data-field", f.name);

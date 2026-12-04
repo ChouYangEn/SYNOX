@@ -26,12 +26,13 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Callable, List, Optional
 
 from isdtelekit.core.registry import BUTTON
 from isdtelekit.core.timing import Pending
 
-from synox.agent.capture import CaptureApi, CardRunApi
+from synox.agent.capture import CaptureApi, CardRunApi, announce_card
 from synox.agent.wake import CardOutcome
 
 PREFIX = "agent_ok:"
@@ -41,8 +42,34 @@ DM_FIRST = "🔒 這個動作要你確認，但我私訊不到你：先私訊我
 NOT_YOURS = "這不是你的按鈕。"
 
 
+KEEP_EXPIRED = 50              # 被 put 清掉、還沒交給 AI 記憶的過期卡最多留幾張（docs/adr/0054）
+
+
 class Cards(Pending):
-    """SDK 的 Pending ＋ 問「這張卡還在、但主人不是你嗎」（take 對別人回 None 但留著卡，按鈕不能因此被拿掉）。"""
+    """SDK 的 Pending ＋ 問「這張卡還在、但主人不是你嗎」（take 對別人回 None 但留著卡，按鈕不能因此被拿掉）。
+    ＋ AI 發的卡過期了沒人按：SDK 的 put 會默默清掉過期的，這裡先把 AI 發的（payload 有 waker）收進 expired，
+    等 ApprovalDesk.take_expired 拿去記進 AI 記憶（docs/adr/0054）。只在記憶體。"""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.expired: List[tuple] = []          # (payload, 主人 id)
+
+    def put(self, payload, owner_id, ttl: float) -> str:
+        """跟 SDK 的 Pending.put 一樣（清掉過期的、放進新的、回 token），但收起過期的 AI 卡與清掉它們在**同一段鎖**裡做完：
+        不會有「收的時候還沒過期、清的時候過期了」而漏記，也不會收兩次。"""
+        token = secrets.token_hex(4)
+        now = self._clock()
+        with self._lock:
+            kept = {}
+            for key, item in self._items.items():
+                if item[2] > now:
+                    kept[key] = item
+                elif isinstance(item[0], dict) and item[0].get("waker") is not None:
+                    self.expired.append((item[0], item[1]))
+            del self.expired[:-KEEP_EXPIRED]
+            kept[token] = (payload, owner_id, now + ttl)
+            self._items = kept
+        return token
 
     def someone_elses(self, token: str, clicker_id) -> bool:
         with self._lock:
@@ -78,18 +105,49 @@ class ApprovalDesk:
             waker = api.waker
         if waker is not None and callable(getattr(waker, "after_card", None)):
             payload["waker"] = waker
+            payload["thread"] = getattr(api, "thread", None)   # 網頁的哪一段對話（過期時記進那一段，docs/adr/0054）
         token = self.pending.put(payload, user.tg_id, ttl)
         shown = " ".join([node.command] + list(argv))
         minutes = max(1, int(ttl // 60))
         listed = ("\n參數：\n" + "\n".join(lines)) if lines else ""
         text = (f"{header}：{shown}\n{node.summary}" + listed + (f"\n{why}" if why else "") +
                 f"\n（{minutes} 分鐘內有效；按 ✅ 才會執行）")
+        announce_card(api)                                 # 經 AI 的工具出卡：AI 已經寫的字先送（docs/adr/0054）
         sent = api.send_message(chat_id, text, reply_markup={"inline_keyboard": [[
             {"text": "✅ 執行", "callback_data": f"{PREFIX}go:{token}"},
             {"text": "❌ 取消", "callback_data": f"{PREFIX}no:{token}"}]]})
         if where != chat_id and getattr(api, "wanted_card", False) is not True:   # 頻道 AI 的管子攔下卡時不多說
             ok = isinstance(sent, dict) and sent.get("ok")
             api.send_message(where, IN_DM if ok else DM_FIRST)
+
+    def take_expired(self, waker, owner_id) -> List[dict]:
+        """這個 AI（waker）發給這個人、已經過期沒人按的卡（還在 pending 裡的、被 put 清掉的都算）：拿出來（之後不會再給），
+        給 AgentLoop 開輪時記進 AI 記憶（docs/adr/0054）。"""
+        now = self.pending._clock()
+        out: List[dict] = []
+        with self.pending._lock:
+            for token, (payload, owner, expires) in list(self.pending._items.items()):
+                if expires <= now and owner == owner_id and isinstance(payload, dict) and payload.get("waker") is waker:
+                    del self.pending._items[token]
+                    out.append(payload)
+            keep = []
+            for payload, owner in self.pending.expired:
+                if owner == owner_id and payload.get("waker") is waker:
+                    out.append(payload)
+                else:
+                    keep.append((payload, owner))
+            self.pending.expired = keep
+        return out
+
+    def _note_expired(self, payload: dict, owner_id) -> None:
+        waker = payload.get("waker")
+        note = getattr(waker, "note_expired", None)
+        if not callable(note):
+            return
+        try:
+            note(payload, self.app.users.get_or_create(owner_id))
+        except Exception:
+            logging.exception("[AGENT] expired-card note failed (ignored)")
 
     def _restore(self, token: str, payload, owner_id: int, expires: float) -> None:
         """按 ✅ 時還沒解鎖：卡不作廢（ADR 0025 §5.4），原樣放回去、期限不變。"""
@@ -118,6 +176,8 @@ class ApprovalDesk:
         api.remove_buttons(cb.chat_id, cb.message_id)
         if payload is None:
             api.send_message(cb.chat_id, EXPIRED)
+            if held is not None and held[1] in (None, cb.clicker_id) and isinstance(held[0], dict):
+                self._note_expired(held[0], cb.clicker_id)     # 本人按到過期的 AI 卡：馬上記進 AI 記憶
             return
         shown = " ".join([node.command if node else payload["path"]] + payload["argv"])
         grant = payload.get("grant") or ""

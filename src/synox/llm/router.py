@@ -341,6 +341,11 @@ class RouterAdapter(ChatAdapter):
         """「測一下」只測主要來源（備援各自在設定頁測）。"""
         return self.primary.probe()
 
+    def health_probe(self) -> Optional[str]:
+        """AI 延後工作的探測：轉給主要來源的 health_probe（接得通但回空白＝恢復）；主要來源沒有就退回 probe()。"""
+        check = getattr(self.primary, "health_probe", None) or self.primary.probe
+        return check()
+
     def status(self) -> List[dict]:
         """每個成員現在的狀態（冷卻到什麼時候、上次的錯）；router 沒有 status() 就只列名字。"""
         rows = {m.profile.id: {"id": m.profile.id, "label": m.label, "cooling_until": None, "last_error": ""}

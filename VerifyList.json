@@ -3,6 +3,30 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "thinking-source-max-tokens",
+      "what": "LLOP 與 local/* 來源沒填回覆上限時至少 4096（使用者填的優先、全域更大照全域、付費雲端與舊四種不變、設定頁 default 4096 只當提示）；health_probe 把接得通但回空白當恢復、測一下照舊（ADR 0046、0053）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_llm_sources.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 21 passed (ntu_easy_llm 0.6.0a4; no network)"
+    },
+    {
+      "id": "deferred-probe-empty-is-recovered",
+      "what": "AI 延後工作的探測：接得通但回空白（bad_response＋probe_empty）＝恢復、照常放、不清不通知；格式看不懂照舊清空；沒有 health_probe 的舊式 adapter 退回 probe()；RouterAdapter 轉給主要來源（ADR 0053）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 53 passed (no network)"
+    },
+    {
+      "id": "agent-loop-a-pack",
+      "what": "一輪的幾個小改（ADR 0054）：工具呼叫前寫的字不掉、出卡那一輪先說話再出卡（過閘門、工具卡經 announce_card）、使用者原話裡偽造的 SYNOX 分隔符不叫模型（含插話）、未知例外只給固定一句（LLMError 與延後工作那一行照舊）、系統提示的答案兩條、AI 發的卡過期記進記憶；五個開關的解析與 opt；loop 清理與記憶鍵三個小漏洞；E09／E15 的新斷言與關掉時一字不差",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_loop_cleanup.py", "tests/test_loop_opts.py", "tests/test_keep_text.py", "tests/test_forged_input.py", "tests/test_plain_errors.py", "tests/test_answer_rules.py", "tests/test_card_expired_note.py", "tests/test_turn_exits.py", "tests/test_prompt.py", "tests/test_prompt_tail.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "all passed after the review fixes and the trailing-promise fix; full suite 4790 passed, 16 skipped, 1 failed (test_check_version_consistency::test_this_repo: src changed after the v0.3.0-alpha.2 tag, version not bumped on purpose; main fails it too), then 4 more tests in test_keep_text.py, all pass; eval 42/42"
+    },
+    {
       "id": "ai-deferred-retry",
       "what": "AI 不可用時的延後工作（ADR 0053）：Claude Code 錯誤分類與 retry_after、400 花費上限算額度用完、內建重試只在開關開時傳 env、可排才排、auto 自動重跑一次／又失敗出卡、ask 接著做不重做、notify 只通知、探測一次放一件、退避、不可排的錯清空並通知、排太久與之後有新一輪改先問、24 小時過期、/ai_retry_list 取消、備援卡多一顆鍵、保管箱存檔（重開、沒保管箱、壞檔、舊格式、太新）、四個入口經 aicall、關掉＝逐字照舊",
       "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_claude_code_classify.py", "tests/test_turn_exits.py", "tests/test_steering.py"],
@@ -88,7 +112,7 @@
       "run": ["python", "-m", "pytest", "-q", "--deselect", "tests/test_web.py::test_port_already_in_use_is_a_bind_failure"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": ["heavy"], "since": "2026-11-19",
-      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows, ntu_easy_llm 0.6.0a3: 4444 passed, 16 skipped, 1 failed = the known tag check in test_check_version_consistency::test_this_repo (any commit after the v0.2.2-alpha.4 tag). Same tree with 0.6.0a2 at the tag: 4445 passed, 16 skipped"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows, ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network: 4724 passed, 16 skipped, 1 failed = the known tag check in test_check_version_consistency::test_this_repo (any commit after the v0.3.0-alpha.2 tag). Same suite on the untouched base (the release merge): 4723 passed, 16 skipped, 0 failed"
     },
     {
       "id": "llm-source-tree",
@@ -96,7 +120,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_llm_sources.py", "tests/test_llm_router.py", "tests/test_settings_catalog.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-12-01", "last_result": "36 passed with ntu_easy_llm 0.6.0a3 (router + HTTP adapters)"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "37 passed (ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network)"
     },
     {
       "id": "model-picker",
@@ -104,7 +128,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_model_picker.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-12-01", "last_result": "18 passed with ntu_easy_llm 0.6.0a3"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "18 passed (ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network)"
     },
     {
       "id": "web-update-and-deps-sync",
@@ -112,7 +136,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_update_web.py", "tests/test_update_deps.py", "tests/test_update.py", "tests/test_update_channels.py", "tests/test_update_testpath.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-12-01", "last_result": "Windows: 135 passed (ntu_easy_llm 0.6.0a3)"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 135 passed (ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network)"
     },
     {
       "id": "guide-and-landing-follow-the-version",
@@ -120,23 +144,23 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_build_guide.py", "tests/test_artifact_registry.py", "tests/test_release_script.py", "tests/test_check_version_consistency.py::test_built_pages_with_an_old_version_are_reminders"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-11-23",
-      "status": "pass", "last_run": "2026-11-23", "last_result": "Windows: 84 passed (Node present, so scripts/check_guide.js ran too)"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 84 passed (Node present, so scripts/check_guide.js ran too)"
     },
     {
       "id": "easy-llm-pin",
-      "what": "pyproject 的 llm 與 llop 兩組釘同一個 ntu_easy_llm wheel；ntu_easy_llm 的雙語原因（0.6.0a3 的寫法，斜線前面沒有空白）在設定頁只留中文",
+      "what": "pyproject 的 llm 與 llop 兩組釘同一個 ntu_easy_llm wheel；ntu_easy_llm 的雙語原因（0.6.0a3 起的寫法，斜線前面沒有空白；現在釘 0.6.0a4）在設定頁只留中文",
       "run": ["python", "-m", "pytest", "-q", "tests/test_update_deps.py::test_project_reads_the_real_pyproject_and_skips_dev", "tests/test_llm_sources.py::test_subscription_reason_is_chinese_only"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-01",
-      "status": "pass", "last_run": "2026-12-01", "last_result": "2 passed (ntu_easy_llm 0.6.0a3)"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "2 passed (ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network)"
     },
     {
       "id": "llop-v04-limits-and-flow",
-      "what": "LLOP 0.4：429（tokens_limit_exceeded／rate_limit_exceeded＋Retry-After）說要等多久、403 key_disabled 說找管理員（kind 不變）；設定頁與安裝教學是 prepare／add／add-plain、沒有 enroll 與帳號密碼",
+      "what": "LLOP 0.4：會先思考的模型回空白時「測一下」與對話提醒講清楚（建議 max_tokens 4096 以上）；429（tokens_limit_exceeded／rate_limit_exceeded＋Retry-After）說要等多久、403 key_disabled 說找管理員（kind 不變）；設定頁與安裝教學是 prepare／add／add-plain、沒有 enroll 與帳號密碼",
       "run": ["python", "-m", "pytest", "-q", "tests/test_llm_limits.py", "tests/test_llm_sources.py", "tests/test_build_guide.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
-      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 37 passed (ntu_easy_llm 0.6.0a3, LLOP SDK 0.3.0a3 installed; no network)"
+      "status": "pass", "last_run": "2026-12-04", "last_result": "Windows: 38 passed (ntu_easy_llm 0.6.0a4, LLOP SDK 0.4.0a2 installed; no network; includes the thinking-model empty-reply message test)"
     }
   ]
 }
