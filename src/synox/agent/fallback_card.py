@@ -24,6 +24,7 @@ from typing import Callable, Optional
 from synox.agent.approve import EXPIRED, NOT_YOURS, Cards
 
 PREFIX = "agent_fb:"
+LATER_LABEL = "⏰ 恢復後自動重跑"
 HALFWAY = ("這一句已經做了一部分（或帶了附件），所以不自動換來源重送，免得重複做。"
            "請再說一次要接著做什麼；備援的設定會照常決定下一句用哪個來源。")
 
@@ -42,17 +43,25 @@ class FallbackDesk:
             ttl = max(1.0, min(ttl, expires - time.time()))
         return ttl
 
-    def offer(self, api, chat_id: int, user, error, resend: Optional[Callable[[], None]]) -> None:
-        """error：llm.router.FallbackAsk。resend：重跑剛剛那一輪的函式（None＝做到一半，不給重送）。"""
+    def offer(self, api, chat_id: int, user, error, resend: Optional[Callable[[], None]], *,
+              later: Optional[Callable[[], str]] = None) -> None:
+        """error：llm.router.FallbackAsk。resend：重跑剛剛那一輪的函式（None＝做到一半，不給重送）。
+        later（docs/adr/0053 §8）：AI 延後工作開著時，「改用」下面多一顆〔⏰ 恢復後自動重跑〕；按了叫它（回一句給人看的字）。
+        沒給＝卡一字不變。"""
         if resend is None or not error.choices:
             api.send_message(chat_id, f"⚠️ AI 沒有回應：{error}\n{HALFWAY}")
             return
         ttl = self.ttl_for(error)
         where = chat_id
         chat_id = getattr(user, "tg_id", chat_id)               # 跟核准卡一樣：一律送下令那個人的私訊
-        token = self.pending.put({"error": error, "resend": resend}, user.tg_id, ttl)
+        payload = {"error": error, "resend": resend}
+        if later is not None:
+            payload["later"] = later
+        token = self.pending.put(payload, user.tg_id, ttl)
         rows = [[{"text": f"改用 {label} 重送", "callback_data": f"{PREFIX}use:{token}:{i}"}]
                 for i, (_mid, label) in enumerate(error.choices)]
+        if later is not None:                                   # 一顆一排（字完整）
+            rows.append([{"text": LATER_LABEL, "callback_data": f"{PREFIX}later:{token}"}])
         rows.append([{"text": "❌ 不用", "callback_data": f"{PREFIX}no:{token}"}])
         minutes = max(1, int(ttl // 60))
         api.send_message(chat_id, f"⚠️ {error}\n按「改用」會用那個來源把剛剛那句重送一次。\n（{minutes} 分鐘內有效）",
@@ -74,6 +83,13 @@ class FallbackDesk:
             api.send_message(cb.chat_id, EXPIRED)
             return
         error = payload["error"]
+        if action == "later" and callable(payload.get("later")):     # 〔⏰ 恢復後自動重跑〕（docs/adr/0053 §8）
+            try:
+                api.send_message(cb.chat_id, payload["later"]())
+            except Exception:
+                logging.exception("[AGENT] could not queue the sentence for later")
+                api.send_message(cb.chat_id, EXPIRED)
+            return
         if action != "use":
             api.send_message(cb.chat_id, "好，不換來源。")
             return

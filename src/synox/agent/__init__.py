@@ -275,10 +275,23 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
         desk.on_done = loop.note
         app.dispatcher.fallback = AgentFallback(app, loop)
     app.extras["synox_agent"] = loop
+    _deferred_adapter(app, adapter, agent)
     rt = getattr(app, "extras", {}).get("synox_runtime")
     if rt is not None:                                  # 常駐助理（母 session）用同一個 adapter
         rt.mother.adapter = adapter
     return loop
+
+
+def _deferred_adapter(app, adapter, agent: dict) -> None:
+    """AI 延後工作（docs/adr/0053）：開著時 Claude Code（含備援裡的）的內建重試調成 agent.deferred_claude_retries
+    （「馬上再試」只在 adapter 這一層）；換了來源＝「AI 現在能不能用」重新算。關著＝不動 adapter（不傳 env，跟以前一樣）。"""
+    from synox.agent import aicall, deferred
+    if not deferred.enabled(agent):
+        return
+    from synox.llm.router import claude_members
+    for member in claude_members(adapter):
+        member.internal_retries = deferred.setting(agent, "deferred_claude_retries")
+    aicall.health_of(app).reset()
 
 
 def agent_settings(config) -> dict:
