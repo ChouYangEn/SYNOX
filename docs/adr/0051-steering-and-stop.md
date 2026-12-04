@@ -459,7 +459,8 @@ if <被 _kill_tree 收掉的>:
   把預設區塊整個比對，那支測試不准為新碼改斷言）；沒寫＝`config.AGENT_STEERING_DEFAULTS`（`steer.enabled()` 判斷：有 `agent` 區塊而沒寫＝開）。
 - **剛叫停、還沒停下時打的一般字**不插進那一輪（不然會跟著一起被停掉），排成下一輪。有附件的那一則即使是停用詞也不當停。
 - **短回覆**：Telegram 用 `post("sendMessage", disable_notification=true)`（vendor 的 `send_message` 沒有不響的選項）；配對過的擁有者
-  （telegram_link）用 update 裡真的聊天 id，所以 `MessageIdEntry` 的 contextvar 存 `(聊天 id, 訊息 id)`。Discord 走 `quiet=True`。
+  （telegram_link）用 update 裡真的聊天 id，所以 contextvar 存 `(聊天 id, 訊息 id)`。Discord 走 `quiet=True`。
+- **訊息 id 的拿法**：不換掉 `app.telegram` 這個物件（別的程式與測試認得它是 `LinkedEntry`），只把它的 `dispatch` 包一層（`steer.install_entry`／`with_message_id`）；`MessageIdEntry` 留著當同一個包法的物件版。
 - **列出被取消的排隊輪**只列人話（叫醒輪不列、不記）；Telegram 的附件標記寫成「（附件：檔名）」。
 - 追蹤多一個階段 `turn.stop`（`force`、`source`、`dropped`；不寫誰、不寫字）。
 - `ActiveTurns` 的鍵改成 `(scope, key)`（`SCOPE_CHAT`／`SCOPE_ROOM`），`get(key, scope=…)`；0048 的審核修正一起做了（同分支第一個 commit）。
