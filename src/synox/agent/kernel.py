@@ -7,7 +7,7 @@
     EXIT_*        出口代號（ADR 0048 §5）：每個出口在原地送完、寫完記憶之後 ctx.finish(代號)。
 
 插話與中斷（docs/adr/0051，agent/steer.py、agent/stop.py、agent/lanes.py）用 TurnInbox.put、CancelFlag.request；
-TurnContext.child 留給之後的子 agent（0052）。token／秒數的限制欄位在、值是 0（不強制）。
+子 agent（docs/adr/0052，agent/delegate.py）用 TurnContext.child、TurnLimits.slice（SPENT＝已經用完）；主輪的 token／秒數不強制（值是 0）。
 hook 的錯不會讓一輪壞掉（loop 的 _hooks 包 try/except）。
 """
 
@@ -43,7 +43,7 @@ EXIT_REPEAT_FAIL = "repeat_fail"            # E16：同一個呼叫連續失敗 
 EXIT_OUT_OF_STEPS = "out_of_steps"          # E17：步數用完（detail：summary｜fallback｜blocked）
 EXIT_CRASH = "crash"                        # E18：沒接住的例外（_close_turn 時 exit 還是空的）
 EXIT_FORGED_INPUT = "forged_input"          # E21：使用者原話裡有偽造的分隔符，不叫模型（docs/adr/0054）
-# E19／E20：使用者叫停／強制停（docs/adr/0051）；sub_limit 保留給之後的子 agent
+# E19／E20：使用者叫停／強制停（docs/adr/0051）；sub_limit：子輪的步數、秒數或 token 到上限（docs/adr/0052，只有子輪會用）
 EXIT_CANCELLED, EXIT_FORCED, EXIT_SUB_LIMIT = "cancelled", "forced", "sub_limit"
 EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION_FAILED, EXIT_BUDGET_MID,
          EXIT_FALLBACK_ASK, EXIT_LLM_ERROR, EXIT_ADAPTER_CRASH, EXIT_WAKE_QUIET, EXIT_CLAIM_BLOCKED, EXIT_CLAIM_NUDGED,
@@ -53,32 +53,46 @@ EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION
 # ctx.sent 的種類（給追蹤看「這一輪送了哪幾種東西」）
 SENT_ANSWER, SENT_ERROR, SENT_NOTE, SENT_CARD = "answer", "error", "note", "card"
 
-# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051）
-TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped")
+# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051；held：子輪攔下要確認的動作、沒有做，
+# docs/adr/0052）
+TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped", "held")
 
 
 def new_turn_id() -> str:
     return secrets.token_hex(4)
 
 
+SPENT = -1                          # TurnLimits 的某一項「已經用完」（0 是「不限」；docs/adr/0052 接子 agent 時定的）
+
+
 @dataclass
 class TurnLimits:
-    steps: int                      # 這一輪最多幾步（＝AgentLoop.max_steps；子輪從父輪切）
-    tokens: int = 0                 # 0＝不限（這一批不強制）
-    seconds: float = 0.0            # 0＝不限（這一批不強制）
+    steps: int                      # 這一輪最多幾步（＝AgentLoop.max_steps；子輪從父輪切）；SPENT＝已經用完
+    tokens: int = 0                 # 0＝不限；SPENT＝已經用完（主輪不強制；子輪由 loop 在叫模型之前檢查）
+    seconds: float = 0.0            # 同上
 
     def slice(self, *, steps: int, tokens: int = 0, seconds: float = 0.0,
               used_steps: int = 0, used_tokens: int = 0, elapsed: float = 0.0) -> "TurnLimits":
-        """子輪的限制：每一項取 min(要的, 父輪剩的)；父輪不限的那一項＝要的。剩 0 的那一項＝0（子輪一開始就到上限）。
-        要的是 0（不限）而父輪有限＝父輪剩的。"""
+        """子輪的限制：每一項取 min(要的, 父輪剩的)；父輪不限（0）的那一項＝要的。父輪那一項已經用完（剩的 ≤ 0，
+        或本來就是 SPENT）＝SPENT（子輪一開始就到上限；不能寫 0，0 是「不限」）。要的是 0（不限）而父輪有限＝父輪剩的。"""
         def cut(want, limit, used):
+            want = max(0, want)
             if not limit:
                 return want
-            left = max(0, limit - used)
+            left = limit - used if limit > 0 else 0
+            if left <= 0:
+                return SPENT
             return min(want, left) if want else left
-        return TurnLimits(steps=max(0, int(cut(steps, self.steps, used_steps))),
-                          tokens=max(0, int(cut(tokens, self.tokens, used_tokens))),
-                          seconds=max(0.0, float(cut(seconds, self.seconds, elapsed))))
+        return TurnLimits(steps=int(cut(int(steps), self.steps, used_steps)),
+                          tokens=int(cut(int(tokens), self.tokens, used_tokens)),
+                          seconds=float(cut(float(seconds), self.seconds, elapsed)))
+
+    @staticmethod
+    def over(limit, used) -> bool:
+        """這一項到上限了沒：0＝不限（永遠沒到）、SPENT（或任何負數）＝已經用完、其他＝used ≥ limit。"""
+        if not limit:
+            return False
+        return limit < 0 or used >= limit
 
     def as_dict(self) -> dict:
         return {"steps": self.steps, "tokens": self.tokens, "seconds": self.seconds}
@@ -267,6 +281,8 @@ class TurnContext:
     closed: bool = False            # 收尾開始了（_close_turn 設；之後的叫停只處理排隊的，見 stop.request）
     closing: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)   # 「叫停」與「收尾」互斥
     restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）
+    up: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 子輪的父輪物件（child 設；phase 往上同步）
+    sub: Optional[object] = field(default=None, repr=False, compare=False)   # 子輪的結果（agent/delegate.SubRun；主輪＝None）
 
     def finish(self, code: str, detail: str = "") -> None:
         """出口在原地送完、寫完記憶之後呼叫。只記第一次（同一輪呼叫兩次＝程式寫錯，記一行 log、保留第一個）。"""
@@ -278,8 +294,8 @@ class TurnContext:
         self.exit_detail = str(detail or "")
 
     def child(self, *, limits: TurnLimits, kind: str = TURN_SUB) -> "TurnContext":
-        """子輪（之後的子 agent 用）：新的 turn_id、parent＝self.turn_id、depth＋1、key 跟父輪一樣、
-        cancel 連到父輪、同一個 trace 檔（記錄帶 parent）、outbox＝None（子輪不能自己送東西給人）。"""
+        """子輪（子 agent，docs/adr/0052）：新的 turn_id、parent＝self.turn_id、depth＋1、key 跟父輪一樣、
+        cancel 連到父輪、同一個 trace 檔（記錄帶 parent）、outbox＝None（子輪不能自己送東西給人）、up＝父輪物件。"""
         turn_id = new_turn_id()
         cancel = CancelFlag()
         cancel.link(self.cancel)
@@ -287,7 +303,7 @@ class TurnContext:
         return TurnContext(turn_id=turn_id, key=self.key, chat_id=self.chat_id, user_id=self.user_id, kind=kind,
                            limits=limits, api=self.api,
                            trace=child_trace(turn_id, self.turn_id) if callable(child_trace) else self.trace,
-                           outbox=None, parent=self.turn_id, depth=self.depth + 1, cancel=cancel)
+                           outbox=None, parent=self.turn_id, depth=self.depth + 1, cancel=cancel, up=self)
 
     @property
     def elapsed(self) -> float:
