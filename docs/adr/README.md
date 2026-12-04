@@ -82,6 +82,6 @@
 | [0050](0050-turn-delivery-status-card.md) | 一輪的送出：不響的狀態卡（人話步驟、結束收掉）、送出順序「答案 → 面板 → 核准卡」、出錯只響一則；`agent.status_card`（預設關），通道撐不住就照現行；跟 0037／0038 的關係 | 提案（還沒有程式） |
 | [0051](0051-steering-and-stop.md) | 輪中插話與中斷：每段對話一條先進先出的佇列（叫醒輪也排進去、插話只收人話）、AI 在跑時的新話接進正在跑的那一輪（👀、`before_model` 接、同一步還沒開始的呼叫跳過）、`/ai_stop`／狀態卡〔⏹ 停〕／整句「停」＝中斷、再按一次＝強制停（殺 `claude -p` 整棵程序樹）；`agent.steering` | 已實作（狀態卡上的〔⏹ 停〕等 0050） |
 | [0052](0052-subagent-delegation.md) | 子 agent 派工：內部工具 `system__delegate`、子輪全新 context、工具只能收窄（每次仍過 `ai_decision`）、不發核准卡、深度預設 2 上限 3、每輪最多 3 次、循序、預算從父輪切、結果包分隔符、證據併回父輪帳本；`agent.subagents`（預設關） | 提案（還沒有程式） |
-| [0053](0053-deferred-ai-work.md) | AI 不可用時的延後工作：`ClaudeCodeAdapter` 帶錯誤種類與 `retry_after`（逾時也是一種）、只在一層重試、可排的才排、四個叫 AI 的地方同一個入口、佇列存保管箱、恢復後零工具的輪自動重跑一次／做到一半的先問、`/ai_retry_list`；`agent.deferred` | 提案（還沒有程式） |
+| [0053](0053-deferred-ai-work.md) | AI 不可用時的延後工作：`ClaudeCodeAdapter` 帶錯誤種類與 `retry_after`（逾時也是一種）、只在一層重試、可排的才排、四個叫 AI 的地方同一個入口、佇列存保管箱、恢復後零工具的輪自動重跑一次／做到一半的先問、`/ai_retry_list`；`agent.deferred` | 已實作 |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

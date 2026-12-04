@@ -3,6 +3,14 @@
   "note": "Run from the repository root after `pip install -e .`. From a git worktree, set PYTHONPATH to that worktree's src and vendor folders so the tests import the worktree, not another checkout. Human checks live in HumanTestList.md. Neither file ships in releases.",
   "items": [
     {
+      "id": "ai-deferred-retry",
+      "what": "AI 不可用時的延後工作（ADR 0053）：Claude Code 錯誤分類與 retry_after、400 花費上限算額度用完、內建重試只在開關開時傳 env、可排才排、auto 自動重跑一次／又失敗出卡、ask 接著做不重做、notify 只通知、探測一次放一件、退避、不可排的錯清空並通知、排太久與之後有新一輪改先問、24 小時過期、/ai_retry_list 取消、備援卡多一顆鍵、保管箱存檔（重開、沒保管箱、壞檔、舊格式、太新）、四個入口經 aicall、關掉＝逐字照舊",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_ai_deferred.py", "tests/test_claude_code_classify.py", "tests/test_turn_exits.py", "tests/test_steering.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-04",
+      "status": "pass", "last_run": "2026-12-04", "last_result": "all passed; after the review fixes (M1-M6) full suite 4722 passed, only the baseline failure (test_check_version_consistency::test_this_repo); eval 42/42"
+    },
+    {
       "id": "turn-steering",
       "what": "輪中插話與中斷（ADR 0051）：插話在下一次叫模型時接進同一輪、同一步沒開始的呼叫跳過、剩下的變下一輪、佇列照到達順序、叫醒輪與附件不插、6 位數先給驗證碼、👀／短回覆、/ai_stop／停用詞／按鈕、連排隊的一起停、強制停殺得到假的程序樹、關掉＝舊的鎖",
       "run": ["python", "-m", "pytest", "-q", "tests/test_steering.py", "tests/test_turn_exits.py", "tests/test_turn_kernel.py"],

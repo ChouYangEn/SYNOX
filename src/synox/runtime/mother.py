@@ -187,7 +187,9 @@ class MotherSession:
         messages = [Message(SYSTEM, "\n".join(parts))] + past + [Message(USER, text)]
         self.running = True
         try:
-            reply = self.adapter.chat(messages, ())
+            from synox.agent import aicall              # 叫 AI 的同一個入口（docs/adr/0053；錯誤照舊丟回網頁、不排）
+            adapter = self.adapter
+            reply = aicall.call(self.app, aicall.MOTHER_CHAT, lambda: adapter.chat(messages, ()))
         finally:
             self.running = False
         self.last_active_at = self._clock()
@@ -220,6 +222,13 @@ class MotherSession:
         叫 AI 的時候不拿記憶的鎖（清空記憶不用等 AI 回來）；同時只會有一次（Heartbeat 自己的鎖）。"""
         if self.state == "off":
             return Verdict()
+        from synox.agent import aicall                  # 叫 AI 的同一個入口（docs/adr/0053）
+        if aicall.enabled(self.app):                    # AI 已知不能用、還沒到恢復時間：這次巡邏跳過（不叫 AI、不算失敗）
+            health = aicall.health_of(self.app)
+            until = health.until()
+            if health.is_down() and until is not None and until > self._clock():
+                logging.info("[MOTHER] patrol skipped: the AI is known to be unavailable for now")
+                return Verdict()
         self.running = True
         try:
             nonce = delimit.new_nonce()
@@ -229,7 +238,8 @@ class MotherSession:
             for turn in past:
                 messages += [Message(USER, turn.get("said", "")), Message(ASSISTANT, turn.get("answer", ""))]
             messages.append(Message(USER, f"現在是 {when}。這一次巡到的狀況（資料）：\n" + delimit.wrap(facts, nonce)))
-            reply = self.adapter.chat(messages, ())
+            adapter = self.adapter
+            reply = aicall.call(self.app, aicall.PATROL, lambda: adapter.chat(messages, ()))
             self.last_active_at = self._clock()
             self._usage(reply.usage)
             verdict = parse_reply(reply.text or "")

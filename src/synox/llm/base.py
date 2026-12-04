@@ -89,14 +89,23 @@ class LLMError(Exception):
     """叫不動 LLM；訊息是給人看的一句話。
 
     kind：錯誤的種類（ntu_easy_llm 0.6 的 ErrorKind 字串值，例如 "quota_exhausted"；docs/adr/0046）；
-    不知道＝""。備援（llm.waterfall）照它判斷要不要換來源；畫面只看訊息。"""
+    不知道＝""。備援（llm.waterfall）照它判斷要不要換來源；畫面只看訊息。
+    retry_after：伺服器或訊息說「多久之後再試」（秒；docs/adr/0053）；不知道＝None。AI 延後工作照它排下一次探測。"""
 
     kind: str = ""
+    retry_after: Optional[float] = None
 
-    def __init__(self, *args, kind: str = ""):
+    def __init__(self, *args, kind: str = "", retry_after: Optional[float] = None):
         super().__init__(*args)
         if kind:
             self.kind = str(kind)
+        if retry_after is not None:
+            try:
+                value = float(retry_after)
+            except (TypeError, ValueError):
+                value = None
+            if value is not None and value == value and value >= 0:      # NaN、負的＝不知道
+                self.retry_after = value
 
 
 class ChatAdapter:
@@ -114,14 +123,17 @@ class ChatAdapter:
         raise NotImplementedError
 
     probe_kind: str = ""      # 上一次 probe 失敗的錯誤種類（kinds.py；不知道＝""）：設定頁分辨「模型打錯」與「連不到」
+    probe_retry_after: Optional[float] = None   # 上一次 probe 失敗時錯誤帶的 retry_after（AI 延後工作的探測用，docs/adr/0053）
 
     def probe(self) -> Optional[str]:
         """真的打一句確認接得通。None＝好；否則一句人話（種類放在 probe_kind）。"""
         self.probe_kind = ""
+        self.probe_retry_after = None
         try:
             reply = self.chat([Message(USER, "請只回一個字：好")])
         except LLMError as e:
             self.probe_kind = str(getattr(e, "kind", "") or "")
+            self.probe_retry_after = getattr(e, "retry_after", None)
             return str(e)
         except Exception as e:                        # 測一下不該讓精靈當掉
             return f"測試失敗：{e}"

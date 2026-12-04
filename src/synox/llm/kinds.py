@@ -109,7 +109,23 @@ def wait_text(seconds) -> str:
     return f"約 {-(-whole // 3600)} 小時"
 
 
-_QUOTA = ("insufficient_quota", "quota_exceeded", "key_exhausted", "exceeded your current quota", "credit balance")
+# 額度用完的字樣。後面幾個是使用者自己設的花費上限（docs/adr/0053：Claude API 的組織／workspace 花費上限回 400 不是 429，
+# 不能照「400＝請求寫錯」）【待實測：各 API 的實際內文】。不收單獨的 "budget"：「thinking.budget_tokens 太大」也是 400。
+_QUOTA = ("insufficient_quota", "quota_exceeded", "key_exhausted", "exceeded your current quota", "credit balance",
+          "spend limit", "spending limit", "usage limit", "budget limit", "budget exceeded", "exceeded your budget",
+          "budget_exceeded")
+
+# AI 延後工作（docs/adr/0053 §4）：暫時性、可以排起來等恢復的種類；NEVER＝照現在說、不排（金鑰、權限、對話太長…）。
+# bad_request 不在兩邊：只有訊息裡有 _QUOTA 字樣（花費上限）才當額度用完（agent/aicall.retryable 判斷）。
+RETRYABLE = ("rate_limited", "overloaded", "server_error", "connection", "timeout", "quota_exhausted")
+NEVER = ("auth_invalid", "permission", "trust", "link_changed", "context_too_long", "model_not_found",
+         "tools_unsupported", "bad_response", "unknown", "aborted")
+
+
+def quota_words(text: str) -> bool:
+    """這段字裡有額度用完／花費上限的字樣（小寫比對）。"""
+    low = (text or "").lower()
+    return any(m in low for m in _QUOTA)
 _CONTEXT = ("context_length_exceeded", "maximum context length", "context size has been exceeded")
 # 模型名稱打錯／伺服器上沒有：OpenAI 是 404＋model_not_found，相容伺服器常常是 400／404＋「model … not found／does not exist」
 _MODEL = ("model_not_found", "no such model", "model not found", "does not exist", "not found")
