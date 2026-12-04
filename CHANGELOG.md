@@ -1,8 +1,13 @@
 # Changelog
 
-## 未發佈（AI 助理的幾個小改，ADR 0054）
+## 0.3.0-alpha.3（2026-12-04）
 
-### AI 助理（每一項都可以在 `config.json` 的 `agent` 區塊關掉，關掉＝跟以前一字不差）
+這版重點：AI 先回答再呼叫工具時，前面那段答案不再不見；要你按確認卡的那一輪，AI 先說為什麼、再出卡；會先思考的模型（LLOP、本地來源）一次就有答案。
+怎麼更新：從 0.3.0-alpha.x 或 0.2.2-alpha.4 來的人照舊更新（預覽版：`Update.bat -IncludePrerelease`；這版沒有簽章，加 `-AllowUnsigned`，或 `Update.bat -FromZip <ZIP> -AllowUnsigned`）。設定、資料、工具都不動。
+
+### AI 助理的幾個小改，ADR 0054
+
+#### AI 助理（每一項都可以在 `config.json` 的 `agent` 區塊關掉，關掉＝跟以前一字不差）
 
 - **AI 在呼叫工具之前寫的字不再不見**（`agent.keep_text`）：AI 先回答了你的問題、接著順手呼叫工具，最後只說一句「記好了」時，
   前面那段答案以前不會送出來；現在會跟最後那句合成一則送給你（很短的「我查一下」這類過場不放）。
@@ -16,14 +21,14 @@
 - **確認卡過期沒按，AI 會知道**（`agent.note_expired`）：以前卡過期了 AI 下一輪還以為在等你按；現在會記一筆「確認卡過期了，沒有執行」，
   你按到過期的卡時也一樣（給你看的字不變）。
 
-### 開發者
+#### 開發者
 
 - agent loop 清理：拿掉沒人用的舊名字（`loop.cannot_do_line`、`time_line`、`tail_rules`、`TAIL_HEAD`、`head_lines`、`WEEKDAYS`、`HIDDEN_GROUPS`；
   要用的改用 `agent/prompt.py` 的同名函式與常數）；`/ai_reset`、「＋新對話」之後不再留下那段對話的卡片結果與鎖。
 - 經 AI 呼叫的工具自己出確認卡時，送卡之前叫 `synox.agent.capture.announce_card(api)`（AI 已經寫的字才會排在卡前面）。
 - ADR 0036（三角審查，提案）補了前身專案驗收的四條教訓（看不出來算過、問題要有證據、同一輪內修、以一段對話為單位）。
 
-## 未發佈（docs/llop-docs-sync、fix/thinking-models）
+### docs/llop-docs-sync、fix/thinking-models
 
 - **LLOP 與本地（`local/…`）來源，回覆長度上限沒填時用 4096**（ADR 0046）：會先思考的模型在 1024 下常常想完就用光、回空白，
   要等 AI 自動加倍重試兩三次才有答案。現在這些來源在「細節」沒填「回覆長度上限」時至少用 4096（全域設得更大就照全域），
@@ -43,6 +48,7 @@
   新增「AI 來源：接 LLOP（明文或加密）」的步驟（[docs/advanced-install.md](docs/advanced-install.md)）：明文 `llmop client add-plain`、
   加密 `llmop client prepare` → 把公鑰交給管理員 → `llmop client add --fingerprint … --test`；`max_tokens` 至少 4096；
   直連的長回答約 100 秒會被 Cloudflare 一類的通道切斷。
+
 
 ## 0.3.0-alpha.2（2026-12-04）
 
