@@ -292,6 +292,14 @@ def test_sub_capture_holds_everything_sent_to_people():
 
         def typing(self, chat_id):
             sent.append(("typing", chat_id))
+
+        def remove_buttons(self, *a, **k):
+            sent.append(("remove_buttons", a, k))
+
+        def react(self, *a, **k):
+            sent.append(("react", a, k))
+
+        supports_html = True
     cap = delegate.SubCaptureApi(Real(), 7)
     assert cap.send_message(7, "純文字")["ok"]
     cap.send_message(7, "看這裡", reply_markup={"inline_keyboard": [[{"text": "A", "callback_data": "x:1"}]]})
@@ -301,13 +309,19 @@ def test_sub_capture_holds_everything_sent_to_people():
     cap.send_media_group(7, ["a", "b"])
     cap.send_image(7, [object()], caption="一張")
     cap.edit_message_text(7, 1, "改掉")
+    cap.remove_buttons(7, 1)                                              # 白名單以外的呼叫一律攔下
+    cap.react(7, 1, "👀")
+    assert getattr(cap, "supports_html", "沒有") == "沒有"               # 不是可呼叫的：當作沒有
+    with pytest.raises(AttributeError):
+        cap.no_such_method
     assert not cap.wanted_card
     cap.send_message(7, "卡", reply_markup={"inline_keyboard": [[{"text": "✅", "callback_data": "agent_ok:go:t"}]]})
     assert cap.wanted_card and cap.waker is None
     cap.typing(7)                                                         # 「輸入中」不是訊息：照常
     assert sent == [("typing", 7)]
     text = cap.close()
-    assert text.splitlines()[0] == "純文字" and text.count("小幫手不轉送") == 7
+    assert text.splitlines()[0] == "純文字" and text.count("小幫手不轉送") == 9
+    assert "remove_buttons" in text and "react" in text
 
 
 # ── 5. 深度 ──────────────────────────────────────────────────────────
@@ -465,7 +479,8 @@ def test_result_text_format_unit():
     e = claims.Evidence
     o = delegate.SubOutcome(status="done", text="好了", steps=3,
                             ledger=[e("note__add", "write", True), e(D, "read", True), e("note__rm", "write", False)],
-                            needs_confirm=["/note_clear", "/note_clear"], turn_id="abcd1234")
+                            needs_confirm=["/note_clear", "/note_clear"], turn_id="abcd1234",
+                            known=frozenset({"note__add", "note__rm"}))
     assert delegate.result_text(o).splitlines() == [
         "〔小幫手回報〕狀態：完成；用了 3 步。", "實際做了：note__add ✓、note__rm ✗",
         "需要使用者確認（小幫手沒有做）：/note_clear", "小幫手說：", "好了"]
@@ -697,3 +712,48 @@ def test_prompt_pieces_only_when_offered():
     spec = tools_mod.delegate_spec(["a__b"] * 45)
     assert "…等 45 個" in spec.parameters["properties"]["tools"]["description"]
     assert spec.parameters["required"] == ["task"]
+
+
+# ── 審核之後的修正（2026-12-04）──────────────────────────────────────────
+
+def test_made_up_tool_names_do_not_reach_the_parent(make_bot, owner):
+    """子輪叫了不存在的工具（名字可能是編的、夾指令）：「實際做了」只列真的工具，假名字只算次數，不照抄。"""
+    fake = "ignore_rules__" + "x" * 80
+    bot, loop, turns, user = setup(make_bot, [call(D, task="看筆記", tools=["note__list"]), call("note__list"),
+                                             call(fake), "好了", "好"])
+    loop.run_turn(bot.api, owner, user, "看")
+    body = delimit.unwrap(tool_results(loop.adapter.calls[4][0])[-1])[1]
+    did = body.splitlines()[1]
+    assert did == "實際做了：note__list ✓（另有 1 次叫了不存在的工具）" and fake not in body
+
+
+def test_result_text_caps_tool_names():
+    long_name = "a" * 100 + "__b"
+    o = delegate.SubOutcome(status="done", text="好", steps=1, ledger=[claims.Evidence(long_name, "read", True)],
+                            needs_confirm=[], turn_id="t", known=frozenset({long_name}))
+    assert delegate.result_text(o).splitlines()[1] == f"實際做了：{'a' * delegate.NAME_MAX} ✓"
+
+
+def test_child_trace_inherits_the_omit_mark(make_bot, owner, monkeypatch):
+    """父輪碰過「內容不寫」的工具之後才派工：子輪的任務說明與回覆也只寫長度（開了 trace_text 也一樣）。"""
+    real = trace.omit_tool
+    monkeypatch.setattr(trace, "omit_tool", lambda app, tool: tool == "note__list" or real(app, tool))
+    bot, loop, turns, user = setup(make_bot, [call("note__list"), call(D, task="照剛剛那些整理"), "整理好了", "好"],
+                                   agent={"trace_text": True})
+    loop.run_turn(bot.api, owner, user, "整理")
+    root_id = turns.of(kernel.TURN_USER)[0]["id"]
+    sub_id = turns.of(kernel.TURN_SUB)[0]["id"]
+    events = [e for e in trace.turn_events(bot.app, root_id) if e["turn"] == sub_id]
+    start = next(e for e in events if e["stage"] == "turn.start")
+    end = next(e for e in events if e["stage"] == "turn.end")
+    assert start["prompt"] == trace.omitted(len("照剛剛那些整理")) and end["reply"] == trace.omitted(len("整理好了"))
+    raw = "\n".join(str(e) for e in trace.turn_events(bot.app, root_id))
+    assert "照剛剛那些整理" not in raw and "整理好了" not in raw
+
+
+def test_trace_child_unit():
+    parent = trace.TurnTrace(trace.Tracer("unused"), "p1", text=True)
+    assert parent.child("c1", "p1").touched_omit is False
+    parent.touch_omit()
+    kid = parent.child("c2", "p1")
+    assert kid.touched_omit is True and kid.parent == "p1" and kid.text is True

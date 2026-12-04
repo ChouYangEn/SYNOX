@@ -46,6 +46,7 @@ DEFAULT_SUB_STEPS = AGENT_SUBAGENT_DEFAULTS["subagent_steps"]
 DEFAULT_SUB_SECONDS = AGENT_SUBAGENT_DEFAULTS["subagent_seconds"]
 WANTED_MAX = 100                       # tools 參數最多收幾個名字
 ACTS_MAX = 20                          # 「實際做了」最多列幾個
+NAME_MAX = 60                          # 「實際做了」每個工具名最多幾個字
 SUB_HEAD = "（主 AI 交給你的子任務，不是使用者本人說的：）\n"
 CANNOT_NOW = "這一輪不能再派工了（次數或深度到上限，或這裡不能派）。自己做完，或照實告訴使用者。"
 HELD = "（需要使用者確認，子任務不能做：{command}。回報給主 AI。）"
@@ -239,12 +240,17 @@ class SubOutcome:
     needs_confirm: List[str]
     turn_id: str
     touched_omit: bool = False        # 子輪碰過「內容不寫」的工具（追蹤：父輪那一行結果也不寫）
+    known: frozenset = frozenset()    # 對得到節點或子輪叫得到的工具名：只有這些進「實際做了」（子輪編的名字不進）
 
 
 def result_text(o: SubOutcome) -> str:
     """交回父輪的工具結果（之後照常 delimit.wrap 父輪的 nonce）：第一段是 SYSTEM 寫的事實，第二段才是小幫手的話。"""
-    acts = [f"{e.tool} {'✓' if e.ok else '✗'}" for e in o.ledger or () if e.tool != DELEGATE and not e.carded]
+    entries = [e for e in o.ledger or () if e.tool != DELEGATE and not e.carded]
+    real = [e for e in entries if e.tool in (o.known or ())]
+    acts = [f"{str(e.tool)[:NAME_MAX]} {'✓' if e.ok else '✗'}" for e in real]
     did = "、".join(acts[:ACTS_MAX]) + (f"…等 {len(acts)} 個" if len(acts) > ACTS_MAX else "") if acts else "沒有做任何動作"
+    if len(entries) > len(real):                   # 叫了不存在的名字：只寫次數，名字不照抄（可能是子輪編的）
+        did += f"（另有 {len(entries) - len(real)} 次叫了不存在的工具）"
     lines = [f"〔小幫手回報〕狀態：{STATUS_TEXT.get(o.status, STATUS_TEXT[FAILED])}；用了 {int(o.steps)} 步。",
              f"實際做了：{did}"]
     held = list(dict.fromkeys(o.needs_confirm or ()))
@@ -267,12 +273,15 @@ def merge_evidence(ledger: list, o: SubOutcome) -> None:
 
 # ── 子輪執行工具用的管子 ───────────────────────────────────────────────
 
-_HOLD_PREFIXES = ("send", "edit", "delete", "post", "forward", "copy", "pin", "unpin", "answer")
+# 子輪的管子放行到真的 channel 的名字（白名單；唯讀或執行工具一定要的）。其他名字：真的 channel 上是可呼叫的＝攔下記一行，
+# 不是可呼叫的＝當作沒有（getattr 的預設值照常生效）。
+PASS_THROUGH = frozenset({"typing", "download_file", "channel_name", "thread", "attachments", "reply_quote", "get",
+                          "session"})
 
 
 class SubCaptureApi(CaptureApi):
     """子輪執行工具時給的管子（CaptureApi 的子類別）：回給這個聊天的純文字照舊攔成結果；**帶按鈕的訊息、圖片、檔案、
-    送給別的聊天的字、任何其他會送東西或改訊息的呼叫也攔下來**（不送給人），結果裡寫「工具想直接給使用者看…，小幫手不轉送」。
+    送給別的聊天的字、白名單（PASS_THROUGH）以外的任何呼叫也攔下來**（不送給人），結果裡寫「工具想直接給使用者看…，小幫手不轉送」。
     核准卡（approve.PREFIX 的按鈕）被攔下時 wanted_card＝True；工具在送卡之後叫 mark_carded 也一樣——loop 把這次呼叫
     改成「需要使用者確認」交回。waker 永遠是 None（沒有人會按這張卡、也不叫醒子輪）。"""
 
@@ -314,11 +323,15 @@ class SubCaptureApi(CaptureApi):
     def __getattr__(self, name):
         if name.startswith("_"):
             raise AttributeError(name)
-        if name.startswith(_HOLD_PREFIXES):
-            def held(*_a, **_k):
-                return self._hold(f"（工具想直接對聊天做一件事（{name[:40]}），小幫手不轉送）")
-            return held
-        return getattr(self._real, name)
+        if name in PASS_THROUGH:
+            return getattr(self._real, name)
+        found = getattr(self._real, name)          # 真的 channel 沒有＝AttributeError（跟以前一樣）
+        if not callable(found):
+            raise AttributeError(name)
+
+        def held(*_a, **_k):
+            return self._hold(f"（工具想直接對聊天做一件事（{name[:40]}），小幫手不轉送）")
+        return held
 
 
 __all__ = ["CANNOT_NOW", "DELEGATE", "HELD", "SUB_HEAD", "SUB_RESULT_MAX", "SubCaptureApi", "SubOutcome", "SubRun",

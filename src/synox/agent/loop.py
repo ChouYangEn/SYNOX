@@ -1889,8 +1889,10 @@ class AgentLoop:
             run.status, run.text = delegate_mod.FAILED, llm_kinds.label_of("unknown")
         finally:
             self._close_sub(child, saved)
+        ledger = list(st.ledger) if st is not None else []
+        known = set(run.allowed) | {e.tool for e in ledger if tools_mod.node_for(self.app.registry, e.tool) is not None}
         return delegate_mod.SubOutcome(status=run.status or delegate_mod.FAILED, text=run.text, steps=run.used,
-                                       ledger=list(st.ledger) if st is not None else [],
+                                       ledger=ledger, known=frozenset(known),
                                        needs_confirm=list(run.needs_confirm), turn_id=child.turn_id,
                                        touched_omit=bool(getattr(child.trace, "touched_omit", False)))
 

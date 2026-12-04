@@ -313,7 +313,15 @@ def result_text(o: SubOutcome) -> str:
   重放的 `_collect` 把這次 messages 裡還沒有的結果留著等下一次（父輪 `system__delegate` 的結果要等子輪做完）。
 - **config**：五個鍵只有寫了才放進 `agent` 區塊（`config.AGENT_SUBAGENT_DEFAULTS`；沒寫＝`agent/delegate.py` 套預設、預設關）；開關寫錯＝不放＋一句、數字超出範圍＝夾到邊界＋一句
   （`subagent_depth: 9`＝3）。`agent/delegate.depth_limit` 等讀的時候也再夾一次（直接建 loop 的測試）。
-- `[AGENT]` log 多兩行（交給小幫手、小幫手做完；只有步數、深度、工具數、狀態，沒有 turn id、沒有任務說明）。
+- **獨立審核之後的修正（2026-12-04）**：
+  - `SubCaptureApi` 改成**白名單**（`delegate.PASS_THROUGH`：`typing`、`download_file`、`channel_name`、`thread`、`attachments`、`reply_quote`、`get`、`session`）；
+    其他名字在真的 channel 上是可呼叫的＝攔下記一行（例如 `remove_buttons`、`react`），不是可呼叫的＝當作沒有（`getattr` 的預設值照常生效）。
+  - 「實際做了」只列對得到節點、或子輪叫得到的工具名（`SubOutcome.known`），每個名字最多 60 字；子輪叫了不存在的名字只寫「另有 N 次叫了不存在的工具」，不照抄名字。
+  - `TurnTrace.child` 繼承父輪的 `touched_omit`：父輪碰過「內容不寫」的工具之後才派工，子輪的任務說明（`turn.start.prompt`）與回覆也只寫長度。
+  - **刻意的**：管子收起來（`close()`）之後，背景型的工具指令做完才送的**純文字**照常送給使用者（跟 `CaptureApi` 一樣；按鈕、圖片、檔案照樣攔）。
+  - `SubCaptureApi` 只攔**傳進去的那個 api**；工具自己拿全域的通道（例如 `app.notify_owner`、別的 bot）送東西，攔不到——這種「會影響別人」的工具要標 `effect=DANGER`
+    （子輪就拿不到、叫了會回「需要使用者確認」），所以 **effect 要標對**。
+  - `subagent_seconds` 只在**每次叫模型之前**檢查；一次很慢的 `claude -p` 可能讓子輪超過設定的秒數（強制停仍然切得斷）。- `[AGENT]` log 多兩行（交給小幫手、小幫手做完；只有步數、深度、工具數、狀態，沒有 turn id、沒有任務說明）。
 
 ### 測試
 
