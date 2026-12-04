@@ -30,7 +30,7 @@ env:
   # (Later 3.12.x patch releases are source-only on python.org, so setup-python stays on the last binary one.)
   PYTHON_VERSION: "3.12.10"
   # Tool library: SYNOX_Libs release asset (index.json + every .synoxpack, under tools/ inside the zip).
-  LIBS_REPO: "ChouYangEn0401/SYNOX_Libs"
+  LIBS_REPO: "ChouYangEn/SYNOX_Libs"
   LIBS_TAG: "v0.3.1"
   LIBS_TOOLS_ZIP: "tools-0.3.1.zip"
   LIBS_TOOLS_SHA256: "971eed2591dd4504f9015e6681dee85c38fbd4d3b775fb05a4519bd09ce53205"

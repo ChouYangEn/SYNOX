@@ -39,7 +39,7 @@
 
 ## 參與討論 / Discussions
 
-想法、問題、實測結果，歡迎到 [GitHub Discussions](https://github.com/ChouYangEn0401/SYNOX/discussions)（中文或英文都可以）。
+想法、問題、實測結果，歡迎到 [GitHub Discussions](https://github.com/ChouYangEn/SYNOX/discussions)（中文或英文都可以）。
 正在徵求意見的：從其他生態（OpenClaw、Hermes Agent 等 Agent Skills 格式）匯入技能、以及沙盒——
 見 [docs/sandbox-roadmap.md](docs/sandbox-roadmap.md)（現況、Windows 的候選路線、探測腳本、徵求協助的任務）。
 Ideas, questions and test results are welcome in GitHub Discussions (Chinese or English). **安全漏洞不要貼在討論區**，見 [SECURITY.md](SECURITY.md).

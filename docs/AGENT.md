@@ -423,7 +423,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
   （`tests/test_update_deps.py` 檢查兩組一致；升版時兩行一起改，`synox deps sync` 會把舊的 `.venv` 補到這一版）
 
   ```
-  llm = ["ntu_easy_llm @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
+  llm = ["ntu_easy_llm @ https://github.com/ChouYangEn/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
   llop = ["ntu_easy_llm[llop] @ <同一個網址>"]      # LLOP 的 SDK 由 ntu_easy_llm 的 [llop] 釘（0.6.0a5 的 [llop] 釘 LLOP 0.4.0a3 的 release wheel；維護者的開發機 venv 另外升到 SDK 0.4.0a2，測試在那上面跑）
   ```
 

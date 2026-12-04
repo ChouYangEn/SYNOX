@@ -10,7 +10,7 @@ body:
         不用寫得很專業，用你平常講話的方式寫就好。
 
         ⚠️ **請不要貼**：token、API 金鑰、密碼、`config.json` 全文、`data/` 裡的檔案、別人的對話或個人資料。
-        🔒 **安全問題**（例如別人能看到不該看到的東西）請不要寫在這裡，照 [SECURITY.md](https://github.com/ChouYangEn0401/SYNOX/security/policy) 私下寄信。
+        🔒 **安全問題**（例如別人能看到不該看到的東西）請不要寫在這裡，照 [SECURITY.md](https://github.com/ChouYangEn/SYNOX/security/policy) 私下寄信。
   - type: textarea
     id: what
     attributes:

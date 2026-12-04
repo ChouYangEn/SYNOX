@@ -30,7 +30,7 @@ from typing import Deque, Iterable, List, Optional
 from synox import __version__
 from synox.packs.kit import TOKEN_LOG_PREFIXES, mask_tokens
 
-REPO = "https://github.com/ChouYangEn0401/SYNOX"
+REPO = "https://github.com/ChouYangEn/SYNOX"
 ISSUE_NEW = REPO + "/issues/new"
 ISSUES = REPO + "/issues"
 SECURITY = REPO + "/security/policy"                    # SECURITY.md（安全問題私下寄信，不開公開 issue）

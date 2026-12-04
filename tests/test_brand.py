@@ -160,7 +160,7 @@ def test_command_banner_says_what_is_starting():
 def test_about_says_where_the_project_and_the_latest_version_are(tmp_path):
     text = brand.about_text(str(tmp_path / "config.json"), root=str(tmp_path))
     assert brand.version() in text and "AGPL-3.0-or-later" in text and "Apache-2.0" in text
-    assert "https://github.com/ChouYangEn0401/SYNOX" in text and "還沒公開" not in text
+    assert "https://github.com/ChouYangEn/SYNOX" in text and "還沒公開" not in text
     assert brand.RELEASES_URL == brand.PROJECT_URL + "/releases" and brand.RELEASES_URL in text
     assert "有沒有新版" in text and "不會自己連網" in text
     assert [u for u in re.findall(r"https?://\S+", text) if not u.startswith(brand.PROJECT_URL)] == []   # 只有官方網址

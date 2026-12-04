@@ -294,7 +294,7 @@ REPORT = {
         "【SYNOX 回報摘要】（成員版：只有版本。這台 SYNOX 的設定、工具和錯誤紀錄只有擁有者看得到）",
         "SYNOX 版本：0.2.0", "用法：伺服器版（我不是擁有者）",
     ]),
-    "issue": {"url": "https://github.com/ChouYangEn0401/SYNOX/issues/new", "template": "problem.yml",
+    "issue": {"url": "https://github.com/ChouYangEn/SYNOX/issues/new", "template": "problem.yml",
               "field": "summary", "max_url": 6000},
 }
 

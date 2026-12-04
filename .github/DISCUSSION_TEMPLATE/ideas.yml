@@ -5,11 +5,11 @@ body:
       value: |
         謝謝你分享想法！中文或英文都可以。 / Thanks for sharing an idea! Chinese or English are both fine.
 
-        ⚠️ **安全漏洞請不要貼在這裡**，照 [SECURITY.md](https://github.com/ChouYangEn0401/SYNOX/security/policy) 私下寄信。
+        ⚠️ **安全漏洞請不要貼在這裡**，照 [SECURITY.md](https://github.com/ChouYangEn/SYNOX/security/policy) 私下寄信。
         **Please don't post security vulnerabilities here**; report them privately as described in SECURITY.md.
 
-        正在討論的計畫 / Plans under discussion: [沙盒路線圖 / Sandbox roadmap](https://github.com/ChouYangEn0401/SYNOX/blob/dev/docs/sandbox-roadmap.md) ·
-        [ADR 0022](https://github.com/ChouYangEn0401/SYNOX/blob/dev/docs/adr/0022-ecosystem-bridge-and-sandbox.md)
+        正在討論的計畫 / Plans under discussion: [沙盒路線圖 / Sandbox roadmap](https://github.com/ChouYangEn/SYNOX/blob/dev/docs/sandbox-roadmap.md) ·
+        [ADR 0022](https://github.com/ChouYangEn/SYNOX/blob/dev/docs/adr/0022-ecosystem-bridge-and-sandbox.md)
   - type: dropdown
     id: area
     attributes:
