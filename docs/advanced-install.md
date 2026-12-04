@@ -74,7 +74,7 @@ Windows 的 `.bat` 都只是包一層 `.venv\Scripts\python.exe -m synox …`，
 
 LLOP 是「別人把他電腦上的模型分享給你」的閘道。LLOP 0.4 沒有帳號：服務提供者（管理員）在他的管理頁建好 API key，交給你
 「API 網址＋key」。SYNOX 不收 key、不建設定檔，只列出這台已經用 `llmop` 建好的設定檔（[adr/0046](adr/0046-llm-source-tree-and-waterfall.md)）。
-LLOP 的 SDK 經 `ntu_easy_llm[llop]` 裝（`pyproject.toml` 的 `llop` 組；現在釘 ntu_easy_llm 0.6.0a4，它的 `[llop]` 帶 LLOP 0.4）。
+LLOP 的 SDK 經 `ntu_easy_llm[llop]` 裝（`pyproject.toml` 的 `llop` 組；現在釘 ntu_easy_llm 0.6.0a5，它的 `[llop]` 帶 LLOP 0.4）。
 
 1. 第一次：裝選裝組並重新啟動 SYNOX：`.venv\Scripts\python.exe -m synox deps sync --add llop`（Linux／macOS 換成 `.venv/bin/…`）。
 2. 在這台的終端機建設定檔，二選一：

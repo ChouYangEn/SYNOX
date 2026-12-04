@@ -16,10 +16,10 @@ dev = ["pytest>=7"]
 # API-key LLM providers (openai / anthropic / gemini / openai_compat) go through ntu_easy_llm (by the founding maintainer).
 # Not on PyPI: the official GitHub release wheel by direct URL (never a bare name - someone could register it on PyPI).
 # See docs/AGENT.md "ntu_easy_llm". Claude Code, local models (kind=local), the fake AI and "no AI" work without it.
-llm = ["ntu_easy_llm @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a4/ntu_easy_llm-0.6.0a4-py3-none-any.whl"]
+llm = ["ntu_easy_llm @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
 # LLOP (LocalLLMOutsiderProvider) as a model source, through ntu_easy_llm: its [llop] extra pins the LLOP SDK by
 # its release wheel URL. SYNOX itself never imports llmop.
-llop = ["ntu_easy_llm[llop] @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a4/ntu_easy_llm-0.6.0a4-py3-none-any.whl"]
+llop = ["ntu_easy_llm[llop] @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
 
 [project.scripts]
 synox = "synox.__main__:main"
