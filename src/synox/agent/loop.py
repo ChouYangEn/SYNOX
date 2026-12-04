@@ -633,10 +633,17 @@ class AgentLoop:
             if not ctx.exit:
                 ctx.finish(kernel.EXIT_CRASH)
             if self.steering and ctx.parent is None:
+                with ctx.closing:                         # 跟 stop.request 互斥：之後的叫停只處理排隊的
+                    ctx.closed = True
+                    late = ctx.cancel.requested and ctx.exit not in (kernel.EXIT_CANCELLED, kernel.EXIT_FORCED)
                 try:
-                    self._leftover(ctx, user, ctx.inbox.close())
+                    leftover = ctx.inbox.close()
+                    if late:
+                        self._late_stop(ctx, user, leftover)
+                    else:
+                        self._leftover(ctx, user, leftover)
                 except Exception:
-                    logging.exception("[AGENT] could not queue the leftover additions (ignored)")
+                    logging.exception("[AGENT] could not finish the steering bookkeeping (ignored)")
             self._hooks("on_turn_end", ctx)
             flush = getattr(ctx.outbox, "flush", None)
             if callable(flush):
@@ -656,7 +663,7 @@ class AgentLoop:
     def _leftover(self, ctx: TurnContext, user, leftover) -> None:
         """輪結束時收件匣裡還沒接進去的補充（docs/adr/0051 §6）：合成一則、照到達順序（第一則的 seq）排進佇列當下一輪。
         叫停的輪不排（停的出口已經把它們列進記憶）。佔位在這裡做（這一輪的位子還沒放），所以不會被比它晚到的搶先。"""
-        if not leftover or user is None or ctx.exit in (kernel.EXIT_CANCELLED, kernel.EXIT_FORCED):
+        if not leftover or user is None or ctx.cancel.requested:
             return
         text = "\n\n".join(i.text for i in leftover)
         ticket = self._lanes.enqueue(ctx.key, lanes_mod.LANE_LEFTOVER, user_id=ctx.user_id,
@@ -665,9 +672,31 @@ class AgentLoop:
         api, chat_id = ctx.api, ctx.chat_id
         logging.info("[AGENT] chat %s: %d addition(s) arrived after the last step; queued as the next turn",
                      chat_id, len(leftover))
-        self.app.tasks.run(guard_origin.carry(lambda: policy.run_as(
-            bot, self.run_turn, api, chat_id, user, text, lane=lanes_mod.LANE_LEFTOVER, ticket=ticket)),
-            name="agent-turn")
+        try:
+            self.app.tasks.run(guard_origin.carry(lambda: policy.run_as(
+                bot, self.run_turn, api, chat_id, user, text, lane=lanes_mod.LANE_LEFTOVER, ticket=ticket)),
+                name="agent-turn")
+        except BaseException:
+            self._lanes.drop(ticket)                       # 佔了位卻沒有執行緒來拿：放掉，不讓這段對話卡住
+            raise
+
+    def _late_stop(self, ctx: TurnContext, user, leftover) -> None:
+        """叫停落在最後一個檢查點之後、收尾之前（docs/adr/0051 實作備註）：這一輪已經照常做完（出口不是 cancelled），
+        但一起取消的排隊輪、收件匣裡還沒接進去的補充一樣照實列出、記進記憶；「⏹ 收到」那一則改成「剛好已經做完」、拿掉按鈕。"""
+        chat_id = ctx.chat_id
+        rest = [i.text for i in leftover or ()]
+        if user is not None:
+            if rest:
+                self.remember(chat_id, "\n\n".join(rest), stop_mod.MEMORY_DROPPED, user)
+            for said in ctx.dropped_said:
+                self.remember(chat_id, said, stop_mod.MEMORY_DROPPED, user)
+        labels = list(ctx.dropped) + [lanes_mod.label_of(t) for t in rest]
+        text = stop_mod.LATE_DONE.format(done=stop_mod.done_text(self.app, ctx.ledger_view())) + \
+            stop_mod.dropped_line(labels)
+        if ctx.stop_ack or labels:
+            stop_mod.deliver(ctx.api, ctx, text)
+        logging.info("[AGENT] chat %s: stop arrived after turn %s had finished (%d cancelled)", chat_id, ctx.turn_id,
+                     len(labels))
 
     def _turn_error(self, ctx: TurnContext, where: str, error: BaseException) -> None:
         """追蹤一行 turn.error：只寫例外的類別名，不寫訊息。"""

@@ -28,6 +28,7 @@ FORCE_WAIT = "⏹ 強制停：收到，馬上停。"
 NOTHING = "現在沒有在跑的 AI 工作。"
 ENDED = "⌛ 這一輪已經結束了。"
 DONE = "⏹ 停了（{done}）"
+LATE_DONE = "⏹ 這一輪剛好已經做完（{done}）"
 FORCED_DONE = "⏹ 已強制停（{done}）"
 DROPPED = "\n排著還沒做的 {n} 則也一起取消了：{labels}（要做請再說一次）"
 QUEUE_DROPPED = "⏹ 好，排著的 {n} 則取消了：{labels}（要做請再說一次）"
@@ -162,6 +163,12 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
         ctx = turns.get(key)
         lane_loop = loop
     lane = getattr(lane_loop, "_lanes", None)
+    if ctx is not None:
+        with ctx.closing:                                        # 跟收尾互斥（loop._close_turn）
+            if ctx.closed:
+                ctx = None                                       # 已經在收尾：只處理排隊的
+            elif not ctx.cancel.requested:
+                return _first_stop(api, ctx, lane, key, uid, source, chat_id, cb)
     if ctx is None:
         queued = lane.cancel_waiting(key, "stopped") if lane is not None else []
         if not queued:
@@ -174,26 +181,6 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
         logging.info("[AGENT] chat %s: cancelled %d queued turn(s) (%s)", chat_id, len(queued), source)
         tell(text)
         return text
-    if not ctx.cancel.requested:
-        ctx.cancel.request("user", by=uid)
-        dropped = lane.cancel_waiting(key, "stopped") if lane is not None else []
-        for t in spoken(dropped):
-            ctx.dropped.append(t.label)
-            ctx.dropped_said.append(t.text or t.label)
-        logging.info("[AGENT] chat %s: stop requested for turn %s (%s; %d queued cancelled)", chat_id, ctx.turn_id,
-                     source, len(dropped))
-        ctx.trace.event("turn.stop", force=False, source=source, dropped=len(dropped))
-        if cb is not None:
-            try:
-                api.answer_callback_query(cb.cq_id)
-            except Exception:
-                pass
-        out = _send(api, ctx.chat_id, STOP_ACK, force_markup(ctx.turn_id))
-        try:
-            ctx.stop_ack = int(((out or {}).get("result") or {}).get("message_id") or 0) or None
-        except (TypeError, ValueError, AttributeError):
-            ctx.stop_ack = None
-        return STOP_ACK
     killable = ctx.cancel.killable
     phase = ctx.phase
     first = not ctx.cancel.forced
@@ -216,6 +203,30 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
             pass
     _send(api, ctx.chat_id, text)
     return text
+
+
+def _first_stop(api, ctx, lane, key, uid: int, source: str, chat_id: int, cb) -> str:
+    """第一次叫停（呼叫端拿著 ctx.closing）：要求停、取消排隊的、送「⏹ 收到」並記下那一則的 id
+    （在鎖裡送，收尾那邊一定看得到 stop_ack）。"""
+    ctx.cancel.request("user", by=uid)
+    dropped = lane.cancel_waiting(key, "stopped") if lane is not None else []
+    for t in spoken(dropped):
+        ctx.dropped.append(t.label)
+        ctx.dropped_said.append(t.text or t.label)
+    logging.info("[AGENT] chat %s: stop requested for turn %s (%s; %d queued cancelled)", chat_id, ctx.turn_id,
+                 source, len(dropped))
+    ctx.trace.event("turn.stop", force=False, source=source, dropped=len(dropped))
+    if cb is not None:
+        try:
+            api.answer_callback_query(cb.cq_id)
+        except Exception:
+            pass
+    out = _send(api, ctx.chat_id, STOP_ACK, force_markup(ctx.turn_id))
+    try:
+        ctx.stop_ack = int(((out or {}).get("result") or {}).get("message_id") or 0) or None
+    except (TypeError, ValueError, AttributeError):
+        ctx.stop_ack = None
+    return STOP_ACK
 
 
 def on_button(loop_of, app):

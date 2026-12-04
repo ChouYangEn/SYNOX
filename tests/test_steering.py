@@ -711,6 +711,53 @@ def test_message_id_entry_passes_through():
 
 # ── 審核後的修正（M1、S1、S2、S3、S5、N1）────────────────────────────────
 
+def test_stop_landing_after_the_last_checkpoint_still_reports_and_remembers(make_bot, owner):
+    """M1：叫停落在「出口已經是 answered、還沒收尾」之間：排掉的與收件匣剩下的照實列出、記進記憶，「⏹ 收到」改成剛好做完、按鈕拿掉，
+    剩下的補充不排成下一輪。"""
+    g = Gate("答案")
+    bot, loop, ends = setup(make_bot, [g, "不該跑"])
+    bot.say(owner, "整理一下")
+    assert g.entered.wait(5)
+    bot.say(owner, "__MEDIA__:document:f:報表.pdf")                       # 排隊
+    bot.say(owner, "順便記茶")                                           # 進收件匣（這一步是最後一步：接不進去）
+    real = loop._close_turn
+    fired = []
+
+    def close(ctx, user=None):
+        if ctx.exit == kernel.EXIT_ANSWERED and not fired:
+            fired.append(stop.request(loop, bot.api, owner, bot.app.users.get_or_create(owner), source="command"))
+        return real(ctx, user)
+    loop._close_turn = close
+    g.release.set()
+    done(bot)
+    assert fired == [stop.STOP_ACK] and ends.ends == [kernel.EXIT_ANSWERED] and ends.starts == ["user"]
+    ack = ack_message(bot)
+    assert ack.current == ("⏹ 這一輪剛好已經做完（還沒做任何動作）"
+                           "\n排著還沒做的 2 則也一起取消了：「（附件：報表.pdf）」、「順便記茶」（要做請再說一次）")
+    assert ack.reply_markup == {"inline_keyboard": []} and len(loop.adapter.calls) == 1
+    assert "答案" in bot.api.texts(owner) and "不該跑" not in bot.api.texts(owner)
+    pairs = mem(loop, owner)
+    for said in ("順便記茶", "（附件：報表.pdf）"):
+        assert pairs[pairs.index(("user", said)) + 1] == ("assistant", stop.MEMORY_DROPPED)
+
+
+def test_stop_after_the_turn_started_closing_only_cancels_the_queue(make_bot, owner):
+    g = Gate("答案")
+    bot, loop, ends = setup(make_bot, [g, "不該跑"])
+    user = bot.app.users.get_or_create(owner)
+    bot.say(owner, "整理一下")
+    assert g.entered.wait(5)
+    bot.say(owner, "__MEDIA__:document:f:報表.pdf")
+    ctx = turns_of(bot.app).get(owner)
+    with ctx.closing:
+        ctx.closed = True                                                # 收尾已經開始
+    out = stop.request(loop, bot.api, owner, user, source="command")
+    assert out.startswith("⏹ 好，排著的 1 則取消了") and not ctx.cancel.requested
+    g.release.set()
+    done(bot)
+    assert "不該跑" not in bot.api.texts(owner) and ends.starts == ["user"]
+
+
 def test_failed_thread_start_releases_the_reserved_place(make_bot, owner):
     """S1：佔了位卻開不了執行緒：放掉那張票，下一句照常處理（不會整段對話卡死）。"""
     bot, loop, ends = setup(make_bot, ["好"])
