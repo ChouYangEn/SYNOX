@@ -262,6 +262,7 @@ class TurnContext:
     steer_note: Optional[int] = None  # 「👀 收到」那一則短回覆的 message id（0＝送了但沒有 id；None＝還沒送）
     steer_notes: int = 0            # 這一輪收到幾則補充（短回覆上的數字）
     delegations: int = 0            # 這一輪派過幾次子 agent（0052）
+    rerun: str = ""                 # AI 延後工作放出來的重跑（0053）：那一件的 id；又失敗＝「還是失敗」卡，不再排
     closed: bool = False            # 收尾開始了（_close_turn 設；之後的叫停只處理排隊的，見 stop.request）
     closing: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)   # 「叫停」與「收尾」互斥
     restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）

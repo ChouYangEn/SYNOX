@@ -29,6 +29,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                預設只記結構、不記內容；壞的值＝預設＋doctor 一行警告；docs/adr/0048）
                ＋ "steering": true, "stop_phrases": ["停", …], "steer_ack": "react"   AI 在跑時再說一句＝接進這一輪、
                                                /ai_stop 與整句停用詞＝停（只在啟動時讀；docs/adr/0051）
+               ＋ "deferred": true, "deferred_hours": 24, …   AI 叫不動（額度用完、限流…）時把那句排起來，
+                                               恢復後自動重跑或問要不要接著做（只在啟動時讀；docs/adr/0053）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -174,6 +176,11 @@ AGENT_TRACE_DAYS_MAX = 3650
 # 沒寫＝用的地方（agent/steer.py、agent/stop.py）套這些值。
 AGENT_STEERING_DEFAULTS = {"steering": True, "stop_phrases": ["停", "停止", "算了", "不用了", "stop"], "steer_ack": "react"}
 AGENT_STEER_ACKS = ("react", "reply", "off")
+# AI 不可用時的延後工作（docs/adr/0053 §11）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/deferred.py 套這些值。
+AGENT_DEFERRED_DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask_after_min": 60, "deferred_max_jobs": 20,
+                           "deferred_claude_retries": 2}
+AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (0, 10080), "deferred_max_jobs": (1, 100),
+                         "deferred_claude_retries": (0, 10)}
 AGENT_STOP_PHRASES_MAX = 20
 AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
@@ -496,6 +503,20 @@ def parse_agent(value) -> "tuple[dict, list]":
             out["steer_ack"] = value["steer_ack"]
         else:
             problems.append("config.json 的 agent.steer_ack 只能是 react、reply 或 off，先用預設 react。")
+    # AI 不可用時的延後工作（docs/adr/0053 §11）：跟插話一樣只有寫了才放進來（沒寫＝agent/deferred.py 套預設），寫錯＝不放＋一句
+    if "deferred" in value:
+        if isinstance(value["deferred"], bool):
+            out["deferred"] = value["deferred"]
+        else:
+            problems.append("config.json 的 agent.deferred 只能是 true 或 false，先用預設 true。")
+    for key, (low, high) in AGENT_DEFERRED_RANGES.items():
+        if key in value:
+            number = value[key]
+            if isinstance(number, int) and not isinstance(number, bool) and low <= number <= high:
+                out[key] = number
+            else:
+                problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，"
+                                f"先用預設 {AGENT_DEFERRED_DEFAULTS[key]}。")
     return out, problems
 
 

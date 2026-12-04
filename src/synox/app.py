@@ -99,6 +99,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     if _steer.enabled(agent.agent_settings(config)):
         _steer.install_entry(app)            # 輪中插話（docs/adr/0051）：包在最外層，拿那則訊息的 id 按 👀（vendor 不改）
     runtime.install(app, config, vault, config_path=config_path or "")   # 要在 agent 之後（拿 adapter）、schedule 之前
+    from synox.agent import deferred as _deferred
+    _deferred.install(app, config, vault)    # AI 叫不動時的延後工作（docs/adr/0053）：佇列、runtime 任務、/ai_retry_list
     health.install(app, config, vault)       # 工具健康：隔離清單、runtime 任務 system.health（docs/tool-health.md）
     schedule.install(app)                    # 排程登記成 runtime 的任務 system.schedule
     notify.install_delivery(app, config, vault, config_path=config_path or "")   # 送達確認＋重試、電腦提醒視窗、提醒哨兵（ADR 0029）

@@ -211,8 +211,9 @@ def test_add_hook_orders_and_replaces_by_name(make_bot):
     loop.add_hook(Broken())
     loop.add_hook(second)                                                 # 同名換掉
     names = [h.name for h in loop.hooks]
-    # steer（order 30）：agent.steering 預設開，插話的 hook（docs/adr/0051）
-    assert names == ["broken", "trace", "steer", "recorder"] and second in loop.hooks and first not in loop.hooks
+    # steer（order 30）：agent.steering 預設開，插話的 hook（docs/adr/0051）；deferred（order 50）：agent.deferred 預設開（0053）
+    assert names == ["broken", "trace", "steer", "deferred", "recorder"] and second in loop.hooks \
+        and first not in loop.hooks
 
 
 # ── 進行中的輪的登記表 ───────────────────────────────────────────────

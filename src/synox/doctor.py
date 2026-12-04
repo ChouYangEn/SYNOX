@@ -522,6 +522,10 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
                     remind_vault = open_vault(config)
                 except Exception:
                     remind_vault = None
+            from synox.agent import agent_settings as _agent_settings, deferred as _deferred
+            if (_deferred.enabled(_agent_settings(config)) and remind_vault is None
+                    and os.path.exists(os.path.join(config.data_dir, ".synox.key"))):
+                out("  ⚠️ AI 延後工作不會存檔（保管箱打不開），重開會忘（docs/adr/0053）")
             remind_text, bad = remind_lines(config, vault=remind_vault)
             for line in remind_text:
                 out(line)

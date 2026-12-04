@@ -57,8 +57,10 @@ from synox.guard import origin as guard_origin
 from isdtelekit.core.registry import AI, DANGER, Node
 
 from synox import health, policy, present
+from synox.agent import aicall
 from synox.agent import auto as auto_mod
 from synox.agent import claims as claims_mod
+from synox.agent import deferred as deferred_mod
 from synox.agent import context as context_mod
 from synox.agent import delimit
 from synox.agent import kernel
@@ -258,6 +260,7 @@ class UsageBook:
 class AgentLoop:
     turn_kind = kernel.TURN_USER            # 頻道 AI（agent/room.py）換成 TURN_ROOM
     steering = False                        # 類別預設（沒經 __init__ 的物件＝插話關）；__init__ 照 config 設
+    deferred = False                        # 同上：AI 延後工作（docs/adr/0053）
     _lanes = None
 
     def __init__(self, app, adapter: ChatAdapter, *, max_steps: int = 6, history_turns: int = 6, desk=None,
@@ -290,6 +293,10 @@ class AgentLoop:
         self._lanes: Optional[lanes_mod.TurnLane] = lanes_mod.TurnLane() if self.steering else None
         if self.steering:
             self.add_hook(steer_mod.SteerHook())
+        # AI 不可用時的延後工作（docs/adr/0053）：同樣只在這裡讀一次；頻道 AI 永遠關。關＝E07、E08 一字不改。
+        self.deferred: bool = deferred_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
+        if self.deferred:
+            self.add_hook(deferred_mod.DeferredHook(app))
 
     # ── 記憶 ─────────────────────────────────────────────────────────
 
@@ -319,9 +326,10 @@ class AgentLoop:
         if turn is not None and turn.key == key:         # 這一輪記進記憶的回答（追蹤的 turn.end.reply，agent.trace_text 才寫）
             turn.trace.note_reply(answer)
 
-    def offer_fallback(self, api, chat_id: int, user, error, text: Optional[str]) -> None:
+    def offer_fallback(self, api, chat_id: int, user, error, text: Optional[str], *, later=None) -> None:
         """備援的「先問我」（docs/adr/0046）：出按鈕卡（agent/fallback_card.py）。text＝這一輪還沒做任何事、
-        可以整句重送（None＝做到一半或帶附件：只說明、不給重送）。沒有卡桌（測試、頻道 AI）＝照舊只說沒有回應。"""
+        可以整句重送（None＝做到一半或帶附件：只說明、不給重送）。沒有卡桌（測試、頻道 AI）＝照舊只說沒有回應。
+        later（docs/adr/0053 §8）：agent.deferred 開著時卡上多一顆〔⏰ 恢復後自動重跑〕，按了叫它（回一句給人看的字）。"""
         desk = self.app.extras.get("synox_fallback_desk") if hasattr(self.app, "extras") else None
         if desk is None or int(chat_id) < 0:                # 頻道／群組（負號 id）不出卡
             api.send_message(chat_id, f"⚠️ AI 沒有回應：{error}")
@@ -333,7 +341,10 @@ class AgentLoop:
 
             def resend():
                 policy.run_as(bot, self.run_turn, api, chat_id, user, text)
-        desk.offer(api, chat_id, user, error, resend)
+        if later is not None and resend is not None:
+            desk.offer(api, chat_id, user, error, resend, later=later)
+        else:
+            desk.offer(api, chat_id, user, error, resend)
         self._sent(kernel.SENT_CARD if resend is not None and getattr(error, "choices", None) else kernel.SENT_ERROR)
 
     def note(self, chat_id: int, text: str, user=None, thread=None) -> None:
@@ -522,13 +533,20 @@ class AgentLoop:
         return text
 
     def run_turn(self, api, chat_id: int, user, text: str, images=None, files=None, quote=None, *, seq=None,
-                 lane: str = lanes_mod.LANE_USER, ticket=None) -> None:
+                 lane: str = lanes_mod.LANE_USER, ticket=None, rerun: Optional[str] = None, resume=None) -> None:
         """images（docs/adr/0021）：None＝沒有圖（照舊）；ImagePart 的清單；或延遲載入的 callable（回 (ImagePart 清單, 問題清單)，
         確定要看圖才叫，例如 Telegram 才下載）。
         files（網頁附件，web/uploads.py）：[(標題, 內容)]——內容只給這一輪的 AI（包進分隔符），對話記憶只留檔名。
         quote（agent/quote.py）：使用者在回覆哪一則——原文包進分隔符放在這一輪 user 訊息前面，記憶只留一行記號。
         seq／lane／ticket（docs/adr/0051，只限關鍵字；agent.steering 開著才用）：這一輪在佇列裡的到達序號／種類／
-        收訊端先佔好的位（reserve）。舊的呼叫端不用給。"""
+        收訊端先佔好的位（reserve）。舊的呼叫端不用給。
+        rerun／resume（docs/adr/0053，只限關鍵字；AI 延後工作放出來的那一輪才給）：rerun＝那一件的 id（這一輪又失敗＝
+        「還是失敗」卡、不再排）；resume＝deferred.Resume（〔▶ 接著做〕：給 AI 看的字與一開始的證據帳本）。"""
+        extra = {}
+        if rerun:
+            extra["rerun"] = str(rerun)
+        if resume is not None:
+            extra["resume"] = resume
         try:
             self._ctx.thread = getattr(api, "thread", None)    # 網頁：這是哪一段對話（WebChannel.thread）
             self._wakes.pop(self.memory_key(chat_id, user), None)  # 人說了話：叫醒 AI 的次數重新算（規劃 11.10）
@@ -543,18 +561,20 @@ class AgentLoop:
         try:
             if not self.steering:
                 with self._locks[self.memory_key(chat_id, user)]:
-                    self._run_turn_inner(api, chat_id, user, text, images, files, quote)
+                    self._run_turn_inner(api, chat_id, user, text, images, files, quote, **extra)
                 return
             with self._lanes.slot(key, lane, user_id=int(getattr(user, "tg_id", 0) or 0),
                                   label=lanes_mod.label_of(said), seq=seq, ticket=ticket, text=said) as ok:
                 if ok:                                     # False＝排隊時被叫停取消了：什麼都不送（停的回報已經送了）
-                    self._run_turn_inner(api, chat_id, user, text, images, files, quote)
+                    self._run_turn_inner(api, chat_id, user, text, images, files, quote, **extra)
         finally:
             self._ctx.thread = None
 
-    def _run_turn_inner(self, api, chat_id: int, user, text: str, images, files, quote) -> None:
+    def _run_turn_inner(self, api, chat_id: int, user, text: str, images, files, quote, *, rerun: str = "",
+                        resume=None) -> None:
         """run_turn 在對話鎖（或佇列的位子）裡的那一段：原本鎖裡面的每一行，原封不動。"""
         ctx = self._open_turn(api, chat_id, user, self.turn_kind)
+        ctx.rerun = rerun
         try:
             stop = self.out_of_budget(user)
             if stop:
@@ -566,6 +586,8 @@ class AgentLoop:
             q = quote_mod.coerce(quote)
             if q is not None:
                 kw["quote"] = q
+            if resume is not None and images is None:      # 〔▶ 接著做〕（docs/adr/0053）：記憶照常記 text
+                kw["shown"], kw["seed"] = resume.shown, list(resume.seed or ())
             if images is None:
                 self._turn(api, chat_id, user, text, **kw)
             else:
@@ -864,7 +886,8 @@ class AgentLoop:
         """兩段式第一段：回「包好分隔符的描述段」；叫不動＝告訴使用者、回 None。"""
         side = self.vision_side()
         try:
-            text, usage = vision.describe(side, images, shown)
+            text, usage = aicall.call(getattr(self, "app", None), aicall.VISION,
+                                      lambda: vision.describe(side, images, shown))
         except Exception as e:
             logging.warning("[AGENT] chat %s: vision model failed: %s", chat_id, type(e).__name__)
             api.send_message(chat_id, f"⚠️ 看圖模型沒有回應：{e if isinstance(e, LLMError) else type(e).__name__}")
@@ -926,23 +949,25 @@ class AgentLoop:
             logging.info("[AGENT] tool pick: offering %d of %d tools (llm.max_tools=%d)", len(picked), len(tools), limit)
         return picked
 
-    def _chat(self, messages, tools, stop):
+    def _chat(self, messages, tools, stop, purpose: str = aicall.STEP):
         messages = self._fit(messages, tools)       # context 預算（docs/adr/0015）：送副本，對話紀錄本身不改
-        reply = self._send(messages, tools, stop)
-        return self._auto_continue(reply, messages, tools, stop)
+        reply = self._send(messages, tools, stop, purpose=purpose)
+        return self._auto_continue(reply, messages, tools, stop, purpose=purpose)
 
-    def _send(self, messages, tools, stop, max_tokens: Optional[int] = None):
+    def _send(self, messages, tools, stop, max_tokens: Optional[int] = None, purpose: str = aicall.STEP):
+        """叫 adapter 一次。經 aicall.call（docs/adr/0053：記「AI 現在能不能用」；agent.deferred 關＝直接呼叫）。"""
         kw = {}
         if stop:
             kw["stop"] = stop
         if max_tokens and getattr(self.adapter, "supports_max_tokens", False):
             kw["max_tokens"] = max_tokens
         ctx = self._turn_ctx() if self.steering else None
+        app = getattr(self, "app", None)       # 測試用 __new__ 建的 loop 沒有 app：aicall 當作關著
         if ctx is None:
-            return self.adapter.chat(messages, tools, **kw)
+            return aicall.call(app, purpose, lambda: self.adapter.chat(messages, tools, **kw))
         token = ABORT.set(ctx.cancel)          # 強制停（docs/adr/0051 §8）：Claude Code 的 adapter 登記「殺掉整棵程序樹」
         try:
-            return self.adapter.chat(messages, tools, **kw)
+            return aicall.call(app, purpose, lambda: self.adapter.chat(messages, tools, **kw))
         finally:
             ABORT.reset(token)
 
@@ -953,7 +978,7 @@ class AgentLoop:
             value = DEFAULT_AUTO_CONTINUE
         return max(0, min(value, 5))
 
-    def _auto_continue(self, reply, messages, tools, stop):
+    def _auto_continue(self, reply, messages, tools, stop, purpose: str = aicall.STEP):
         """回覆被 max_tokens 切掉（Reply.finish）時自己接續，不要使用者打「繼續」：
         - thinking（還在思考就用完）：同一個請求、回覆上限加倍再送一次（最多 MAX_THINK_TOKENS；adapter 要支援 max_tokens=）。
         - length（答到一半）：把已寫的當成 AI 的話，請它從中斷處接著寫，接回同一則回覆。
@@ -968,7 +993,7 @@ class AgentLoop:
                     break
                 budget = min(budget * 2, MAX_THINK_TOKENS)
                 logging.info("[AGENT] reply ran out while thinking: retrying with max_tokens=%d", budget)
-                again = self._send(messages, tools, stop, max_tokens=budget)
+                again = self._send(messages, tools, stop, max_tokens=budget, purpose=purpose)
                 again.usage = _add_usage(reply.usage, again.usage)
                 reply = again
                 continue
@@ -976,7 +1001,8 @@ class AgentLoop:
             if not partial.strip():
                 break
             logging.info("[AGENT] reply was cut at max_tokens: continuing (%d/%d)", tries, times)
-            more = self._send(list(messages) + [Message(ASSISTANT, partial), Message(USER, CONTINUE_ASK)], (), stop)
+            more = self._send(list(messages) + [Message(ASSISTANT, partial), Message(USER, CONTINUE_ASK)], (), stop,
+                              purpose=purpose)
             reply.text = partial + (more.text or "")
             reply.usage = _add_usage(reply.usage, more.usage)
             reply.warnings = [w for w in (reply.warnings or []) if "max_tokens" not in w] + list(more.warnings or [])
@@ -1132,6 +1158,8 @@ class AgentLoop:
             tools.append(tools_mod.cannot_do_spec())
         native = bool(self.adapter.supports_tools)
         nonce = delimit.new_nonce()                 # 這一輪的分隔符（第 5 關）
+        if callable(asked):                          # 〔▶ 接著做〕（docs/adr/0053）：做過的要包在這一輪的分隔符裡
+            asked = shown = asked(nonce)
         if files:                                    # 網頁附件：內容只給這一輪（包進分隔符＝資料），記憶只留檔名
             asked = (asked + "\n\n" if asked else "") + "\n\n".join(
                 FILE_HEAD.format(title=title) + "\n" + delimit.wrap(content, nonce) for title, content in files)
@@ -1223,9 +1251,15 @@ class AgentLoop:
                 return _STOP
             if getattr(e, "choices", None) is not None:      # 備援的「先問我」（llm.waterfall.mode=ask，docs/adr/0046）
                 fresh = st.step == 0 and not st.wake and not st.files and st.quote is None and not st.had_images
-                self.offer_fallback(api, chat_id, user, e, st.text if fresh else None)
+                fresh = fresh and not st.ledger              # 帶著做過的事接著做（docs/adr/0053 的 seed）：不整句重送
+                later = None                                 # 卡上的〔⏰ 恢復後自動重跑〕（docs/adr/0053 §8）：開著、可以整句重送才有
+                if self.deferred and fresh and ctx is not None and not ctx.rerun:
+                    later = deferred_mod.later_for(self, api, chat_id, user, ctx, st, e)
+                self.offer_fallback(api, chat_id, user, e, st.text if fresh else None, later=later)
                 self._finish(kernel.EXIT_FALLBACK_ASK)
                 return _STOP
+            if self.deferred and deferred_mod.on_llm_error(self, api, chat_id, user, ctx, st, e):
+                return _STOP                                 # 排起來了（或重跑又失敗的卡）：已送、出口已標（docs/adr/0053 §5）
             api.send_message(chat_id, f"⚠️ AI 沒有回應：{e}")
             self._sent(kernel.SENT_ERROR)
             self._finish(kernel.EXIT_LLM_ERROR)
@@ -1555,7 +1589,7 @@ class AgentLoop:
                 began = time.monotonic()
                 self._phase(ctx, "model")
                 try:
-                    reply = self._chat(asked, (), stop_words)
+                    reply = self._chat(asked, (), stop_words, purpose=aicall.SUMMARY)
                 finally:
                     self._phase(ctx, "idle")
                 self._record(user, reply.usage)
