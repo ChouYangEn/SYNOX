@@ -37,7 +37,7 @@ AI 叫不動時（訂閱的 5 小時額度用完、限流、服務過載、網�
 | 5 | 同一個入口 | 四個叫 AI 的地方（一輪裡的每一步與總結、看圖模型、常駐助理的聊天、常駐助理的巡邏）都經 `aicall.call()`：分類、記「AI 現在能不能用」。只有**一輪**會排進佇列 |
 | 6 | 什麼樣的輪排什麼 | **還沒執行任何工具**的純文字輪＝`auto`（恢復後自動重跑一次）；做到一半的＝`ask`（恢復後送「要接著做嗎」卡）；帶圖／附件／引用的＝`notify`（恢復後通知重傳）。叫醒輪、子輪、頻道 AI 不排 |
 | 7 | 存檔 | `data/agent_deferred/<人的 id>.json.enc`（保管箱、那個人自己的金鑰，跟 0049 同一種放法）＋一份不含任何字的索引；`schema_version`、讀時遷移、原子寫入、24 小時期限。沒有保管箱＝只在記憶體 |
-| 8 | 恢復怎麼知道 | runtime 任務 `agent_deferred`：有 `retry_after` 就排在那個時間（加一點抖動）；沒有就退避（2、5、15、30、60 分鐘…）。到時先用 `adapter.probe()` 便宜地試一次，成功才放，**一次放一件** |
+| 8 | 恢復怎麼知道 | runtime 任務 `agent_deferred`：有 `retry_after` 就排在那個時間（加一點抖動）；沒有就退避（2、5、15、30、60 分鐘…）。到時先用 `adapter.probe()` 便宜地試一次，成功才放，**一次放一件**。**接得通但回空白＝恢復**（會先思考的模型；2026-12-04 起用 `health_probe()`）；格式看不懂、金鑰錯才清空 |
 | 9 | 放出來 | `auto`：先送一則不響的「🔁 AI 恢復了，重跑你 HH:MM 那句」，再照常跑那一輪；`ask`：卡片；排太久（`deferred_ask_after_min`，預設 60 分鐘）的 `auto` 也改成先問；同一段對話之後有成功的新一輪＝舊的改成先問 |
 | 10 | 只自動一次 | 自動重跑那一輪又失敗＝不再自動，改送「還是失敗，要再試嗎」卡 |
 | 11 | 跟備援的先後 | Claude Code 內建重試 →（有設的話）備援 waterfall：`auto` 換得成就沒有錯誤、不排；`ask` 出原本的卡，**卡上多一顆「⏰ 恢復後自動重跑」** → 延後佇列 |
@@ -247,7 +247,8 @@ runtime.of(app).loop.register("agent_deferred", "AI 恢復後重跑", fn=release
 2. 有一件正在放（`self.inflight`，超過 45 分鐘當作卡住、清掉）＝這次什麼都不做。
 3. 挑全部人裡 `due` 最早、已經到時間的那一件；沒有＝回。
 4. `health.is_down()` 而且 `until` 還沒到＝把那件的 `due` 改成 `until`＋抖動，回。
-5. 探測：`aicall.call(app, PROBE, loop.adapter.probe)`（`probe()` 回字串＝失敗）。
+5. 探測：`aicall.call(app, PROBE, loop.adapter.probe)`（`probe()` 回字串＝失敗）。2026-12-04 起改用 `adapter.health_probe()`（沒有就 `probe()`）：
+   接得通但回空白算成功（見文末「2026-12-04：接得通但回空白＝恢復」）。
    - 失敗而且可排＝`tries += 1`、`due = now + backoff(tries)`（2、5、15、30、60、60…分鐘，±20% 抖動；有 `retry_after` 用它），回；
    - 失敗而且**不可排**（例如金鑰壞了）＝這個來源的全部排著的改成 `notify`、送「⚠️ AI 來源出錯了（{種類的短標籤}）：排著的 N 則沒辦法自動做，修好之後請再說一次。」、清掉，回。
 6. 成功＝放這一件（`inflight = job.id`、`state = "running"`）：
@@ -334,7 +335,8 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 8. **notify**：網頁附件那一輪失敗 → 排 `notify`、檔裡沒有附件內容；恢復 → 「請再傳一次」。
 9. **不排的**：`auth_invalid`、`context_too_long`、`unknown`、`aborted`、金鑰被停用 → 照 E08 原樣、沒有排；叫醒輪、子輪、頻道 AI 失敗 → 沒有排；終端機 → 沒有排。
 10. **一次放一件、探測便宜**：三個人各排一件 → 每次 tick 最多一次 `probe`、最多放一件；`probe` 失敗 → 照退避排下一次、全部都沒放；有 `retry_after` → 第一次探測在那個時間之後。
-11. **探測遇到不可排的錯**：`probe` 回金鑰錯 → 全部排著的改成通知一則、清空。
+11. **探測遇到不可排的錯**：`probe` 回金鑰錯（或格式真的看不懂）→ 全部排著的改成通知一則、清空。**接得通但回空白**（`bad_response`＋`probe_empty`，會先思考的模型）
+    → 算恢復、照常放，不清、不通知（`tests/test_ai_deferred.py`、`tests/test_llm_sources.py` 的 health_probe 測試）。
 12. **排太久、有新一輪**：排了 2 小時的 `auto` → 放出來是卡不是自動跑；排了之後同一段對話有一輪成功 → 那件改成 `ask`。
 13. **期限**：假時鐘過 24 小時 → 拿掉、送「⌛ …先收掉了」（不響）。
 14. **取消**：`/ai_retry_list` 列出自己的、看不到別人的；〔取消 #1〕之後檔裡沒有；別人按＝`NOT_YOURS`；放出去之後按＝「這件已經不在了」；AI 的工具清單沒有它。
@@ -419,3 +421,16 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 - **`DeferredHook` 跳過重跑的輪**：佇列放出來的那一輪成功，不把同一段其他排著的改成先問。
 - 狀態碼的字樣要有邊界（`429`、`529`、`api error: 5xx`），「14290」這類 id 不會被當成限流。
 - 原本的 commit 太大，審核修正照兩組分開：M6＋狀態碼邊界一個 commit、M1～M5＋來源＋權限＋hook 一個 commit（同一個檔案裡互相牽動，拆不開成每項一個）。
+
+### 2026-12-04：接得通但回空白＝恢復（會先思考的模型）
+
+會先思考的模型（LLOP 分享的多半是）在探測的小額度下必定回空白，ntu_easy_llm 給 `bad_response`；原本的探測把它當持續壞掉，
+**清掉所有人排著的句子**並通知「AI 來源出錯了（回的格式看不懂）」——來源其實是好的，訊息也誤導。改成：
+
+- `ChatAdapter` 多 `probe_empty`（上一次 `probe()` 是「接得通，但回了空白」）與 `health_probe()`：`probe()` 回字串而且 `probe_empty` ＝回 `None`（恢復）。
+  `SourceAdapter.probe` 命中「empty reply／every token thinking」那條時設 `probe_empty`；基底的「接通了，但 AI 回了空白」也設（涵蓋舊的四種走舊路）。
+- `RouterAdapter.health_probe` 轉給主要來源（主要來源沒有就退回 `probe()`）。
+- `Releaser._probe` 用 `health_probe`（沒有就 `probe()`）；靠「空白算恢復」成功時記一行 info log（不寫內容）。
+- **不變的**：設定頁「測一下」照舊用 `probe()`（回 `PROBE_EMPTY` 那段說明、`probe_kind` 仍是 `bad_response`）；`kinds.RETRYABLE`／`NEVER` 不改；
+  格式真的看不懂、金鑰錯照舊清空並每人通知一則；探測時不放大 `max_tokens`。
+- 放出來的那一輪如果還是空白，照 loop 原本的自動放大重試處理；LLOP 與 local/* 沒填上限時已經用 4096（[ADR 0046](0046-llm-source-tree-and-waterfall.md) 的 2026-12-04 段）。

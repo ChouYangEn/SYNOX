@@ -97,5 +97,20 @@ key 被停用回 403 `key_disabled`。SYNOX 在自己的層（`llm/kinds.py` 的
 
 `pyproject.toml` 的 `llm`、`llop` 兩行一起改釘 ntu_easy_llm 0.6.0a4（它的 `[llop]` 釘 LLOP 0.4.0a1 的 release wheel；開發機實際裝 LLOP SDK 0.4.0a2）。
 上面「後續：LLOP 0.4」寫的「要等 ntu_easy_llm 出釘 LLOP 0.4 的新版」到這裡完成。這類模型多半會先思考：`max_tokens` 太小時回覆是空的、
-`finish="thinking"`；SYNOX 不改預設值（1024），只在自己的層把「測一下」與對話裡的空回覆講清楚（建議調到 4096 以上）。使用者步驟寫在
+`finish="thinking"`；當時 SYNOX 不改預設值（1024；**下一段推翻**），只在自己的層把「測一下」與對話裡的空回覆講清楚（建議調到 4096 以上）。使用者步驟寫在
 [advanced-install.md](../advanced-install.md)「AI 來源：接 LLOP」。
+
+### 2026-12-04：LLOP 與 local/* 來源預設上限 4096（推翻上一段的「不改預設值」）
+
+上一段只把空回覆講清楚，實際用起來新手還是卡關：簡單的問題也常回空白，要靠 agent 自動加倍重試（1024→2048→4096）
+才拿到答案，三次往返的時間與 token 都浪費掉。改成：
+
+- `kind=source` 且來源是 `remote/api_key/llop`、或以 `local/` 開頭（`config.thinking_prone`；清單 `THINKING_SOURCES`），
+  而且來源「細節」**沒填** `max_tokens` → 實際上限＝max(全域 `llm.max_tokens`, 4096)（`LOCAL_MAX_TOKENS`，跟 kind=local 同一個數字）。
+- **只往上調、不改寫設定**：在 `build_source` 建 adapter 時算，`config.json` 一個字都不動；全域設得比 4096 大就照全域。
+- **使用者填的優先**：來源「細節」填了 `max_tokens`（大小都照）就用他填的；要小請填那一格。
+- 全域預設（`DEFAULT_LLM` 的 1024）不改；付費雲端、訂閱、舊的四種 kind（openai／anthropic／gemini／openai_compat）完全不變。
+- 設定頁對這些來源的「回覆長度上限」顯示淡色 4096（只當 placeholder，空白照舊不寫進設定）。
+- 代價：手改 `config.json` 把全域設得小於 4096、又沒填來源那一格的人，用這些來源時會被拉到 4096；
+  要更小請填來源「細節」那一格。測試來源 `local/fake` 也是 `local/` 開頭，一起適用（它代表本地模型）。
+- 排隊重跑的探測把「接得通但回空白」當成恢復，見 [ADR 0053](0053-deferred-ai-work.md) 的 2026-12-04 段。
