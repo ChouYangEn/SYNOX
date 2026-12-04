@@ -229,3 +229,197 @@ def test_local_overflow_wordings_are_context_too_long():
     assert kinds.http_kind(400, "invalid context parameter") == "bad_request"   # 只有 context 一個字不算
     assert kinds.http_kind(400, "context length of") == "bad_request"
     assert kinds.http_kind(413) == "context_too_long"
+
+
+# ── 每一種伺服器怎麼問（唯讀；假 opener，不開埠）──────────────────────────
+
+import json
+import urllib.error
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+from synox.llm.local import LocalAdapter
+
+CHAT_PATHS = ("/api/chat", "/v1/chat/completions")
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body, self.status = body, 200
+
+    def read(self):
+        return json.dumps(self.body).encode("utf-8")
+
+    def close(self):
+        pass
+
+
+class Opener:
+    """GET 路徑 → JSON；沒登記的回 404。記下問了哪些路徑。"""
+
+    def __init__(self, routes):
+        self.routes, self.paths = dict(routes), []
+
+    def __call__(self, request, timeout):
+        path = urlsplit(request.full_url).path
+        self.paths.append(path)
+        assert timeout <= 15
+        body = self.routes.get(path)
+        if body is None:
+            raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+        if isinstance(body, BaseException):
+            raise body
+        return _Resp(body)
+
+
+def _detect(server, routes, model="m", **kw):
+    opener = Opener(routes)
+    return LocalAdapter(model, server=server, opener=opener, **kw).detect_context(), opener
+
+
+def test_lmstudio_reads_the_loaded_length_v1_then_v0_never_the_model_maximum():
+    v1 = {"models": [{"key": "m", "max_context_length": 262144,
+                      "loaded_instances": [{"id": "m", "config": {"context_length": 16384}}]}]}
+    assert _detect("lmstudio", {"/api/v1/models": v1})[0] == (16384, None)
+    v0 = {"data": [{"id": "m", "state": "loaded", "max_context_length": 262144, "loaded_context_length": 8192}]}
+    found, opener = _detect("lmstudio", {"/api/v0/models": v0})
+    assert found == (8192, None) and opener.paths == ["/api/v1/models", "/api/v0/models"]
+    unloaded = {"data": [{"id": "m", "state": "not-loaded", "max_context_length": 262144}]}
+    assert _detect("lmstudio", {"/api/v0/models": unloaded})[0] == (None, cw.GUESS_LMSTUDIO_UNLOADED)
+    v1_unloaded = {"models": [{"key": "m", "max_context_length": 262144, "loaded_instances": []}]}
+    assert _detect("lmstudio", {"/api/v1/models": v1_unloaded})[0] == (None, 4096)
+    assert _detect("lmstudio", {})[0] == (None, cw.GUESS_UNKNOWN)
+
+
+def test_vllm_reads_max_model_len():
+    assert _detect("vllm", {"/v1/models": {"data": [{"id": "m", "max_model_len": 32768}]}})[0] == (32768, None)
+    assert _detect("vllm", {"/v1/models": {"data": [{"id": "other", "max_model_len": 32768}]}})[0] == \
+        (None, cw.GUESS_UNKNOWN)
+
+
+def test_llamacpp_reads_props():
+    routes = {"/v1/models": {"data": [{"id": "m"}]}, "/props": {"default_generation_settings": {"n_ctx": 8192}}}
+    found, opener = _detect("other", routes)
+    assert found == (8192, None) and "/props" in opener.paths
+    assert _detect("other", {"/props": {"n_ctx": 4096}})[0] == (4096, None)
+    assert _detect("other", {"/props": {"default_generation_settings": {}}})[0] == (None, cw.GUESS_UNKNOWN)
+
+
+def test_ollama_running_length_or_the_default_guess():
+    ps = {"/api/ps": {"models": [{"name": "m:latest", "context_length": 8192}]}}
+    assert _detect("ollama", ps)[0] == (8192, 4096)
+    assert _detect("ollama", {"/api/ps": {"models": []}})[0] == (None, 4096)
+    assert _detect("ollama", {}, context_size=16384)[0] == (16384, None)          # SYNOX 送的 num_ctx 就是確切值
+
+
+def test_detection_never_raises_even_when_the_server_breaks():
+    for server in ("lmstudio", "vllm", "other", "ollama"):
+        found, _ = _detect(server, {"/api/v1/models": OSError("x"), "/api/v0/models": ValueError("y"),
+                                    "/v1/models": OSError("z"), "/props": OSError("w"), "/api/ps": OSError("v")})
+        assert found[0] is None and found[1] in (4096, 8192)
+
+
+# ── LLOP：模型清單帶的 context ───────────────────────────────────────────
+
+class _Inner:
+    def __init__(self, models, error=None):
+        self.models, self.error, self.calls = models, error, 0
+
+    def list_models(self, timeout=15.0):
+        self.calls += 1
+        assert timeout <= 3
+        if self.error:
+            raise self.error
+        return [SimpleNamespace(id=i, context=c) for i, c in self.models]
+
+
+def test_llop_takes_the_smallest_reported_length_or_guesses():
+    from synox.llm.easy_llm import llop_context
+    inner = _Inner([("a", 16384), ("b", 8192), ("c", None)])
+    assert llop_context(inner, "any") == (8192, None) and llop_context(inner, "") == (8192, None)
+    assert llop_context(inner, "a") == (16384, None)
+    assert llop_context(inner, "c") == (None, None)                     # 沒載入：閘道不帶 → 猜
+    assert llop_context(_Inner([("a", True), ("b", 0)]), "any") == (None, None)
+
+
+def test_llop_window_caches_the_model_list_for_ten_minutes():
+    from synox.llm.easy_llm import context_for
+    clock = Clock()
+    inner = _Inner([("a", 16384)])
+    w = context_for("remote/api_key/llop", "any", inner=inner, clock=clock)
+    assert w.detected() == 16384 and w.detected() == 16384 and inner.calls == 1
+    clock.t += cw.DETECT_TTL + 1
+    assert w.detected() == 16384 and inner.calls == 1
+    clock.t += cw.LIST_TTL
+    w.detected()
+    assert inner.calls == 2
+    broken = context_for("remote/api_key/llop", "any", inner=_Inner([], error=RuntimeError("down")), clock=Clock())
+    assert broken.detected() is None and broken.effective() == cw.GUESS_UNKNOWN
+
+
+def test_cloud_sources_have_no_window():
+    from synox.llm.easy_llm import context_for
+    for source in ("remote/api_key/openai", "remote/api_key/anthropic", "remote/subscription/claude_code"):
+        assert context_for(source, "x", inner=_Inner([])) is None
+
+
+# ── SourceAdapter 回報給 loop ──────────────────────────────────────────
+
+class FakeInner:
+    """假的 ntu_easy_llm adapter：照劇本回話或丟錯；記下每次收到的訊息與 max_tokens。"""
+
+    def __init__(self, script=(), *, source="local/lmstudio", model="m", models=()):
+        self.profile = SimpleNamespace(source=source, model=model, base_url=None)
+        self.script, self.calls, self.models = list(script), [], list(models)
+
+    def capabilities(self):
+        return SimpleNamespace(tools=True, stop=False, vision=False)
+
+    def list_models(self, timeout=15.0):
+        return [SimpleNamespace(id=i, context=c) for i, c in self.models]
+
+    def chat(self, messages, tools=None, *, max_tokens=None, temperature=None, stop=(), timeout=None):
+        self.calls.append({"messages": list(messages), "tools": list(tools or []), "max_tokens": max_tokens})
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def _source(inner, window=None, **kw):
+    from synox.llm.easy_llm import SourceAdapter
+    kw.setdefault("max_tokens", 4096)
+    return SourceAdapter(inner, context=window, **kw)
+
+
+def test_source_adapter_reports_exact_values_as_loaded_and_guesses_as_server_context():
+    exact = _source(FakeInner(), cw.ContextWindow(Detector((16384, None)), clock=Clock()))
+    assert exact.loaded_context() == 16384 and exact.server_context() == 16384
+    guess = _source(FakeInner(), cw.ContextWindow(Detector((None, None)), clock=Clock()))
+    assert guess.loaded_context() is None and guess.server_context() == cw.GUESS_UNKNOWN
+    cloud = _source(FakeInner(source="remote/api_key/openai"))
+    assert cloud.loaded_context() is None and cloud.server_context() is None
+
+
+def test_loaded_context_never_raises():
+    class Boom:
+        def detected(self):
+            raise RuntimeError("x")
+
+        def effective(self):
+            raise RuntimeError("y")
+    a = _source(FakeInner(), Boom())
+    assert a.loaded_context() is None and a.server_context() is None
+
+
+def test_make_adapter_gives_local_sources_a_window():
+    pytest.importorskip("ntu_easy_llm.adapters", reason="要 ntu_easy_llm 0.6")
+    from synox.llm.factory import make_adapter
+    opener = Opener({"/api/v1/models": {"models": [{"key": "qwen", "max_context_length": 262144,
+                                                    "loaded_instances": [{"config": {"context_length": 8192}}]}]}})
+    a = make_adapter({"llm": {"kind": "source", "source": "local/lmstudio", "model": "qwen"}}, opener=opener)
+    assert a.context is not None and a.loaded_context() == 8192
+    assert not set(opener.paths) & set(CHAT_PATHS)
+    fake = make_adapter({"llm": {"kind": "source", "source": "local/fake", "model": "f",
+                                 "source_options": {"script": ["好"]}}})
+    assert fake.context is None and fake.server_context() is None

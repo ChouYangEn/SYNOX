@@ -236,8 +236,10 @@ class SourceAdapter(ChatAdapter):
     """
 
     def __init__(self, adapter, *, kind: str = "source", name: str = "", tools=None, vision: str = "auto",
-                 max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = ""):
+                 max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = "",
+                 context=None):
         self.inner = adapter
+        self.context = context              # context_window.ContextWindow（本地與 LLOP 來源）；雲端＝None（docs/adr/0055）
         self.kind = kind
         profile = getattr(adapter, "profile", None)
         self.source = str(getattr(profile, "source", "") or "")
@@ -261,6 +263,26 @@ class SourceAdapter(ChatAdapter):
         self.timeout = timeout
 
     supports_max_tokens = True          # chat(max_tokens=) 可以這一次放大回覆上限（agent 自動接續用）
+
+    # ── 一次能讀多長（docs/adr/0055）：loop 照 loaded_context() → llm.context_size → server_context() 的順序拿預算 ──
+
+    def loaded_context(self) -> Optional[int]:
+        """確切值（伺服器回報、從錯誤解析出的數字）；沒有＝None。快取過的、逾時很短、絕不丟例外。"""
+        if self.context is None:
+            return None
+        try:
+            return self.context.detected()
+        except Exception:
+            return None
+
+    def server_context(self) -> Optional[int]:
+        """猜的值與沒有數字的學習結果（確切值有就是確切值）；雲端來源＝None（loop 照舊）。絕不丟例外。"""
+        if self.context is None:
+            return None
+        try:
+            return self.context.effective()
+        except Exception:
+            return None
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = (), *, stop: Sequence[str] = (),
              max_tokens: Optional[int] = None) -> Reply:
@@ -443,8 +465,51 @@ class EasyLLMAdapter(ChatAdapter):
 # ── kind=source ──────────────────────────────────────────────────────
 
 
+# 一次能讀多長（docs/adr/0055）：本地來源 → 只拿來問 context 的 LocalAdapter 用哪一種伺服器的問法
+CONTEXT_SERVERS = {"local/lmstudio": "lmstudio", "local/vllm": "vllm", "local/ollama": "ollama",
+                   "local/llamacpp": "other", "local/openai_compatible": "other"}
+CONTEXT_URLS = {"local/llamacpp": "http://127.0.0.1:8080"}       # 其他照 local.DEFAULT_URLS（跟來源目錄的預設一樣）
+LLOP_SOURCE = "remote/api_key/llop"
+DETECT_TIMEOUT = 3.0                                              # 問 context 最多等幾秒（本機）
+
+
+def llop_context(inner, model: str = "") -> tuple:
+    """LLOP：模型清單（inner.list_models）帶的 ModelInfo.context（閘道回報 LM Studio 目前載入的長度；沒載入就沒有）。
+    model 是 any／沒填、或對到好幾筆：取有回報的最小值；指定的模型沒回報＝None（猜）。回 (確切值或 None, None)。"""
+    found = inner.list_models(timeout=DETECT_TIMEOUT) or []
+    wanted = (model or "").strip()
+    rows = list(found) if wanted in ("", "any") else [m for m in found if str(getattr(m, "id", "")) == wanted]
+    values = [int(m.context) for m in rows
+              if isinstance(getattr(m, "context", None), int) and not isinstance(m.context, bool) and m.context > 0]
+    return (min(values) if values else None), None
+
+
+def context_for(source: str, model: str = "", *, base_url: str = "", api_key: str = "", options=None, inner=None,
+                opener=None, clock=None):
+    """這個來源的 ContextWindow；雲端與訂閱來源＝None（loop 行為不變）。不連網（偵測要到第一次問的時候才做）。"""
+    from synox.llm import context_window
+    options = dict(options or {})
+    if source in CONTEXT_SERVERS:
+        server = CONTEXT_SERVERS[source]
+        if source == "local/openai_compatible" and not (base_url or "").strip():
+            return context_window.ContextWindow(None, clock=clock)            # 不知道在哪：只能猜，等錯誤教
+        from synox.llm.local import DEFAULT_URLS, LocalAdapter, parse_context
+        try:
+            ctx = parse_context(options.get("context_size")) if server == "ollama" else 0
+        except ValueError:
+            ctx = 0
+        probe = LocalAdapter(model, server=server, base_url=(base_url or "").strip() or CONTEXT_URLS.get(source)
+                             or DEFAULT_URLS[server], context_size=ctx, timeout=DETECT_TIMEOUT, tools=False,
+                             opener=opener, clock=clock, vision="off", api_key=api_key)
+        return context_window.ContextWindow(probe.detect_context, clock=clock)
+    if source == LLOP_SOURCE and inner is not None and callable(getattr(inner, "list_models", None)):
+        return context_window.ContextWindow(lambda: llop_context(inner, model), ttl=context_window.LIST_TTL,
+                                            clock=clock)
+    return None
+
+
 def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto",
-                 max_tokens: int = 1024) -> SourceAdapter:
+                 max_tokens: int = 1024, opener=None, clock=None) -> SourceAdapter:
     """config 的 llm（kind=source，已經過 sources.validate）→ SourceAdapter。這台不能用＝LLMError 說原因。
 
     回覆上限：來源細節填了 max_tokens 就照它（大小都照）；沒填＝全域 llm.max_tokens，但會先思考的來源
@@ -467,5 +532,8 @@ def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto
     name = f"{label}（{s['model'] or '預設模型'}）"
     if timeout in (None, ""):
         timeout = sources.default_timeout(s["source"], s["base_url"])
+    context = context_for(s["source"], s["model"], base_url=s["base_url"], api_key=api_key, options=options,
+                          inner=inner, opener=opener, clock=clock)
     return SourceAdapter(inner, kind=sources.KIND, name=name, tools=tools, vision=vision, max_tokens=max_tokens,
-                         temperature=temperature, timeout=float(timeout), where=s["base_url"] or label)
+                         temperature=temperature, timeout=float(timeout), where=s["base_url"] or label,
+                         context=context)

@@ -224,3 +224,35 @@ def test_ask_card_no_button(make_bot, owner):
 
 
 OTHER = 555
+
+
+# ── 一次能讀多長（docs/adr/0055）：取有回報的成員裡最小的 ──────────────────
+
+class Sized(Member):
+    def __init__(self, name, *, loaded=None, guess=None):
+        super().__init__(name, [])
+        self.loaded, self.guess = loaded, guess
+
+    def loaded_context(self):
+        return self.loaded
+
+    def server_context(self):
+        return self.loaded or self.guess
+
+
+def test_router_reports_the_smallest_member_window():
+    cloud = Member("cloud", [])
+    assert router_of(cloud, [Member("cloud2", [])]).server_context() is None          # 只有雲端：loop 照舊
+    both = router_of(Sized("a", loaded=32768), [Sized("b", loaded=16384), cloud])
+    assert both.loaded_context() == 16384 and both.server_context() == 16384
+    mixed = router_of(Sized("a", loaded=32768), [Sized("b", guess=8192)])
+    assert mixed.loaded_context() is None and mixed.server_context() == 8192            # 有猜的：交給 server_context
+
+    class Broken(Member):
+        def loaded_context(self):
+            raise RuntimeError("x")
+
+        def server_context(self):
+            raise RuntimeError("y")
+    safe = router_of(Broken("x", []), [Sized("b", loaded=4096)])
+    assert safe.loaded_context() == 4096 and safe.server_context() == 4096

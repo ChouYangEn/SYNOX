@@ -877,3 +877,32 @@ def test_web_test_really_sends_and_says_when_the_loaded_context_is_too_small(mak
     assert status == 200 and data["ok"] is True and data["sent"] is True and data["reply"] == "好"
     assert "✅ 模型有回話" in data["message"] and "只有 512" in data["message"] and "重新載入" in data["message"]
     assert "/v1/chat/completions" in fake.paths() and "/api/v1/models/load" not in fake.paths()
+
+
+# ── 一次能讀多長（docs/adr/0055）：模型載入後重問、llama.cpp 的 /props、問不到用猜值 ─────────────────
+
+def test_ollama_asks_again_after_the_model_is_loaded():
+    clock = Clock()
+    state = {"models": []}
+    a, opener = ollama({("GET", "/api/ps"): json_resp(state)}, clock=clock)
+    assert a.server_context() == local.OLLAMA_DEFAULT_CTX               # 還沒載入：猜 Ollama 的預設
+    assert a.server_context() == local.OLLAMA_DEFAULT_CTX and opener.paths().count("/api/ps") == 1   # 30 秒內不重問
+    state["models"] = [{"name": "qwen3.5:9b", "context_length": 8192}]
+    clock.t += local.LOADED_CONTEXT_TTL + 1
+    assert a.server_context() == 8192                                   # 以前問一次就放棄，永遠是 None
+    clock.t += local.LOADED_CONTEXT_TTL + 1
+    assert a.server_context() == 8192 and opener.paths().count("/api/ps") == 2      # 問到了就記住
+
+
+def test_other_server_reads_llamacpp_props_and_guesses_otherwise():
+    a, opener = ollama({("GET", "/v1/models"): json_resp({"data": [{"id": "m"}]}),
+                        ("GET", "/props"): json_resp({"default_generation_settings": {"n_ctx": 16384}})},
+                       model="m", server="other", base_url="http://127.0.0.1:8080/v1")
+    assert a.loaded_context() == 16384 and a.server_context() == 16384
+    assert not any(p in CHAT_PATHS for p in opener.paths())
+    b, _ = ollama({}, model="m", server="vllm")
+    assert b.loaded_context() is None and b.server_context() == 8192    # 讀不到：保守的猜值，不是 0（不裁）
+    c, _ = ollama({("GET", "/api/v0/models"): json_resp({"data": [{"id": "m", "state": "not-loaded",
+                                                                     "max_context_length": 131072}]})},
+                  model="m", server="lmstudio")
+    assert c.loaded_context() is None and c.server_context() == 4096    # 沒載入：不用「最多多長」

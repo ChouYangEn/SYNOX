@@ -310,7 +310,9 @@ class LocalAdapter(ChatAdapter):
         self._open = opener or default_opener
         self._clock = clock or time.monotonic
         self.server_ctx: Optional[int] = None        # 從伺服器讀到的 context（Ollama /api/ps、vLLM max_model_len）
-        self._ctx_looked = False
+        self._guess_ctx: Optional[int] = None        # 讀不到時的猜值（LM Studio 模型沒載入＝4096，其他＝8192；docs/adr/0055）
+        self._ask_ctx = True                          # False＝不另外問伺服器 context（smoke_test 的一次性測試）
+        self._ctx_asked_at: Optional[float] = None   # Ollama 上次問 /api/ps 的時間（問不到時 30 秒後再問）
         self._loaded_at: Optional[float] = None      # loaded_context() 上次問伺服器的時間
         self._think = True                            # 送 think=false；伺服器不認得就拿掉再試一次
         self.last_warning = ""
@@ -437,33 +439,92 @@ class LocalAdapter(ChatAdapter):
 
     supports_max_tokens = True        # chat(max_tokens=) 可以這一次放大回覆上限（agent 自動接續用）
 
-    def server_context(self) -> Optional[int]:
-        """伺服器實際的 context（給 agent 的 context 預算用）。Ollama：llm.context_size 有設就是它（每次請求都帶 num_ctx）；
-        沒設＝唯讀問一次 /api/ps。LM Studio／vLLM／其他：context 是伺服器決定的，SYNOX 送不過去，所以先照
-        loaded_context()（實際載入的），問不到才退回 llm.context_size。問不到＝None。不送 chat、不載入模型。"""
+    def server_context(self) -> int:
+        """給 agent 的 context 預算用（docs/adr/0055：一定回一個數字，問不到就是保守的猜值）。
+        Ollama：llm.context_size 有設就是它（每次請求都帶 num_ctx）；沒設＝唯讀問 /api/ps（模型還沒載入就 30 秒後再問），
+        還是不知道＝Ollama 的預設 4096。LM Studio／vLLM／其他：context 是伺服器決定的，SYNOX 送不過去，所以先照
+        loaded_context()（實際載入的），問不到退回 llm.context_size，再不行用猜值（LM Studio 沒載入 4096、其他 8192）。
+        不送 chat、不載入模型、不丟例外。"""
         if self.server != "ollama":
-            return self.loaded_context() or self.context_size or None
+            from synox.llm.context_window import GUESS_UNKNOWN
+            return self.loaded_context() or self.context_size or self._guess_ctx or GUESS_UNKNOWN
         if self.context_size:
             return self.context_size
         self._learn_context()
-        return self.server_ctx
+        return self.server_ctx or OLLAMA_DEFAULT_CTX
 
     def loaded_context(self) -> Optional[int]:
         """伺服器**現在實際**用的 context：LM Studio 載入時設的（loaded_context_length，不是模型最多多長）、vLLM 的
-        max_model_len。Ollama＝None（context 是 SYNOX 每次請求帶 num_ctx 決定的）。唯讀，最多每 30 秒問一次；
-        模型沒載入或問不到＝None。"""
+        max_model_len、llama.cpp 的 /props。Ollama＝None（context 是 SYNOX 每次請求帶 num_ctx 決定的）。唯讀，最多每 30 秒
+        問一次；模型沒載入或問不到＝None（猜值另外記著，server_context() 用）。"""
         if self.server == "ollama":
             return None
         now = self._clock()
         if self._loaded_at is not None and now - self._loaded_at < LOADED_CONTEXT_TTL:
             return self.server_ctx
         self._loaded_at = now
-        try:
-            found = self._openai_max_len()
-        except Exception:
-            found = None
+        found, guess = self.detect_context()
         self.server_ctx = found
+        self._guess_ctx = guess
         return found
+
+    def detect_context(self) -> tuple:
+        """(確切值或 None, 猜值或 None)：伺服器**現在**用多長（docs/adr/0055 的偵測順序）。唯讀、不載入模型、不丟例外、
+        不快取（快取在呼叫的人：loaded_context()、context_window.ContextWindow）。
+        - LM Studio：/api/v1/models 的 loaded_instances[].config.context_length，退回 /api/v0/models 的
+          loaded_context_length（state＝loaded）；**不用** max_context_length。列得到但沒載入＝猜 4096。
+        - vLLM：/v1/models 的 max_model_len。
+        - Ollama：llm.context_size 有設就是它（SYNOX 送的 num_ctx）；否則 /api/ps 的 context_length（執行中）；
+          都沒有＝猜 Ollama 的預設 4096。
+        - 其他（llama.cpp 等）：/v1/models 的 max_model_len，再試 /props 的 default_generation_settings.n_ctx【推測】。"""
+        from synox.llm.context_window import GUESS_LMSTUDIO_UNLOADED, GUESS_UNKNOWN
+        try:
+            if self.server == "ollama":
+                if self.context_size:
+                    return self.context_size, None
+                return self._ollama_running_ctx(), OLLAMA_DEFAULT_CTX
+            if self.server == "lmstudio":
+                entry = self._lmstudio_entry() if self.model else None
+                if entry is None:
+                    return None, GUESS_UNKNOWN
+                if entry.get("state", "loaded") == "loaded" and entry.get("loaded_context_length"):
+                    return int(entry["loaded_context_length"]), None
+                return None, GUESS_LMSTUDIO_UNLOADED if entry.get("state") == "not-loaded" else GUESS_UNKNOWN
+            found = None
+            try:
+                found = self._openai_max_len()
+            except Exception:
+                found = None
+            if not found and self.server == "other":
+                found = self._props_ctx()
+            return (int(found), None) if found else (None, GUESS_UNKNOWN)
+        except Exception:
+            return None, OLLAMA_DEFAULT_CTX if self.server == "ollama" else GUESS_UNKNOWN
+
+    def _ollama_running_ctx(self) -> Optional[int]:
+        """Ollama /api/ps 裡這個模型執行中的 context_length；沒在跑或問不到＝None。"""
+        try:
+            for m in (self._get_json("/api/ps") or {}).get("models") or []:
+                if _same_model(m.get("name") or m.get("model") or "", self.model) and m.get("context_length"):
+                    return int(m["context_length"])
+        except Exception:
+            return None
+        return None
+
+    def _props_ctx(self) -> Optional[int]:
+        """llama.cpp 的 GET /props：default_generation_settings.n_ctx（較新的版本也可能在最上層 n_ctx）【推測：照公開文件；
+        開 --parallel N 時可能是每個槽位的長度，待實測】。問不到＝None。"""
+        try:
+            data = self._get_json("/props") or {}
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        settings = data.get("default_generation_settings") or {}
+        value = (settings.get("n_ctx") if isinstance(settings, dict) else None) or data.get("n_ctx")
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            return None
+        return value
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = (), *, stop: Sequence[str] = (),
              max_tokens: Optional[int] = None) -> Reply:
@@ -652,23 +713,20 @@ class LocalAdapter(ChatAdapter):
         return Reply(text="".join(text), tool_calls=calls, usage=usage, finish=cut)
 
     def _learn_context(self) -> None:
-        """伺服器實際用的 context（只讀、只問一次，問不到就算了）：Ollama 沒設 context_size 時看 /api/ps（剛剛那次 chat 已經
-        載入模型）；vLLM／其他看 /v1/models 的 max_model_len。"""
+        """伺服器實際用的 context（只讀）：Ollama 沒設 context_size 時看 /api/ps——問到了就記住；模型還沒載入（agent 在
+        送第一句之前就會問）問不到就 30 秒後再問，不再「問一次就放棄」（docs/adr/0055）。vLLM／其他看 loaded_context()。"""
         if self.server != "ollama":
             self.loaded_context()                      # 有快取（30 秒）；重新載入之後會跟著換
             return
-        if self._ctx_looked or self.server_ctx or (self.server == "ollama" and self.context_size):
+        if not self._ask_ctx or self.server_ctx or self.context_size:
             return
-        self._ctx_looked = True
-        try:
-            if self.server == "ollama":
-                for m in (self._get_json("/api/ps") or {}).get("models") or []:
-                    if _same_model(m.get("name") or m.get("model") or "", self.model) and m.get("context_length"):
-                        self.server_ctx = int(m["context_length"])
-            else:
-                self.server_ctx = self._openai_max_len()
-        except Exception:
-            pass
+        now = self._clock()
+        if self._ctx_asked_at is not None and now - self._ctx_asked_at < LOADED_CONTEXT_TTL:
+            return
+        self._ctx_asked_at = now
+        found = self._ollama_running_ctx()
+        if found:
+            self.server_ctx = found
 
     def _openai_max_len(self) -> Optional[int]:
         for m in (self._get_json("/v1/models") or {}).get("data") or []:
@@ -916,7 +974,7 @@ class LocalAdapter(ChatAdapter):
                               timeout=SMOKE_TIMEOUT, max_total_timeout=SMOKE_TOTAL, tools=False,
                               max_tokens=SMOKE_MAX_TOKENS, opener=self._open, clock=self._clock, sampling=self.sampling,
                               options=self.options, vision="off", api_key=self.api_key)
-        tester._ctx_looked = True                   # 只測接不接得通：不要另外再問 context
+        tester._ask_ctx = False                     # 只測接不接得通：不要另外再問 context
         tester._loaded_at = tester._clock()
         out["sent"] = True
         start = self._clock()
