@@ -146,6 +146,7 @@ class StatusCard:
         self.title = TITLE_EMPTY
         self.message_id: Optional[int] = None
         self.tooled = False                 # 叫過工具了（之後再叫模型不換回「想一下」）
+        self.stop_shown = False             # 卡上顯示過「⏹ 收到」（沒有另送那一則，叫停太晚時要另補一則）
         self._step = STEP_READY
         self._steer = 0
         self._button = STOP_BUTTON if self.stop_button else ""
@@ -236,6 +237,7 @@ class StatusCard:
     def stopping(self) -> None:
         """第一次叫停：那一步換成「⏹ 收到…」、按鈕換成〔⏹ 強制停〕（插話關著時本來就沒有按鈕）。馬上改（不等 5 秒）。"""
         from synox.agent import stop as stop_mod
+        self.stop_shown = True
         self._change(step=STEP_STOPPING, button=stop_mod.FORCE_BUTTON if self.stop_button else "", urgent=True)
 
     def forcing(self, text: str) -> None:

@@ -33,10 +33,12 @@ class Tg(FakeChannel):
     """Telegram 樣子的假通道：post("sendMessage") 帶 disable_notification＝不響；send_message＝響。"""
     channel_name = "telegram"
 
-    def __init__(self, *, post_ok=True, delete_ok=True, edit_out=None):
+    def __init__(self, *, post_ok=True, delete_ok=True, edit_out=None, post_out=None):
         super().__init__()
         self.calls = []
+        self.posts = []
         self.post_ok = post_ok
+        self.post_out = post_out
         self.delete_ok = delete_ok
         self.edit_out = edit_out
 
@@ -44,9 +46,12 @@ class Tg(FakeChannel):
         if method != "sendMessage":
             self.calls.append(("post", method))
             return {"ok": True}
+        self.posts.append(dict(data))
         if not self.post_ok:
             self.calls.append(("post-failed", data["text"]))
-            return {"ok": False, "description": "nope"}
+            if isinstance(self.post_out, Exception):
+                raise self.post_out
+            return self.post_out if self.post_out is not None else {"ok": False, "status": 400, "description": "nope"}
         markup = json.loads(data["reply_markup"]) if "reply_markup" in data else None
         out = FakeChannel.send_message(self, data["chat_id"], data["text"], reply_markup=markup)
         self.calls.append(("quiet", plain(data["text"]), bool(markup), data.get("disable_notification")))
@@ -291,6 +296,34 @@ def test_telegram_post_failure_falls_back_to_a_normal_send(make_bot, owner):
     kinds = [c[0] for c in tg.calls]
     assert kinds[:2] == ["post-failed", "loud"] and tg.calls[1][1].startswith(statuscard.HEAD)   # 卡還是有（會響一次）
     assert ("delete", 1) in tg.calls and tg.calls[-1] == ("loud", "答", False)
+
+
+@pytest.mark.parametrize("out", [{"ok": False, "error": "Read timed out"}, {"ok": False, "error": "invalid_json"},
+                                 TimeoutError("timed out")], ids=["timeout", "garbled", "raised"])
+def test_telegram_network_error_is_not_resent(make_bot, owner, out):
+    """不響的送法遇到網路錯誤／逾時：不再用一般送重送（Telegram 可能已經收下了，重送會多一則）。只有明確被拒（4xx）才重送。"""
+    tg = Tg(post_ok=False, post_out=out)
+    bot, loop, user, hook = run(make_bot, owner, ["答"], tg, agent=ON)
+    assert [c[0] for c in tg.calls] == ["post-failed", "loud"] and tg.loud() == ["答"]     # 卡沒有重送，只有答案
+    assert outbox_mod.rejected({"ok": False, "error_code": 403}) and not outbox_mod.rejected({"ok": False, "status": 502})
+
+
+def test_quiet_send_keeps_link_preview_and_reply_to():
+    tg = Tg()
+    outbox_mod.quiet_send(None, tg, 7, "一次性連結 https://example.invalid/x", link_preview=False, reply_to=42)
+    sent = tg.posts[-1]
+    assert json.loads(sent["link_preview_options"]) == {"is_disabled": True}
+    assert json.loads(sent["reply_parameters"])["message_id"] == 42
+    outbox_mod.sender(None, tg, 7, "答", link_preview=False, quiet=True)(True)            # 送出匣不響那條路也帶著
+    assert "link_preview_options" in tg.posts[-1] and "quiet" not in tg.posts[-1]
+    seen = []
+
+    class Dc2(Dc):
+        def send_message(self, chat_id, text, reply_markup=None, quiet=False, **kw):
+            seen.append((quiet, kw))
+            return super().send_message(chat_id, text, reply_markup=reply_markup, quiet=quiet)
+    outbox_mod.quiet_send(None, Dc2(), 7, "答", link_preview=False, reply_to=9)
+    assert seen == [(True, {"link_preview": False, "reply_to": 9})]
 
 
 def test_cli_panel_goes_after_the_answer_and_is_quiet(make_bot, owner):
@@ -675,6 +708,24 @@ def test_stop_button_on_the_card(make_bot, owner):
 def stop_not_yours():
     from synox.agent.approve import NOT_YOURS
     return NOT_YOURS
+
+
+def test_late_stop_with_a_card_still_says_it_had_finished(make_bot, owner):
+    """叫停落在最後一個檢查點之後（這一輪照常答完）：卡上顯示過「⏹ 收到」、卡收掉了——補一則不響的「⏹ 這一輪剛好已經做完」，
+    排在答案後面（跟 0051 沒卡時把「⏹ 收到」那一則改成這句一樣，不多響）。"""
+    tg = Tg()
+    bot, loop, user, hook = setup(make_bot, owner, ["答案"], agent=ON)
+    real = loop.say
+
+    def say(api, chat_id, text):
+        stop.request(loop, tg, owner, user, source="command")      # 最後一個檢查點已經過了
+        return real(api, chat_id, text)
+    loop.say = say
+    loop.run_turn(tg, owner, user, "問一件事")
+    assert hook.ends == [K.EXIT_ANSWERED]
+    after = tg.calls[[c[0] for c in tg.calls].index("delete") + 1:]
+    assert after == [("loud", "答案", False), ("quiet", "⏹ 這一輪剛好已經做完（還沒做任何動作）", False, "true")]
+    assert tg.loud() == ["答案"] and not any(c[1] == stop.STOP_ACK for c in tg.calls if len(c) > 1)
 
 
 def test_force_stop_text_goes_on_the_card(make_bot, owner):

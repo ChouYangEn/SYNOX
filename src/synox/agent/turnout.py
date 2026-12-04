@@ -120,42 +120,75 @@ def _loud(api, chat_id, text, reply_markup=None, **kw):
     return api.send_message(chat_id, text, **kw)
 
 
-def quiet_send(app, api, chat_id, text, reply_markup=None):
+def rejected(out) -> bool:
+    """Telegram 明確拒收（HTTP 4xx，或回應裡的 error_code 是 4xx）＝True；網路錯誤、逾時、看不懂的回應＝False
+    （那種時候 Telegram 可能其實已經收下了，再送一次會重複一則）。"""
+    if not isinstance(out, dict) or out.get("ok"):
+        return False
+    for key in ("status", "error_code"):
+        try:
+            code = int(out.get(key) or 0)
+        except (TypeError, ValueError):
+            code = 0
+        if 400 <= code < 500:
+            return True
+    return False
+
+
+def quiet_send(app, api, chat_id, text, reply_markup=None, *, link_preview: bool = True, reply_to=None, **_ignored):
     """一則不響的訊息；回送出的結果（dict）。送不出去不丟例外（回 {"ok": False}）。
-    Telegram：post("sendMessage") 帶 disable_notification（Html 帶 parse_mode、reply_markup 轉 JSON）；post 沒有、回 ok false
-    或丟例外＝退回一般的 send_message（訊息送到比不響重要）。Discord：send_message(quiet=True)。其他（網頁…）：照常送（本來就不響）。"""
+    Telegram：post("sendMessage") 帶 disable_notification（Html 帶 parse_mode、reply_markup 轉 JSON、link_preview=False 帶
+    link_preview_options、reply_to 帶 reply_parameters）；**明確被拒**（4xx，例如 HTML 寫錯）才退回一般的 send_message
+    （訊息送到比不響重要）；網路錯誤、逾時＝記 log、不重送（Telegram 可能已經收下，重送會多一則）。post 沒有＝一般的 send_message。
+    Discord：send_message(quiet=True)。其他（網頁…）：照常送（本來就不響）。link_preview／reply_to 兩條路都帶著，不丟。"""
     name = str(getattr(api, "channel_name", "") or "")
+    kw = {}
+    if not link_preview:
+        kw["link_preview"] = False
+    if reply_to is not None:
+        kw["reply_to"] = reply_to
     try:
         if name == "telegram":
             post = getattr(api, "post", None)
-            if callable(post):
-                from isdtelekit.core.richtext import Html
-                data = {"chat_id": _real_chat(app, api, chat_id), "text": text, "disable_notification": "true"}
-                if isinstance(text, Html):
-                    data["parse_mode"] = "HTML"
-                if reply_markup is not None:
-                    data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
-                try:
-                    out = post("sendMessage", data)
-                except Exception:
-                    logging.info("[AGENT] quiet send failed on Telegram; sending normally")
-                    out = None
-                if isinstance(out, dict) and out.get("ok"):
-                    return out
-            return _loud(api, chat_id, text, reply_markup)
+            if not callable(post):
+                return _loud(api, chat_id, text, reply_markup, **kw)
+            from isdtelekit.core.richtext import Html
+            data = {"chat_id": _real_chat(app, api, chat_id), "text": text, "disable_notification": "true"}
+            if isinstance(text, Html):
+                data["parse_mode"] = "HTML"
+            if reply_markup is not None:
+                data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+            if not link_preview:
+                data["link_preview_options"] = json.dumps({"is_disabled": True})
+            if reply_to is not None:
+                data["reply_parameters"] = json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True})
+            try:
+                out = post("sendMessage", data)
+            except Exception:
+                logging.warning("[AGENT] quiet send on Telegram failed (network?); not resending, it may have arrived")
+                return {"ok": False, "error": "send_failed"}
+            if isinstance(out, dict) and out.get("ok"):
+                return out
+            if rejected(out):
+                logging.info("[AGENT] quiet send rejected by Telegram (%s); sending normally", out.get("status")
+                             or out.get("error_code"))
+                return _loud(api, chat_id, text, reply_markup, **kw)
+            logging.warning("[AGENT] quiet send on Telegram got no clear answer; not resending, it may have arrived")
+            return out if isinstance(out, dict) else {"ok": False}
         if name == "discord":
-            return _loud(api, chat_id, text, reply_markup, quiet=True)
-        return _loud(api, chat_id, text, reply_markup)
+            return _loud(api, chat_id, text, reply_markup, quiet=True, **kw)
+        return _loud(api, chat_id, text, reply_markup, **kw)
     except Exception:
         logging.exception("[AGENT] quiet send failed (ignored)")
         return {"ok": False}
 
 
 def sender(app, api, chat_id, text, reply_markup=None, **kw) -> Callable[[bool], Any]:
-    """送出匣用的 send(quiet)：quiet＝不響（quiet_send），否則跟原本一樣的 api.send_message（同樣的參數）。"""
+    """送出匣用的 send(quiet)：quiet＝不響（quiet_send，link_preview／reply_to 照樣帶），否則跟原本一樣的 api.send_message（同樣的參數）。"""
     def send(quiet: bool):
         if quiet:
-            return quiet_send(app, api, chat_id, text, reply_markup)
+            return quiet_send(app, api, chat_id, text, reply_markup,
+                              **{k: v for k, v in kw.items() if k in ("link_preview", "reply_to")})
         return _loud(api, chat_id, text, reply_markup, **kw)
     return send
 

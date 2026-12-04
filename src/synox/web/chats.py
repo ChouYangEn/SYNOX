@@ -284,7 +284,7 @@ class ChatStore:
              deleted: bool = False, blocks=None, images=None, hidden: bool = False) -> bool:
         """images：None＝圖不變；清單（可以是空的）＝換成這幾張（舊的圖刪掉）。
         hidden（docs/adr/0050，WebChannel.retract_message）：那一則從紀錄裡拿掉、**不留**「（這則訊息已刪除）」，
-        也不佔 KEEP 則的位子；開著的網頁經 events 收到 {"id", "rev", "hidden": true} 就把那個泡泡拿掉（只在記憶體記，
+        收掉之後不佔 KEEP 則的位子（顯示期間它是一則真的訊息，佔一格）；開著的網頁經 events 收到 {"id", "rev", "hidden": true} 就把那個泡泡拿掉（只在記憶體記，
         重開之後那一則本來就不在紀錄裡了）。"""
         with self._lock:
             data = self._data(tg_id)

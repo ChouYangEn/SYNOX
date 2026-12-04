@@ -1176,7 +1176,11 @@ class AgentLoop:
         labels = list(ctx.dropped) + [lanes_mod.label_of(t) for t in rest]
         text = stop_mod.LATE_DONE.format(done=stop_mod.done_text(self.app, ctx.ledger_view())) + \
             stop_mod.dropped_line(labels)
-        if ctx.stop_ack or labels:
+        card = ctx.card
+        if ctx.outbox is not None and not ctx.stop_ack and card is not None and card.stop_shown:
+            # 狀態卡（docs/adr/0050）：「⏹ 收到」寫在卡上、卡收尾就刪了——補一則不響的，排在答案後面（沒卡時是改那一則，也不多響）
+            ctx.outbox.add(outbox_mod.NOTE, outbox_mod.sender(self.app, ctx.api, chat_id, text))
+        elif ctx.stop_ack or labels:
             stop_mod.deliver(ctx.api, ctx, text)
         logging.info("[AGENT] chat %s: stop arrived after turn %s had finished (%d cancelled)", chat_id, ctx.turn_id,
                      len(labels))
