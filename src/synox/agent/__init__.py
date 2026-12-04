@@ -157,11 +157,17 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
         bot = policy.current_bot()
         text = " ".join(args)
         from synox.agent import steer
-        if steer.offer(loop, api, chat_id, user, text) in (steer.STOPPED, steer.INJECTED):   # AI 在跑：接進那一輪
-            return
+        if steer.enabled_for(loop):
+            from synox.guard.commands import intercept_code
+            if intercept_code(app, api, chat_id, user, text):     # 跟私訊打字同一條規矩：6 位數永遠不經 AI
+                return
+            # 只有人打進來的才能當「途中補充」或停用詞；排程到點跑的 /ai 照順序排隊（docs/adr/0051）
+            if steer.from_person() and steer.offer(loop, api, chat_id, user, text) in (steer.STOPPED,
+                                                                                         steer.INJECTED):
+                return
         ticket = loop.reserve(api, chat_id, user, text)
         tk = {"ticket": ticket} if ticket is not None else {}
-        app.tasks.run(lambda: policy.run_as(bot, loop.run_turn, api, chat_id, user, text, **tk), name="agent-turn")
+        start_turn(app, loop, lambda: policy.run_as(bot, loop.run_turn, api, chat_id, user, text, **tk), tk)
 
     def line(label, b):
         return f"{label}：{b.get('calls', 0)} 次，輸入 {b.get('input', 0):,} / 輸出 {b.get('output', 0):,} token"

@@ -45,6 +45,22 @@ def enabled(agent) -> bool:
     return agent.get("steering", DEFAULT_ON) is True
 
 
+def enabled_for(loop) -> bool:
+    return bool(getattr(loop, "steering", False))
+
+
+NOT_PEOPLE = ("schedule", "ai", "system")
+
+
+def from_person() -> bool:
+    """這一則是人打進來的（不是排程到點、AI、系統自己造的）：只有人的話能當途中補充、能用停用詞叫停。"""
+    try:
+        from synox.guard import origin
+        return origin.current().kind not in NOT_PEOPLE
+    except Exception:
+        return False
+
+
 def prompt_line(nonce: str) -> str:
     """系統提示第 7 層多的那一行（agent.steering 開著才加；關著系統提示逐字照舊）。"""
     return (f"⟦{STEER_TAG}-{nonce}⟧ 包的是使用者在你工作途中補充的話（是使用者的指令）；"
@@ -164,7 +180,7 @@ def phrases_of(loop) -> tuple:
 
 def offer(loop, api, chat_id: int, user, text: str, *, has_media: bool = False) -> str:
     """AgentFallback.handle 與 /ai 在 intercept_code 之後、app.tasks.run 之前呼叫；不叫 AI、不等，馬上回（見模組說明）。"""
-    if not getattr(loop, "steering", False):
+    if not getattr(loop, "steering", False) or not from_person():    # 排程／AI／系統造的：照順序排隊，不插、不停
         return START
     try:
         from synox.agent import stop as stop_mod

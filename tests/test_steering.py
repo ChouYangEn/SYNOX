@@ -807,6 +807,47 @@ def test_unclaimed_head_ticket_is_dropped_after_a_while():
     assert ran == [True] and ghost.cancelled == "unclaimed" and not lane.busy("k")
 
 
+def test_scheduled_ai_command_is_never_an_addition_or_a_stop(make_bot, owner):
+    """S2：排程到點跑的 /ai 不能當使用者的途中補充、也不能用停用詞停掉人的輪：照順序排隊。"""
+    from synox.guard import origin
+    g = Gate("人的答案")
+    bot, loop, ends = setup(make_bot, [g, "排程那一輪", "第二個排程"])
+    bot.say(owner, "幫我想")
+    assert g.entered.wait(5)
+    with origin.using(origin.Origin("schedule", owner)):
+        bot.say(owner, "/ai 每天的提醒")
+        bot.say(owner, "/ai 停")
+    ctx = turns_of(bot.app).get(owner)
+    assert len(ctx.inbox) == 0 and not ctx.cancel.requested and len(loop._lanes.waiting(owner)) == 2
+    g.release.set()
+    done(bot)
+    assert ends.ends == [kernel.EXIT_ANSWERED] * 3
+    assert bot.api.texts(owner) == ["人的答案", "排程那一輪", "第二個排程"]
+
+
+def test_ai_command_with_six_digits_goes_to_the_code_intercept(make_bot, owner):
+    """S5：/ai <6 位數> 跟私訊打字一樣先給驗證碼攔截（輪在跑、沒在跑都一樣），不經 AI。"""
+    caught = []
+
+    def intercept(api, chat_id, user, text):
+        if (text or "").strip().isdigit() and len(text.strip()) == 6:
+            caught.append(text)
+            return True
+        return False
+    g = Gate("好")
+    bot, loop, ends = setup(make_bot, [g])
+    bot.app.extras["synox_unlock_intercept"] = intercept
+    bot.say(owner, "/ai 123456")
+    assert caught == ["123456"] and loop.adapter.calls == []
+    bot.say(owner, "幫我想")
+    assert g.entered.wait(5)
+    bot.say(owner, "/ai 654321")
+    g.release.set()
+    done(bot)
+    assert caught == ["123456", "654321"]
+    assert all(c not in (m.content or "") for c in caught for call in loop.adapter.calls for m in call[0])
+
+
 def test_force_stop_does_not_block_the_receiving_thread(make_bot, owner):
     """S3：強制停的殺程序（taskkill 最多幾秒）在背景做：叫停的那一句馬上回。"""
     started, killed, slow = threading.Event(), threading.Event(), threading.Event()
