@@ -7,8 +7,11 @@ AI 助理的一輪（spec §5、§7）：
 - **AI 能不能用一個節點只有一個判斷：ai_decision()**（invariant 1，照 前身專案 invariant 12）。工具清單、每次呼叫、
   排程裡包的指令都問它。
 - adapter 支援原生 tool-calling 就給工具；不支援就把工具說明寫進系統提示，從文字裡解析 JSON（textproto）。
-- 對話記憶：每個聊天只在記憶體留最近 history_turns 輪的「人話 → 最後回答」（不留工具的中間過程；重啟就沒了）。
+- 對話記憶：每個聊天留最近 history_turns 輪的「人話 → 最後回答」（不留工具的中間過程）。
   鍵是 memory_key(chat_id, user)：私訊＝這個人；chat_id 不是這個人時＝(chat_id, 這個人)，群組裡不共用。
+  存檔（docs/adr/0049，agent/memory_store.py）：agent.persist_memory 開著而且有保管箱（set_adapter 才接上）＝每個人一個加密檔，
+  第一次碰到某個人才讀（_ensure）、一輪收尾時寫（_close_turn）、一輪以外記的（按鈕、叫停）排到背景寫、忘掉（reset）當場寫。
+  沒有保管箱、關掉、AgentLoop(agent=None)、頻道 AI＝只在記憶體（重開就忘，跟以前一樣）。
 - 核准卡一律送這個人的私訊（ApprovalDesk.request），不進群組。
 - 用量：adapter 回的 usage 累計到 data/llm_usage.json，/ai_usage 看。
 - log：工具呼叫只印名字；過了第 4 關才印參數的「欄位名(長度)」，值永遠不進 log（arg_shape）。
@@ -68,6 +71,7 @@ from synox.agent import context as context_mod
 from synox.agent import delimit
 from synox.agent import kernel
 from synox.agent import lanes as lanes_mod
+from synox.agent import memory_store as memory_mod
 from synox.agent import prompt as prompt_mod
 from synox.agent import quote as quote_mod
 from synox.agent import said as said_mod
@@ -258,6 +262,7 @@ class AgentLoop:
     steering = False                        # 類別預設（沒經 __init__ 的物件＝插話關）；__init__ 照 config 設
     deferred = False                        # 同上：AI 延後工作（docs/adr/0053）
     _lanes = None
+    memory: Optional[memory_mod.MemoryStore] = None   # 對話記憶存檔（docs/adr/0049）：只有 set_adapter 接上；None＝只在記憶體
 
     def __init__(self, app, adapter: ChatAdapter, *, max_steps: int = 6, history_turns: int = 6, desk=None,
                  budget=None, llm: Optional[dict] = None, agent: Optional[dict] = None):
@@ -285,6 +290,13 @@ class AgentLoop:
         self._side_key = ""
         self._wakes: Dict[object, int] = {}               # 每段對話「連續叫醒了幾次」（人說話就歸零；規劃 11.10）
         self._card_results: Dict[str, str] = {}           # 記憶裡的卡片結果記號 → 給 AI 的結果（組訊息時才包分隔符）
+        # 對話記憶存檔（docs/adr/0049）：這裡永遠是 None（測試、評測、頻道 AI 不寫檔）；agent.set_adapter 照設定接上 MemoryStore
+        self.memory = None
+        self._loaded: set = set()                        # 讀過檔的人
+        self._dirty: set = set()                         # 記憶改了、還沒寫進檔的人
+        self._saving: set = set()                        # 已經排了背景寫的人（同一個人併成一次）
+        self._mem_guard = threading.Lock()               # 管上面三個與 _mem_locks
+        self._mem_locks: Dict[int, threading.Lock] = {}  # 每個人一把：讀檔與寫檔不交錯
         # 輪中插話與中斷（docs/adr/0051）：只在這裡讀一次（set_adapter 不改它；換值要重開），頻道 AI 永遠關。
         # 關＝每段對話一把 threading.Lock（照舊）；開＝每段對話一條先進先出的佇列（TurnLane）＋插話的 hook。
         self.steering: bool = steer_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
@@ -313,6 +325,7 @@ class AgentLoop:
 
     def remember(self, chat_id: int, said: str, answer: str, user=None, thread=None) -> None:
         key = self.memory_key(chat_id, user, thread)
+        self._ensure(key)                                 # 存檔（docs/adr/0049）：先讀這個人的檔，才不會蓋掉檔裡的別段
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.steered and turn.key == key and said == turn.said:
             said = steer_mod.memory_said(said, turn.steered)    # 途中補充（docs/adr/0051 §6）：原句＋（途中補充）＋每一則
@@ -320,9 +333,114 @@ class AgentLoop:
         h += [Message(USER, said), Message(ASSISTANT, answer)]
         del h[:max(0, len(h) - 2 * self.history_turns)]
         self._touched[key] = time.time()
+        self._mark(key)
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.key == key:         # 這一輪記進記憶的回答（追蹤的 turn.end.reply，agent.trace_text 才寫）
             turn.trace.note_reply(answer)
+
+    # ── 記憶存檔（docs/adr/0049，agent/memory_store.py）─────────────────────────
+    # self.memory 是 None（沒有保管箱、關掉、測試與評測自己建的 loop、頻道 AI）＝下面每一個都什麼都不做。
+
+    def set_memory(self, store: Optional[memory_mod.MemoryStore]) -> None:
+        """接上（或拿掉）存檔。換了＝之後碰到的人重新讀檔（記憶體裡已經有的段以記憶體為準）；拿掉＝檔不刪、只是不再讀寫。"""
+        with self._mem_guard:
+            if store is self.memory:
+                return
+            self.memory = store
+            self._loaded.clear()
+            self._dirty.clear()
+
+    def _mem_lock(self, person: int) -> threading.Lock:
+        with self._mem_guard:
+            lock = self._mem_locks.get(person)
+            if lock is None:
+                lock = self._mem_locks[person] = threading.Lock()
+            return lock
+
+    def _ensure(self, key=None, *, person: Optional[int] = None) -> None:
+        """第一次碰到某個人的記憶：讀他的檔、合併進記憶體（記憶體裡已經有的段以記憶體為準：同一次執行剛記的比檔新）。"""
+        store = self.memory
+        if store is None:
+            return
+        if person is None:
+            person = memory_mod.person_of(key)
+        if person is None or person <= 0 or person in self._loaded:
+            return
+        with self._mem_lock(person):
+            if person in self._loaded or self.memory is not store:
+                return
+            history, touched, cards = store.load(person)
+            for k, messages in history.items():
+                if self.history.get(k):
+                    continue
+                self.history[k] = messages
+                self._touched[k] = touched.get(k, 0.0)
+            for token, result in cards.items():
+                self._card_results.setdefault(token, result)
+            while len(self._card_results) > wake_mod.KEEP_RESULTS:
+                self._card_results.pop(next(iter(self._card_results)))
+            self._loaded.add(person)
+
+    def _mark(self, key) -> None:
+        """這份記憶改了：這個人要寫檔。在這個人的一輪裡＝收尾時寫（_close_turn）；一輪以外（核准卡的按鈕、叫停、
+        習慣卡、常駐助理）＝排到背景寫（保管箱每次存檔都跑一次 scrypt，不在按鈕的執行緒上做）。"""
+        if self.memory is None:
+            return
+        person = memory_mod.person_of(key)
+        if person is None:
+            return
+        with self._mem_guard:
+            self._dirty.add(person)
+        turn = getattr(self._ctx, "turn", None)
+        if turn is not None and memory_mod.person_of(turn.key) == person:
+            return
+        self._save_soon(person)
+
+    def _save_soon(self, person: int) -> None:
+        with self._mem_guard:
+            if person in self._saving:
+                return
+            self._saving.add(person)
+
+        def job():
+            with self._mem_guard:
+                self._saving.discard(person)
+            self._flush(person)
+        try:
+            self.app.tasks.run(job, name="agent-memory")
+        except Exception:
+            with self._mem_guard:
+                self._saving.discard(person)
+            logging.exception("[AGENT] could not schedule the AI memory save (it is written after the next turn)")
+
+    def _flush(self, person: int) -> bool:
+        """把這個人的記憶寫進檔（讀過檔才寫：不然會蓋掉檔裡還沒讀進來的段）。寫失敗＝留在 _dirty，下次再寫。不往外丟。"""
+        store = self.memory
+        if store is None:
+            return False
+        try:
+            self._ensure(person=person)
+            with self._mem_lock(person):
+                if person not in self._loaded or self.memory is not store:
+                    return False
+                with self._mem_guard:
+                    self._dirty.discard(person)      # 先拿掉再存：存的時候又記了一筆＝又是 dirty，不會漏
+                ok = store.save(person, self.history, self._touched, self._card_results)
+                if not ok and not store.frozen(person):
+                    with self._mem_guard:
+                        self._dirty.add(person)
+                return ok
+        except Exception:
+            logging.exception("[AGENT] AI memory save failed (ignored)")
+            return False
+
+    def _flush_turn(self, ctx) -> None:
+        """一輪收尾：這一輪的人記憶改了就當場寫（一輪在背景執行緒，可以等 scrypt）。子輪不寫（根輪收尾時一起寫）。"""
+        if self.memory is None or ctx is None or getattr(ctx, "parent", None) is not None:
+            return
+        person = memory_mod.person_of(ctx.key)
+        if person is not None and person in self._dirty:
+            self._flush(person)
 
     def offer_fallback(self, api, chat_id: int, user, error, text: Optional[str], *, later=None) -> None:
         """備援的「先問我」（docs/adr/0046）：出按鈕卡（agent/fallback_card.py）。text＝這一輪還沒做任何事、
@@ -411,11 +529,15 @@ class AgentLoop:
         連同「最後寫入的時間」「連續叫醒幾次」、那份記憶裡的卡片結果一起拿掉：同一個鍵之後再用就是乾淨的起點。
         鎖：沒人拿著才拿掉（有一輪正拿著就留著；docs/adr/0054）。"""
         key = self.memory_key(chat_id, user, thread)
+        self._ensure(key)                                 # 存檔（docs/adr/0049）：檔裡的那一段也要忘掉
         self._touched.pop(key, None)
         self._wakes.pop(key, None)
         gone = self.history.pop(key, [])
         self._forget_card_results(gone)
         self._drop_lock(key)
+        person = memory_mod.person_of(key) if self.memory is not None else None
+        if person is not None and (gone or person in self._dirty):
+            self._flush(person)                           # 當場寫：之後檔裡沒有那一段的字、也沒有它引用的卡片結果
         return len(gone)
 
     def _forget_card_results(self, messages: List[Message]) -> None:
@@ -452,6 +574,7 @@ class AgentLoop:
 
     def latest_history(self, user_id: int) -> List[Message]:
         """這個人最近有動靜的那一份記憶（私訊或網頁的某一段對話）：常駐助理巡的時候看「他最近交代了什麼」用。"""
+        self._ensure(person=user_id if isinstance(user_id, int) and not isinstance(user_id, bool) else None)
         best, best_at = None, -1.0
         for key, at in list(self._touched.items()):
             mine = key == user_id or (isinstance(key, tuple) and key[0] == user_id)
@@ -740,7 +863,8 @@ class AgentLoop:
 
     def _close_turn(self, ctx: TurnContext, user=None) -> None:
         """一定跑（finally）。順序固定：沒有出口＝crash → 收件匣關上、剩下的插話排成下一輪（docs/adr/0051 §6）
-        → 每個 hook 的 on_turn_end → 送出匣（ADR 0050；這一批沒有）→ 追蹤寫 turn.end → 從登記表拿掉、還原開輪前的那一輪。
+        → 每個 hook 的 on_turn_end → 送出匣（ADR 0050；這一批沒有）→ 記憶存檔（ADR 0049；沒接上＝不做）→ 追蹤寫 turn.end
+        → 從登記表拿掉、還原開輪前的那一輪。
         不吞 body 的例外（呼叫端照舊往外丟）。"""
         try:
             if not ctx.exit:
@@ -764,6 +888,7 @@ class AgentLoop:
                     flush()
                 except Exception:
                     logging.exception("[AGENT] turn outbox flush failed (ignored)")
+            self._flush_turn(ctx)                         # 記憶存檔（docs/adr/0049）：這一輪的人記憶改了就寫；不往外丟
             try:
                 ctx.trace.end(ctx)
             except Exception:
@@ -1233,6 +1358,7 @@ class AgentLoop:
         finally:
             if detached:
                 self._ctx.turn = None
+                self._flush_turn(ctx)                     # 沒有 _close_turn 的輪：記憶存檔在這裡收（docs/adr/0049）
 
     def _prepare(self, api, chat_id: int, user, text: str, *, images=(), shown: Optional[str] = None,
                  route: str = vision.NATIVE, seed=(), wake: bool = False, files=(), quote=None):
@@ -1294,6 +1420,7 @@ class AgentLoop:
                 prompt_mod.status(unavailable, [vision.PROMPT_NOTE] if had_images else []),
                 self.turn_layer(offered, nonce))
 
+        self._ensure(self.memory_key(chat_id, user))     # 存檔（docs/adr/0049）：第一次碰到這個人才讀檔
         history = self.history.get(self.memory_key(chat_id, user), [])   # 只讀：不替忘掉的段重建空項目
         messages = [Message(SYSTEM, build_prompt(tools))] + \
             self._expand(history, nonce) + [Message(USER, asked, images=images)]

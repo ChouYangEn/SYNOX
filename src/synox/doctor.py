@@ -526,6 +526,10 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
             if (_deferred.enabled(_agent_settings(config)) and remind_vault is None
                     and os.path.exists(os.path.join(config.data_dir, ".synox.key"))):
                 out("  ⚠️ AI 延後工作不會存檔（保管箱打不開），重開會忘（docs/adr/0053）")
+            from synox.agent import memory_store as _memory_store
+            if (_memory_store.enabled(_agent_settings(config)) and remind_vault is None
+                    and os.path.exists(os.path.join(config.data_dir, ".synox.key"))):
+                out("  ⚠️ AI 對話記憶不會存檔（保管箱打不開），重開會忘（docs/adr/0049）")
             remind_text, bad = remind_lines(config, vault=remind_vault)
             for line in remind_text:
                 out(line)

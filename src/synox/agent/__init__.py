@@ -18,6 +18,7 @@ agent 群組本身不給 AI 當工具（HIDDEN_GROUPS）。
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from isdtelekit.core.dispatcher import FALLBACK, Route
@@ -276,6 +277,7 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
         desk.on_done = loop.note
         app.dispatcher.fallback = AgentFallback(app, loop)
     app.extras["synox_agent"] = loop
+    _memory(app, loop, agent, config)
     _deferred_adapter(app, adapter, agent)
     from synox.agent import deferred as _deferred
     rel = _deferred.of(app)
@@ -286,6 +288,34 @@ def set_adapter(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLo
     if rt is not None:                                  # 常駐助理（母 session）用同一個 adapter
         rt.mother.adapter = adapter
     return loop
+
+
+def _memory(app, loop: Optional[AgentLoop], agent: dict, config) -> None:
+    """AI 對話記憶存檔（docs/adr/0049）：agent.persist_memory 開著而且有保管箱＝接上 MemoryStore（data/agent_memory/）；
+    關掉＝拿掉（檔不刪）；沒有保管箱＝不存（只在記憶體、重開就忘，跟以前一樣；不寫明文的退路）。頻道 AI 不經這裡（永遠不存）。"""
+    if loop is None:
+        return
+    import logging
+    from synox.agent import memory_store
+    vault = app.extras.get("vault") if hasattr(app, "extras") else None
+    data_dir = getattr(config, "data_dir", None)
+    if not memory_store.enabled(agent) or not data_dir:
+        loop.set_memory(None)
+        return
+    if vault is None:
+        if loop.memory is not None or not getattr(loop, "_memory_warned", False):
+            logging.warning("[AGENT] AI conversation memory is not saved (no vault): it is forgotten on restart")
+            loop._memory_warned = True
+        loop.set_memory(None)
+        return
+    days = memory_store.days_of(agent)
+    current = loop.memory
+    if current is not None and current.folder == os.path.join(data_dir, memory_store.FOLDER) \
+            and getattr(current, "_vault", None) is vault:
+        current.days = days                               # 設定頁存了別的設定：同一個保管箱就沿用（讀過的人不重讀）
+        current.history_turns = loop.history_turns
+        return
+    loop.set_memory(memory_store.MemoryStore(data_dir, vault, history_turns=loop.history_turns, days=days))
 
 
 def _deferred_adapter(app, adapter, agent: dict) -> None:
