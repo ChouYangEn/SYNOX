@@ -1,7 +1,8 @@
 # ADR 0051：輪中插話與中斷——每段對話一條佇列、插話接進正在跑的這一輪、⏹ 停與強制停
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-new-capabilities-adr`（只有文件）
+- 狀態：已實作（分支 `feat/turn-steering`；狀態卡上的〔⏹ 停〕等 0050 的狀態卡；跟契約不一樣的地方見文末「實作備註」）。
+  契約原本在分支 `docs/agent-new-capabilities-adr`（只有文件）
 - 基準：分支 `main`，commit `eea4589`（**已查證**，只讀：`src/synox/agent/loop.py`、`__init__.py`、`wake.py`、`approve.py`、`fallback_card.py`、
   `room.py`、`capture.py`、`delimit.py`、`src/synox/llm/claude_code.py`、`base.py`、`vendor/isdtelekit/host/app.py`（`TaskTracker`）、
   `vendor/isdtelekit/host/console.py`、`vendor/isdtelekit/telegram/updates.py`、`vendor/isdtelekit/core/channel.py`（`Inbound`）、`src/synox/telegram_link.py`）。
@@ -444,3 +445,22 @@ if <被 _kill_tree 收掉的>:
 | `agent.steering` 的預設 | **A** 預設開。**B** 先預設關，Telegram 真機驗過（上面前三條）再改成開 | **A**。現在「第二句卡在鎖上、順序不保證、看不到」本身就不是安全的現狀；只有一句話的輪開著也逐字照舊（測試 2 守著）；插話不放寬任何權限；前身專案就是開著的。B 的代價是這個功能沒人用到、真機問題晚發現 |
 | 停的範圍 | **A** 這一輪＋收件匣＋排隊的全部停，停掉的照實列出、記進記憶。**B** 只停這一輪，收件匣與排隊的照順序接著跑（Esc 語意） | **A**。手機上按停之後又自己動起來，看起來就是停不下來；被停掉的話都列出來，要做再說一次 |
 | 同一步多個呼叫有插話時 | **A** 跳過還沒開始的、給「沒有執行」的合成結果。**B** 不跳，這一步全部跑完才接插話 | **A**。只多花一步；B 會在使用者說「不要刪 B」之後照樣刪 B（要卡的動作本來就停在卡上，但不用卡的寫入不會） |
+
+## 實作備註（2026-12-04，跟上面的契約不一樣的地方）
+
+- **待決題照建議**：預設開（A）、停的範圍全部（A）、同一步跳過還沒開始的（A）。
+- **狀態卡（0050）還沒有**：卡上的〔⏹ 停〕、「📥 收到 N 則補充」那一行這一批不做（`ack` 看到 `ctx.card` 就不另外回字，留給狀態卡任務接）。
+  為了讓「再按一次〔⏹ 強制停〕」說得通，**「⏹ 收到…」那一則本身帶一顆〔⏹ 強制停〕**（`agent_stop:<turn_id>`，一顆一排）；結束時那一則改成結果、按鈕拿掉。
+  按鈕的 handler 也收「第一次停」（之後狀態卡的〔⏹ 停〕用同一個前綴）。
+- **佔位**：`TurnLane` 多 `enqueue()`，收訊端（`AgentFallback`、`/ai`、`after_card`、輪結束時的剩下插話）在開執行緒之前先佔位，
+  `run_turn`／`wake_turn` 多一個只限關鍵字的 `ticket=`（`seq=` 照契約也收）。只靠 `seq` 的話，執行緒誰先起來還是會影響順序。
+  `AgentLoop.reserve()` 給收訊端用；插話關著回 None，呼叫跟以前一字不差。
+- **config**：`steering`／`stop_phrases`／`steer_ack` 只在 `config.json` 有寫時才放進 `config.agent`（`DEFAULT_AGENT` 不變——追蹤那一批的測試
+  把預設區塊整個比對，那支測試不准為新碼改斷言）；沒寫＝`config.AGENT_STEERING_DEFAULTS`（`steer.enabled()` 判斷：有 `agent` 區塊而沒寫＝開）。
+- **剛叫停、還沒停下時打的一般字**不插進那一輪（不然會跟著一起被停掉），排成下一輪。有附件的那一則即使是停用詞也不當停。
+- **短回覆**：Telegram 用 `post("sendMessage", disable_notification=true)`（vendor 的 `send_message` 沒有不響的選項）；配對過的擁有者
+  （telegram_link）用 update 裡真的聊天 id，所以 `MessageIdEntry` 的 contextvar 存 `(聊天 id, 訊息 id)`。Discord 走 `quiet=True`。
+- **列出被取消的排隊輪**只列人話（叫醒輪不列、不記）；Telegram 的附件標記寫成「（附件：檔名）」。
+- 追蹤多一個階段 `turn.stop`（`force`、`source`、`dropped`；不寫誰、不寫字）。
+- `ActiveTurns` 的鍵改成 `(scope, key)`（`SCOPE_CHAT`／`SCOPE_ROOM`），`get(key, scope=…)`；0048 的審核修正一起做了（同分支第一個 commit）。
+- **還沒做**：子輪（0052 還沒有）的停只靠 `CancelFlag.link`，沒有整合測試；Discord 的 👀 只有單元路徑（`DiscordChannel.react`），沒有假 Gateway 的整合測試。
