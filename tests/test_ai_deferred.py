@@ -586,3 +586,181 @@ def test_config_values_are_checked():
     assert "deferred" not in out and "deferred_hours" not in out and out["deferred_max_jobs"] == 5
     assert len(problems) == 2
     assert parse_agent({"trace": True})[0] == {"trace": True, "trace_text": False, "trace_days": 30}
+
+
+# ── 審核修正：任何路徑都不能自動重放做過的寫入；取消了就絕不再跑 ─────────────
+
+def test_m1_a_running_job_read_back_after_a_restart_is_asked_not_rerun(setup, owner, tmp_path):
+    vault = _vault(tmp_path)
+    store = DeferredStore(str(tmp_path), vault, clock=lambda: T0)
+    store.add(_job(person=owner, chat_id=owner, state=deferred.RUNNING))
+    (back,) = DeferredStore(str(tmp_path), vault).jobs(owner)
+    assert (back.state, back.mode, back.why) == (deferred.WAITING, ASK, deferred.INTERRUPTED)
+    s = setup()
+    s.rel.store.add(dataclass_replace(back))
+    calls = len(s.loop.adapter.calls)
+    s.now[0] += 300
+    release(s)
+    card = s.tg.sent[-1]
+    assert "上次重跑到一半被中斷了" in plain(card.text) and [b["text"] for b in buttons(card)] == ["▶ 再跑一次", "❌ 不用了"]
+    assert len(s.loop.adapter.calls) == calls                             # 沒有自己跑
+
+
+def dataclass_replace(job, **kw):
+    import dataclasses
+    return dataclasses.replace(job, **kw)
+
+
+def test_m1_a_stuck_release_is_asked_and_can_expire(setup, owner):
+    s = setup()
+    job = _add(s, owner, mode=AUTO, text="卡住的")
+    job.state = deferred.RUNNING
+    s.rel.store.update(job)
+    s.rel.inflight, s.rel.inflight_at = job.id, s.now[0]
+    s.rel.active[job.id] = job
+    s.loop.adapter.probe_kind = "overloaded"
+    s.loop.adapter.probe = lambda: "還是不行"
+    s.now[0] += deferred.STUCK_S + 1
+    s.rel.tick()
+    (left,) = s.rel.store.jobs(owner)
+    assert (left.state, left.mode, left.why) == (deferred.WAITING, ASK, deferred.INTERRUPTED)
+    assert s.rel.inflight is None and job.id not in s.rel.active
+    s.now[0] = left.expires + 1
+    s.rel.tick()
+    assert s.rel.store.jobs(owner) == []                                  # 過期照樣收得掉
+
+
+def test_m2_a_continued_turn_failing_again_is_ask_with_what_was_done(setup, owner):
+    s = setup([boom(rate_limited())])
+    done = [{"tool": "note__add", "effect": "write", "result": "記好了：買牛奶"}]
+    prior = _job(person=owner, chat_id=owner, mode=ASK, done=done, text="記買牛奶再想晚餐")
+    s.loop.run_turn(s.tg, owner, s.user, prior.text,
+                    resume=deferred.Resume(deferred.continue_text(prior), deferred.evidence_of(prior)))
+    (job,) = s.rel.store.jobs(owner)
+    assert job.mode == ASK and [d["tool"] for d in job.done] == ["note__add"]   # 不是 auto、不會整句重做
+
+
+def test_m3_rerun_that_ran_a_tool_then_failed_offers_continue(setup, owner):
+    seen = []
+
+    def answer(messages, tools):
+        seen.append(messages[-1].content)
+        return Reply(text="好了")
+    s = setup([boom(rate_limited()), {"tool": "note__add", "args": {"text": "買牛奶"}}, boom(rate_limited()), answer])
+    s.loop.run_turn(s.tg, owner, s.user, "記買牛奶再想晚餐")
+    s.now[0] += 300
+    release(s)
+    card = s.tg.sent[-1]
+    assert "做到一半又失敗了" in plain(card.text) and "已經做了：" in plain(card.text)
+    assert [b["text"] for b in buttons(card)] == ["▶ 接著做", "❌ 不用了"]
+    calls = len(s.loop.adapter.calls)
+    s.rel.on_button(s.tg, cb(buttons(card)[0]["callback_data"], owner, card.message_id))
+    s.bot.app.tasks.wait(10)
+    assert len(s.loop.adapter.calls) == calls + 1 and seen and "note__add" in seen[0]
+    assert seen[0].startswith("（接著做剛才因為 AI 不能用而中斷的事。")
+
+
+def test_m3_continued_turn_gets_no_resend_or_later_button(setup, owner):
+    s = setup()
+    s.loop.adapter.script = [boom(_ask_error(s.loop))]
+    prior = _job(person=owner, chat_id=owner, mode=ASK, text="記買牛奶",
+                 done=[{"tool": "note__add", "effect": "write", "result": "ok"}])
+    s.loop.run_turn(s.tg, owner, s.user, prior.text,
+                    resume=deferred.Resume(deferred.continue_text(prior), deferred.evidence_of(prior)))
+    assert s.tg.texts()[-1] == "⚠️ AI 沒有回應：主要來源：額度用完\n" + HALFWAY   # 沒有「改用 X 重送」、沒有〔⏰〕
+    assert s.rel.store.jobs(owner) == []
+
+
+def test_m4_cancelled_while_probing_is_not_released(setup, owner):
+    s = setup()
+    job = _add(s, owner, mode=AUTO, text="取消掉的")
+    calls = len(s.loop.adapter.calls)
+
+    def probe_and_cancel():
+        assert s.rel.store.cancel(job.id, owner) is not None              # 使用者剛好在探測的時候按了取消
+        return None
+    s.loop.adapter.probe = probe_and_cancel
+    s.now[0] += 300
+    assert s.rel.tick() == "gone"
+    assert s.tg.sent == [] and len(s.loop.adapter.calls) == calls and s.rel.store.jobs(owner) == []
+
+
+def test_m4_released_job_cannot_be_cancelled_and_ticks_do_not_overlap(setup, owner):
+    s = setup()
+    job = _add(s, owner, mode=AUTO, text="跑著的")
+    assert s.rel.store.claim(job.id, owner).state == deferred.RUNNING
+    assert s.rel.store.cancel(job.id, owner) is None and s.rel.store.claim(job.id, owner) is None
+    s.rel._ticking.acquire()
+    try:
+        assert s.rel.tick() == "busy"
+    finally:
+        s.rel._ticking.release()
+
+
+def test_m5_many_due_jobs_and_a_failing_probe_probe_only_once(setup, owner):
+    s = setup()
+    for word in ("一", "二", "三"):
+        _add(s, owner, text=word)
+    probes = []
+    adapter = s.loop.adapter
+
+    def down():
+        probes.append(1)
+        adapter.probe_kind = "overloaded"
+        return "服務忙碌"
+    adapter.probe = down
+    s.now[0] += 300
+    assert s.rel.tick() == "probe-failed"
+    for _ in range(5):
+        s.now[0] += 30
+        assert s.rel.tick() == "backoff"
+    assert len(probes) == 1 and len(s.rel.store.jobs(owner)) == 3
+    assert s.rel.next_hint(s.now[0]) >= s.rel.next_probe_at
+    s.now[0] = s.rel.next_probe_at + 1
+    s.rel.tick()
+    assert len(probes) == 2
+
+
+def test_rerun_origin_is_system_and_button_runs_keep_the_pressers(setup, owner):
+    from synox.guard import origin as guard_origin
+    kinds_seen = []
+
+    def note_origin(messages, tools):
+        kinds_seen.append(guard_origin.current().kind)
+        return Reply(text="好")
+    s = setup([boom(rate_limited()), note_origin, note_origin])
+    s.loop.run_turn(s.tg, owner, s.user, "嗨")
+    s.now[0] += 300
+    release(s)
+    assert kinds_seen == ["system"]
+    _add(s, owner, mode=ASK, text="問我的")
+    s.now[0] += 400
+    release(s)
+    card = s.tg.sent[-1]
+    with guard_origin.using(guard_origin.Origin("telegram", user_id=owner)):
+        s.rel.on_button(s.tg, cb(buttons(card)[0]["callback_data"], owner, card.message_id))
+    s.bot.app.tasks.wait(10)
+    assert kinds_seen == ["system", "telegram"]
+
+
+def test_rerun_checks_permission_first(setup, owner, monkeypatch):
+    s = setup([boom(rate_limited()), "不該被叫到"])
+    s.loop.run_turn(s.tg, owner, s.user, "嗨")
+    monkeypatch.setattr(s.rel, "_may_use_ai", lambda *a: False)
+    calls = len(s.loop.adapter.calls)
+    s.now[0] += 300
+    release(s)
+    assert "沒有重跑：你現在不能用 AI 助理" in s.tg.quiet[-1]
+    assert len(s.loop.adapter.calls) == calls and s.rel.store.jobs(owner) == []
+
+
+def test_a_successful_rerun_does_not_turn_the_others_into_ask(setup, owner):
+    s = setup([boom(rate_limited()), boom(rate_limited()), "第一句的答案"])
+    s.loop.run_turn(s.tg, owner, s.user, "第一句")
+    s.now[0] += 1
+    s.loop.run_turn(s.tg, owner, s.user, "第二句")
+    s.now[0] += 300
+    release(s)
+    assert s.tg.texts()[-1] == "第一句的答案"
+    (left,) = s.rel.store.jobs(owner)
+    assert (left.text, left.mode, left.why) == ("第二句", AUTO, "")

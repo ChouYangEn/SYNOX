@@ -1251,6 +1251,7 @@ class AgentLoop:
                 return _STOP
             if getattr(e, "choices", None) is not None:      # 備援的「先問我」（llm.waterfall.mode=ask，docs/adr/0046）
                 fresh = st.step == 0 and not st.wake and not st.files and st.quote is None and not st.had_images
+                fresh = fresh and not st.ledger              # 帶著做過的事接著做（docs/adr/0053 的 seed）：不整句重送
                 later = None                                 # 卡上的〔⏰ 恢復後自動重跑〕（docs/adr/0053 §8）：開著、可以整句重送才有
                 if self.deferred and fresh and ctx is not None and not ctx.rerun:
                     later = deferred_mod.later_for(self, api, chat_id, user, ctx, st, e)
