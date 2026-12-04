@@ -333,6 +333,8 @@ class TraceHook(_hook_base()):
                   "carded": info.carded, "ms": info.ms, "chars": info.chars, "receipts": info.receipts,
                   "capped": info.capped}
         hidden = omit_tool(self.loop.app, info.tool)
+        if info.tool == "system__delegate" and ctx.trace.touched_omit:   # 子輪碰過「內容不寫」的工具（docs/adr/0052）
+            hidden = True
         if hidden:
             ctx.trace.touch_omit()
         if ctx.trace.text:
