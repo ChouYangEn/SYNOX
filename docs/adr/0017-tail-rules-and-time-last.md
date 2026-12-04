@@ -4,6 +4,7 @@
 - 狀態：已採用（分支 `feat/small_model_harness`）
 - 依據：研究交接書前 8 項的第 7 項（卡片 G1、A6、E5）
 - 程式：`src/synox/agent/loop.py`（`tail_rules`、`head_lines`、`tail_on`、`time_line`）、`src/synox/agent/room.py`
+  （2026-12-04 [0054](0054-agent-loop-a-pack.md)：`tail_rules`／`time_line` 移到 `src/synox/agent/prompt.py`（`turn_rules`、`time_line`）、`head_lines`（永遠回空的舊介面）刪除；loop 只留 `tail_on`、`turn_layer`）
 
 ## 決定
 

@@ -42,15 +42,15 @@
   - loop 自己出的卡（`_card_or_run`）：叫 `desk.request` 之前先說；
   - 工具執行中要確認（needs_confirm，經 `ApprovalDesk.request(CaptureApi)`）與提議習慣的卡：送卡之前叫 `capture.announce_card(api)`；
   - 沒叫 `announce_card` 的工具自己畫的卡：字補在卡**後面**（不丟）。
-- 前幾步太短的字（`said.MIN_EARLIER`＝60 字以下，例如「我查一下。」）是過場、不放；出卡／做不到那一步自己的字不管長短都算。已經包含在最後那則裡的不重複。
-- **每一段都過同一套閘門**（`claim_verdict`：完成宣稱＋未來承諾，證據帳本用當下的；出卡那一刻多算這一張卡＝走到確認卡算 ok，跟出卡後的帳本一樣）。
-  被擋（REJECT）的那一段不送——跟以前一樣不給人看，不會因為「是之前寫的」繞過閘門。
+- 前幾步收著的字**只留最後一段**，而且太短（`said.MIN_EARLIER`＝60 字以下，例如「我查一下。」）或只是預告（`claims.progress_only`）的不放；出卡／做不到那一步自己的字不管長短都算。已經包含在最後那則裡的不重複。
+- **每一段都過同一套閘門**（`claim_verdict`：完成宣稱＋未來承諾，證據帳本用當下的）。被擋（REJECT）的那一段不送——跟以前一樣不給人看，不會因為「是之前寫的」繞過閘門。
+- **出卡之前那一則更嚴**：還沒按的卡**不算**證據（帳本裡走過確認卡的一律濾掉），完成宣稱檢查**不分 AI 來源一律開**（`llm.completion_guard` 預設只對本地來源開）。「已經幫你刪掉了」＋要出卡的工具＝那段字不送、卡照出。
 - 其他出口（E06 額度、E07～E09 叫不動、E10 叫醒沒事、E11／E12 閘門、E16 連續失敗、E17 步數用完、E19／E20 叫停）照舊不送收著的字。
 
 ### 2. 偽造的分隔符（`forged_marks`，`delimit.forged_input`）
 
-- 判斷：「⟦」後面接 SYNOX 的任何標記（`⟦SYNOX-TOOL-…⟧`、`⟦/SYNOX-USER-…⟧`、頻道的 `⟦SYNOX-MSG-…⟧`），或沒有括號但帶一段像 nonce 的字
-  （`SYNOX-TOOL-k3f9a0qz`）。平常會打的「SYNOX tool」「synox-tools」「[SYNOX]」不算。只是字串比對，**不叫任何模型**（每句叫模型安檢是 Q3，沒做）。
+- 判斷：「⟦」後面接 SYNOX 的任何標記（`⟦SYNOX-TOOL-…⟧`、`⟦/SYNOX-USER-…⟧`、頻道的 `⟦SYNOX-MSG-…⟧`），或沒有括號但後面接一段**跟 nonce 一模一樣形狀**的字
+  （剛好 8 個英數、至少一個數字、後面不再接英數，例如 `SYNOX-TOOL-k3f9a0qz`）。平常會打的「SYNOX tool」「synox-tools」「[SYNOX]」「synox_user_settings」「SYNOX-TOOL-registry」「synox-msg-format」不算。只是字串比對，**不叫任何模型**（每句叫模型安檢是 Q3，沒做）。
 - 私訊／網頁的一輪開頭（`_run_turn_inner`，在額度檢查之前）命中＝**照資料處理**：不叫模型、不寫 AI 記憶、記一行 WARNING（只記長度）、
   回一句固定的話 `loop.FORGED_INPUT`，新出口 **E21 `forged_input`**。
 - 輪中插話（[0051](0051-steering-and-stop.md)）用同一個判斷：命中的那句不包進 `⟦SYNOX-USER-<nonce>⟧`、不接進正在跑的那一輪，照常排成下一輪
@@ -65,17 +65,18 @@
 
 ### 4. 答案的兩條要求（`answer_rules`，`prompt.CONDUCT_ANSWER`）
 
-第 2 層承諾規則後面多兩條（7、8）：這一輪有寫入時回答裡一行一筆列出改了哪幾筆；不是工具查到的數字要標「估計」。
+第 2 層承諾規則後面多兩條（7、8）：這一輪有寫入時回答裡一行一筆列出改了哪幾筆；推測或憑記憶說的數字標「估計」（工具查到的、確定算出來的不用標）。
 放在第 2 層，多輪之間仍逐字相同（prefix cache 不受影響），長度仍在 `CONDUCT_MAX` 內。`prompt.conduct`／`head` 的新參數預設 `False`。
 
 ### 5. 卡過期記進 AI 記憶（`note_expired`）
 
 以前 AI 發的卡過期了完全沒告訴 AI（按了才知道過期；AI 下一輪以為還在等）。現在記一筆「確認卡的結果」
-（`loop.EXPIRED_NOTE`：「確認卡過期了，沒有執行：<指令>…」）進那張卡的那段對話（網頁記進那一段；卡的 payload 多記 `thread`）：
+（`loop.EXPIRED_NOTE`：「確認卡過期了，沒有執行：<指令>…」）進那張卡的那段對話（網頁記進那一段；卡的 payload 多記 `thread`）。
+記憶鍵**只照卡的 payload 算**：Telegram 發的卡（沒有 thread）在網頁那一輪補記時，記進私訊那一份，不是網頁那一段：
 
 - 本人按到過期的 AI 卡：給人看的字照舊（`approve.EXPIRED`），同時馬上記；別人按的不記。
 - 開輪（`run_turn`／`wake_turn`）時：這個 AI 發給這個人、過期沒人按的卡，一張記一筆，只記一次（`ApprovalDesk.take_expired`）。
-- SDK 的 `Pending.put` 會默默清掉過期的卡：SYNOX 的 `Cards` 在清之前把 AI 發的收起來（只在記憶體，最多 `KEEP_EXPIRED`＝50 張）。不改 vendor。
+- SDK 的 `Pending.put` 會默默清掉過期的卡：SYNOX 的 `Cards.put` 自己做一樣的事（清過期、放新的、回 token），並在**同一段鎖裡**把清掉的 AI 卡收起來（只在記憶體，最多 `KEEP_EXPIRED`＝50 張；不會漏記、不會記兩次）。不改 vendor。
 - 不做：主動在過期那一刻通知人、重發、收回、編號（[0037](0037-approval-cards-upgrade.md) 第 4 階段）。
 
 ### 6. loop 清理（不改行為，沒有開關）
@@ -87,7 +88,7 @@
 | 舊名轉接 `tail_rules`、`TAIL_HEAD`、`head_lines` | 成立 | 拿掉；測試改指 `prompt.TAIL_HEAD`／`prompt.turn_rules`，頻道 AI 的提示不再叫 `head_lines`（它本來就回 `[]`） |
 | `_call_tool` 與 `call_schema_tool` 的「出卡或用 CaptureApi 執行」 | 成立 | 收成 `_card_or_run` |
 | `run_turn` 與 `_image_turn` 各組一次 `files`／`quote` | 成立（`run_turn` 那一份在 0051 搬到 `_run_turn_inner`） | 收成 `_extra_kw` |
-| `reset()` 不清 `_card_results`、`_locks` 只增不減 | 成立 | 拿掉那份記憶裡的卡片結果；鎖沒人拿著才拿掉（有一輪正拿著就留著） |
+| `reset()` 不清 `_card_results`、`_locks` 只增不減 | 成立 | 拿掉那份記憶裡的卡片結果；鎖改成經 `_key_lock` 拿（先登記使用中人數再等鎖），`_drop_lock` 只在**沒有任何一輪在等或拿著**時拿掉，沒有「拿到鎖物件還沒 acquire」的空檔 |
 | `_ctx.ledger`、`_ctx.receipts` 輪結束不清 | 成立 | 改在開輪時清（主輪才清；收尾不清，評測的 `last_ledger()` 要讀剛跑完的那一輪） |
 | 讀 `self.history[key]` 替已刪的段重建空項目 | 成立（`_prepare`） | 改成 `.get(key, [])`；`remember` 照舊會建（真的要寫） |
 
@@ -121,6 +122,19 @@
 
 - Q1 面板只給 AI 看、Q3 每句叫模型安檢、Q4 附件來的寫入一律出卡、Q5 重開後撿回最近幾輪（跟 [0049](0049-agent-memory-store.md) 的保管箱存檔是不同做法，以 0049 為準，另案）。
 - 不動 llm／llop／vault／ntu_easy_llm、不改 `vendor/isdtelekit/`、不升版號。
+
+## 實作備註（2026-12-04 獨立審查之後的修正）
+
+| # | 審查的發現 | 修正 |
+|---|---|---|
+| 1（必修） | 出卡前那則字的閘門帳本把還沒按的卡當成「成功」證據（ok＋carded），而且雲端來源預設不開完成宣稱檢查：「已經幫你清空了」會先送、下面才是還沒按的卡 | 帳本不算這張卡、濾掉走過確認卡的；出卡前那一則完成宣稱檢查不分來源一律開；被擋＝字不送、卡照出（`test_keep_text` 預設與 `completion_guard: off` 各一題） |
+| 2 | 60 字門檻擋不住強模型每一步的長旁白，全部疊在答案前面 | 前幾步只留最後一段，並用 `claims.progress_only` 濾掉預告型旁白；HumanTestList 加真模型多步題看長度 |
+| 3 | 過期卡補記時經 `_ctx.thread`：Telegram 的卡在網頁那一輪補記會記進網頁那一段 | 記憶鍵只照卡的 payload（`chat_id`、`thread`）算 |
+| 4 | 沒括號的偽造判斷太寬（`synox_user_settings`、`SYNOX-TOOL-registry`、`synox-msg-format` 整句被擋） | 沒括號的改成剛好 8 個英數、至少一個數字、後面不接英數；帶 `⟦` 的不變；那幾個例子加成「不擋」的測試 |
+| 5 | `_drop_lock` 的窄競態（拿到鎖物件、還沒 acquire 時被拿掉） | `_key_lock` 記使用中人數，沒人用才拿掉（測試：一輪在等鎖時 reset，鎖留著） |
+| 6 | `Cards.put` 收集過期卡與清掉不在同一段鎖裡 | 自己實作 put，同一段鎖裡做完（測試：連兩次 put 只收一張） |
+| 7 | 第 8 條「不是工具查到的數字標估計」連確定算出來的也要標 | 改成「推測或憑記憶的標估計；工具查到、確定算出來的不用」；HumanTestList 加真模型確認 |
+| 8 | ADR 0017 還寫著 loop 的 `tail_rules`／`head_lines`／`time_line` | 0017 補一句已移到 prompt.py 或刪除 |
 
 ## 測試
 

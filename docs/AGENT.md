@@ -330,7 +330,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     沒有保管箱只在記憶體。關＝E07、E08、備援卡一字不改、沒有 `/ai_retry_list`、沒有任務、不建資料夾。
 30. **一輪的幾個小改**（[adr/0054](adr/0054-agent-loop-a-pack.md)，`agent/said.py`、`delimit.forged_input`、`loop.py`）：五個開關
     `agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired`，一律經 `AgentLoop.opt(key)` 讀（`agent=None`／`{}`＝關、有區塊沒寫＝開；
-    頻道 AI 只開 `plain_errors`）；**每一個關掉都要跟以前一字不差**。收著的「工具呼叫前寫的字」**每段都要過 `claim_verdict`**，被擋的不送（不准變成繞過閘門的路）；
+    頻道 AI 只開 `plain_errors`）；**每一個關掉都要跟以前一字不差**。收著的「工具呼叫前寫的字」**每段都要過 `claim_verdict`**，被擋的不送（不准變成繞過閘門的路）；**出卡之前那一則：還沒按的卡不算證據、完成宣稱檢查不分來源一律開**；前幾步只留最後一段；
     出卡之前先說話：loop 自己出的卡在 `_card_or_run` 裡先叫，**經 AI 的工具自己出的卡在送卡之前叫 `capture.announce_card(api)`**（新的出卡程式碼照做）。
     偽造分隔符只是字串比對、不叫模型；插話與開新輪用同一個判斷。`plain_errors` 只管不是 `LLMError` 的例外（LLMError 的字是 llm 層寫好的人話、0053 那一行接在後面）。
     過期卡：`Cards.put` 清掉之前先收 AI 發的，`ApprovalDesk.take_expired` 開輪時交給 loop，只在記憶體。
