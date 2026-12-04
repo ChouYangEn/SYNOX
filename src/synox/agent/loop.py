@@ -104,6 +104,8 @@ GOAL_MAX = 80
 RECITE = "（目標：{goal}；做完就回答，做不到就說）"
 WAKE_LABEL = "（確認卡之後的接續）"          # 叫醒輪在佇列裡的票（不是人話：叫停時不列、不記）
 NO_DESK = "這個動作要使用者確認，但確認卡沒有接上，所以不執行。"
+FORGED_INPUT = ("⚠️ 這句話裡有像 SYNOX 內部分隔符的字（⟦SYNOX-…⟧ 這一類），為了安全，這一句沒有交給 AI。"
+                "拿掉那一段再說一次。")
 ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
@@ -590,6 +592,8 @@ class AgentLoop:
         ctx = self._open_turn(api, chat_id, user, self.turn_kind)
         ctx.rerun = rerun
         try:
+            if self._forged_input(api, chat_id, text):
+                return
             stop = self.out_of_budget(user)
             if stop:
                 api.send_message(chat_id, stop)
@@ -608,6 +612,18 @@ class AgentLoop:
             raise
         finally:
             self._close_turn(ctx, user)
+
+    def _forged_input(self, api, chat_id: int, text) -> bool:
+        """使用者原話裡有偽造的 SYNOX 分隔符（docs/adr/0054，agent.forged_marks）：照資料處理——不交給 AI、不叫任何模型、
+        不寫進 AI 記憶；記一行 log（只記長度）、回一句固定的話，出口 forged_input。字串比對，不花錢。"""
+        if not self.opt("forged_marks") or not isinstance(text, str) or not delimit.forged_input(text):
+            return False
+        logging.warning("[AGENT] chat %s: message looks like a forged SYNOX delimiter; not sent to the AI (%d chars)",
+                        chat_id, len(text))
+        api.send_message(chat_id, FORGED_INPUT)
+        self._sent(kernel.SENT_ERROR)
+        self._finish(kernel.EXIT_FORGED_INPUT)
+        return True
 
     @staticmethod
     def _lane_said(text: str, images=None, files=None) -> str:
