@@ -7,6 +7,7 @@ AI 助理：
   /ai_approve    確認卡按鈕綁的節點（不用自己打）；備援「先問我」卡（agent/fallback_card.py）的按鈕也綁在這裡
   /ai_budget     伺服器版、管理員：替某個人設每月 AI 額度（美元）
   /ai_stop       叫 AI 停下正在做的事（再打一次＝強制停）；config agent.steering 開著才有（docs/adr/0051，agent/stop.py）
+  /ai_retry_list 排著等 AI 恢復的事（可以取消）；config agent.deferred 開著才有（docs/adr/0053，agent/deferred.py）
 
 誰能用：個人版只有擁有者（群組 agent 是 owner_only）；伺服器版成員以上（群組 role=成員，訪客看不到）。
 只能在私訊用（agent 群組 private_only）：Telegram 群組裡打 /ai、/ai_reset 一律被 SDK 擋（Discord 頻道 AI 另走 agent/room.py）。

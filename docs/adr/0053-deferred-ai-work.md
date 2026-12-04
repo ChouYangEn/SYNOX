@@ -1,7 +1,8 @@
 # ADR 0053：AI 不可用時的延後工作——錯誤先分類、只在一層重試、排起來等 AI 恢復再重跑
 
 - 日期：2026-12-04
-- 狀態：提案（契約定稿，還沒有程式）。分支：`docs/agent-new-capabilities-adr`（只有文件）
+- 狀態：已實作（分支 `feat/ai-deferred-retry`；待決題照建議；跟契約不一樣的地方見文末「實作備註」）。
+  契約定稿時的分支：`docs/agent-new-capabilities-adr`（只有文件）
 - 基準：分支 `main`，commit `eea4589`（**已查證**，只讀：`src/synox/llm/claude_code.py`、`base.py`、`kinds.py`、`router.py`、`easy_llm.py`（`error_from`）、
   `src/synox/agent/loop.py`（`_turn_body` 845–855 行、`offer_fallback`、`_describe`、`_out_of_steps`）、`fallback_card.py`、`src/synox/runtime/mother.py`（`chat`、`supervise`）、
   `src/synox/runtime/loop.py`（`register` 的 `next_hint`）、`src/synox/health/failure.py`（`CODES`）、`src/synox/datastore/`）。
@@ -363,3 +364,33 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 | Claude Code 的內建重試 | **A** 開關開時調成 2 次（佇列當「晚點整輪重跑」的唯一一層）。**B** 調成 0（佇列是唯一的重試層）。**C** 不動（預設 10） | **A**。B 會把每一次偶發的過載都變成「排起來」；C 會讓限流在 180 秒時被說成逾時，佇列分不出來 |
 | 錯誤種類在開關關著時也帶 | **A** 一律帶（`kind`、`retry_after` 只是欄位，字不變）。**B** 只有開關開時才帶 | **A**。種類是修正（0046 本來就要求錯誤照種類判斷）；唯一看得到的影響：有人把備援的 `triggers` 設成含 `unknown` 時，Claude Code 的逾時會從 `unknown` 變成 `timeout`（要寫進 CHANGELOG） |
 | 「只執行過唯讀工具」的輪要不要也自動重跑 | **A** 照擁有者定的：只有完全沒執行工具的才自動。**B** 只執行過唯讀工具（effect=read 而且都成功）的也算自動 | **A**。B 比較方便（唯讀重做沒有副作用），但跟已經定的規則不同；真機用一陣子覺得太常被問再改 |
+
+## 實作備註（2026-12-04，跟上面的契約不一樣的地方）
+
+- **待決題照建議**：`agent.deferred` 預設開（A）、Claude Code 內建重試 2 次（A）、錯誤種類一律帶（A）、只有完全沒執行工具的才自動（A）。
+- **config**：五個鍵照插話（0051）的做法，只在 `config.json` 有寫時才放進 `config.agent`（`DEFAULT_AGENT` 不變）；沒寫＝`config.AGENT_DEFERRED_DEFAULTS`
+  （`deferred.enabled()`：有 `agent` 區塊而沒寫＝開；`AgentLoop(agent=None)`、評測、臨時建的 loop＝關）。`deferred_ask_after_min` 的上限寫 10080（一週）。
+  `AgentLoop.deferred` 跟 `steering` 一樣只在 `__init__` 讀一次。
+- **runtime 任務的名字是 `system.agent_deferred`**（照其他系統任務加 `system.` 前綴；契約寫 `agent_deferred`）；逾時 240 秒（契約 120：探測是一次真的 AI 呼叫，Claude Code 最多 180 秒）。
+  加了新的一件會 `poke` 這個任務，讓 `next_hint` 馬上看到新的時間。探測成功之後 `hurry`：排著的一件接一件放（不等各自的時間），探測失敗就恢復照時間。
+- **`_QUOTA` 沒有收單獨的 `"budget"`**：Anthropic 的「`max_tokens` 要大於 `thinking.budget_tokens`」也是 400，收了會把寫錯的請求當成額度用完。
+  改收 `"budget limit"`、`"budget exceeded"`、`"exceeded your budget"`、`"budget_exceeded"`（加上契約的 `"spend limit"`、`"spending limit"`、`"usage limit"`）【待實測】。
+- **分類的細節**：`"limit reached"`（額度）排在限流後面看——「Rate limit reached」是限流；「usage limit reached|<epoch>」（舊版訂閱的格式）算到那個時間。
+  `easy_llm.error_from` 沒有種類但有狀態碼時補 `kind=http_kind(...)`（字照舊）。`ChatAdapter.probe` 多記 `probe_retry_after`（探測失敗時照它排下一次）。
+- **出口**：排起來＝`EXIT_LLM_ERROR` detail `deferred`；重跑又失敗＝`EXIT_LLM_ERROR` detail `rerun_failed`（送的是卡，`ctx.sent` 記 `card`）。
+  `TurnContext` 多 `rerun`（那一件的 id）；`run_turn` 多只限關鍵字的 `rerun=`、`resume=`（`deferred.Resume`）。
+- **〔▶ 接著做〕的字**：分隔符的 nonce 要到 `_prepare` 才有，所以 `Resume.shown` 是 `shown(nonce) -> str`，`_prepare` 拿到 nonce 之後才組（做過的每一筆包在這一輪的 `⟦SYNOX-TOOL-…⟧` 裡）。
+- **「之後你又說了別的」**：`DeferredHook`（order 50，`on_turn_end`）在人話主輪走到 E11～E15、E17 時把同一段對話排著、還在等的 auto 改成 ask，
+  `Job` 多一個 `why`（`newer`｜`stale`）決定卡上的字。〔▶ 重跑〕／〔▶ 接著做〕：沒有做過的事＝整句重跑、有＝接著做。
+- **ask 卡、還是失敗卡**放在 `Releaser.cards`（`approve.Cards`，主人、`timing.confirm_ttl`），卡送出時那件就從佇列拿掉（契約）；卡過期＝那件就沒了。
+  別人按＝`NOT_YOURS`；過期＝`EXPIRED`。`/ai_retry_list` 的取消鍵帶 job id，`on_button` 再比對主人。
+- **放出來那一輪的來源**是 runtime 任務的 `system`（`guard.origin`）：工具照「不是人」收緊（例如 `callers: human` 的不能用）。按卡（〔▶ 接著做〕〔🔁 再試〕）跑的是人的來源。
+- **送到哪裡**：Telegram＝`telegram_api(app.home)`（沒有就 `app.home`），不響的那幾則用 `steer.quiet_send`、配對過的擁有者換成 `telegram_link.real()`；
+  Discord＝`discord_entries[bot].channel`，bot 的範圍用 `discord_specs[bot]`；網頁＝`app.extras["synox_web"].chats` 建那一段的 `WebChannel`（已有，不用另外登記）。
+- **常駐助理的巡邏**：開關開、`AiHealth` 是 down 而且 `until` 還沒到＝回空的 `Verdict()`（`called=False`）、不叫 AI。
+- **doctor**：開關開、`.synox.key` 在、保管箱卻打不開時印一行「AI 延後工作不會存檔」。
+- **重開之前放到一半的**（`state=running`）讀回來當成還在等（那一輪沒有跑完）。
+- **還沒做／沒驗到**：真的 `claude -p` 在額度用完、限流、過載、沒登入時的輸出（分類用的是假樣本，`tests/test_claude_code_classify.py`）；
+  Discord 的放出來只有單元路徑；備援 `RouterAdapter` 的探測只測主要來源（`probe()` 本來就這樣），備援還能用時佇列會等主要來源恢復。
+- **既有測試**：`tests/test_turn_kernel.py`（hook 清單多 `deferred`）、`tests/test_runtime.py`（任務清單多 `system.agent_deferred`）兩個斷言跟著新的預設改；
+  其他 `test_agent*`、`test_ai_wake`、`test_claims*`、`test_llm_router`、`test_evals*` 沒有改。
