@@ -163,3 +163,27 @@ def test_a_long_progress_only_narration_is_not_kept(make_bot, owner):
     loop, rec, user = _setup(make_bot, owner, [_with_text(narration, ("note__list", {})), "你有三筆筆記。"])
     loop.run_turn(rec, owner, user, "我有幾筆筆記")
     assert rec.log == [(owner, "你有三筆筆記。", False)]
+
+
+ANSWER = ("第一題：從台北開車到台中大約 1 小時 30 分鐘，假日要多抓半小時；"
+          "第二題：明天下午有雨，出門記得帶傘，晚上會轉涼，可以多帶一件外套。")
+
+
+@pytest.mark.parametrize("promise", ["我幫你記下來。", "接下來我幫你排進行事曆。"])
+def test_a_trailing_promise_is_cut_and_the_answer_is_kept(make_bot, owner, promise):
+    assert len(ANSWER) >= said_mod.MIN_EARLIER
+    loop, rec, user = _setup(make_bot, owner, [_with_text(ANSWER + promise, ("note__add", {"text": "x"})), "記好了"])
+    loop.run_turn(rec, owner, user, "兩個問題，答完記下來")
+    assert rec.log == [(owner, ANSWER + "\n\n記好了", False)]                 # 答案送出，結尾那句預告不送
+
+
+def test_drop_trailing_promise():
+    assert said_mod.drop_trailing_promise("我先幫你查一下。") == ""
+    assert said_mod.drop_trailing_promise(ANSWER + "我幫你記下來。") == ANSWER
+    assert said_mod.drop_trailing_promise(ANSWER) == ANSWER
+
+
+def test_a_bare_promise_is_not_sent(make_bot, owner):
+    loop, rec, user = _setup(make_bot, owner, [_with_text("我先幫你查一下。", ("note__list", {})), "你有三筆筆記。"])
+    loop.run_turn(rec, owner, user, "我有幾筆筆記")
+    assert rec.log == [(owner, "你有三筆筆記。", False)]
