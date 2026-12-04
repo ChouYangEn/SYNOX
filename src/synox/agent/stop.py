@@ -201,6 +201,10 @@ def request(loop, api, chat_id: int, user, *, source: str, turn_id: str = "", cb
             api.answer_callback_query(cb.cq_id)
         except Exception:
             pass
+    card = getattr(ctx, "card", None)
+    if card is not None and card.visible:                      # 狀態卡（docs/adr/0050）：說明寫在卡上、拿掉按鈕，不另送一則
+        card.forcing(text)
+        return text
     _send(api, ctx.chat_id, text)
     return text
 
@@ -221,6 +225,12 @@ def _first_stop(api, ctx, lane, key, uid: int, source: str, chat_id: int, cb) ->
             api.answer_callback_query(cb.cq_id)
         except Exception:
             pass
+    card = getattr(ctx, "card", None)
+    if card is not None:
+        card.stopping()                                          # 狀態卡（docs/adr/0050）：那一步換成「⏹ 收到…」、按鈕換成〔⏹ 強制停〕
+        if card.visible:                                         # 卡在聊天裡：卡就是收到的表示，不另送「⏹ 收到」那一則
+            ctx.stop_ack = None
+            return STOP_ACK
     out = _send(api, ctx.chat_id, STOP_ACK, force_markup(ctx.turn_id))
     try:
         ctx.stop_ack = int(((out or {}).get("result") or {}).get("message_id") or 0) or None
@@ -257,7 +267,8 @@ def memory_text(app, ledger, *, forced: bool) -> str:
 
 
 def deliver(api, ctx, text: str) -> None:
-    """E19／E20 的那一則：有「⏹ 收到」就把那一則改成結果（拿掉按鈕；改不動就另送）；沒有就送一則。"""
+    """E19／E20 的那一則：有「⏹ 收到」就把那一則改成結果（拿掉按鈕；改不動就另送）；沒有就送一則。
+    這一輪有送出匣（docs/adr/0050，狀態卡開著）＝另送的那一則登記成「答案」，狀態卡收掉之後才送（響一次）。"""
     if ctx.stop_ack:
         try:
             out = api.edit_message_text(ctx.chat_id, ctx.stop_ack, text, reply_markup={"inline_keyboard": []})
@@ -265,6 +276,11 @@ def deliver(api, ctx, text: str) -> None:
                 return
         except Exception:
             logging.info("[AGENT] could not edit the stop note (sending a new one)")
+    box = getattr(ctx, "outbox", None)
+    if box is not None:
+        from synox.agent import turnout as outbox_mod
+        box.add(outbox_mod.ANSWER, lambda quiet: _send(api, ctx.chat_id, text))
+        return
     _send(api, ctx.chat_id, text)
 
 

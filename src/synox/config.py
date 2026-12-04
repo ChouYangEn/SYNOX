@@ -38,6 +38,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                  "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
                ＋ "persist_memory": true, "memory_days": 30   AI 對話記憶存進保管箱，重開 SYNOX 還記得；
                                                多少天沒動的段丟掉（0＝不丟）；沒有保管箱＝不存（docs/adr/0049）
+               ＋ "status_card": false, "status_card_end": "delete"   AI 跑一輪時聊天最下面一張不響的狀態卡、
+                                               送出順序「答案 → 面板 → 核准卡 → 提醒 → 錯誤」；預設關（docs/adr/0050）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -210,6 +212,9 @@ AGENT_SUBAGENT_RANGES = {"subagent_depth": (1, 3), "subagents_per_turn": (1, 5),
 # AI 對話記憶存檔（docs/adr/0049）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/memory_store.py 套這些值。
 AGENT_MEMORY_DEFAULTS = {"persist_memory": True, "memory_days": 30}
 AGENT_MEMORY_DAYS_MAX = 3650
+# 一輪一張不響的狀態卡＋送出順序（docs/adr/0050）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/statuscard.py 套這些值（預設關）。
+AGENT_CARD_DEFAULTS = {"status_card": False, "status_card_end": "delete"}
+AGENT_CARD_ENDS = ("delete", "line")
 AGENT_STOP_PHRASES_MAX = 20
 AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
@@ -583,6 +588,17 @@ def parse_agent(value) -> "tuple[dict, list]":
         else:
             problems.append(f"config.json 的 agent.memory_days 要是 0–{AGENT_MEMORY_DAYS_MAX} 的整數（0＝不丟），"
                             f"先用預設 {AGENT_MEMORY_DEFAULTS['memory_days']}。")
+    # 狀態卡＋送出順序（docs/adr/0050）：只有寫了才放進來，寫錯＝不放＋一句
+    if "status_card" in value:
+        if isinstance(value["status_card"], bool):
+            out["status_card"] = value["status_card"]
+        else:
+            problems.append("config.json 的 agent.status_card 只能是 true 或 false，先用預設 false。")
+    if "status_card_end" in value:
+        if value["status_card_end"] in AGENT_CARD_ENDS:
+            out["status_card_end"] = value["status_card_end"]
+        else:
+            problems.append("config.json 的 agent.status_card_end 只能是 delete 或 line，先用預設 delete。")
     return out, problems
 
 

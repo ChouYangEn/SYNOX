@@ -89,10 +89,12 @@ class ApprovalDesk:
 
     def request(self, api, chat_id: int, user, node, argv: List[str], why: str = "", *, grant: str = "",
                 rerun: Optional[Callable] = None, header: str = "⚠️ AI 想執行", lines: Optional[List[str]] = None,
-                run: Optional[Callable] = None, waker=None) -> None:
+                run: Optional[Callable] = None, waker=None, outbox=None) -> None:
         """lines＋run：schema 模式（巢狀參數）的卡——參數一行一個列在卡上，按 ✅ 叫 run(api, chat_id, 按的人)
         （同一組結構化參數，不經 argv）。
-        waker：發卡的 AgentLoop（按了之後叫醒它，規劃 11.10）；沒給而 api 是 AI 的 CaptureApi＝用它記的那一個。"""
+        waker：發卡的 AgentLoop（按了之後叫醒它，規劃 11.10）；沒給而 api 是 AI 的 CaptureApi＝用它記的那一個。
+        outbox（docs/adr/0050，agent.status_card 開著的那一輪才給）：卡的資料（Pending、token、期限）當場建好，
+        只有送出（與群組裡那一句）延後到輪結束、排在 AI 的答案後面。經 CaptureApi 出的卡不用給（CaptureApi 自己延後）。"""
         ttl = self.app.timing.confirm_ttl
         where = chat_id
         chat_id = getattr(user, "tg_id", chat_id)          # 卡一律送下令那個人的私訊（不進群組）
@@ -113,12 +115,24 @@ class ApprovalDesk:
         text = (f"{header}：{shown}\n{node.summary}" + listed + (f"\n{why}" if why else "") +
                 f"\n（{minutes} 分鐘內有效；按 ✅ 才會執行）")
         announce_card(api)                                 # 經 AI 的工具出卡：AI 已經寫的字先送（docs/adr/0054）
-        sent = api.send_message(chat_id, text, reply_markup={"inline_keyboard": [[
+        markup = {"inline_keyboard": [[
             {"text": "✅ 執行", "callback_data": f"{PREFIX}go:{token}"},
-            {"text": "❌ 取消", "callback_data": f"{PREFIX}no:{token}"}]]})
-        if where != chat_id and getattr(api, "wanted_card", False) is not True:   # 頻道 AI 的管子攔下卡時不多說
-            ok = isinstance(sent, dict) and sent.get("ok")
-            api.send_message(where, IN_DM if ok else DM_FIRST)
+            {"text": "❌ 取消", "callback_data": f"{PREFIX}no:{token}"}]]}
+
+        def send(quiet: bool = False) -> None:
+            if quiet:
+                from synox.agent.turnout import quiet_send
+                sent = quiet_send(self.app, api, chat_id, text, markup)
+            else:
+                sent = api.send_message(chat_id, text, reply_markup=markup)
+            if where != chat_id and getattr(api, "wanted_card", False) is not True:   # 頻道 AI 的管子攔下卡時不多說
+                ok = isinstance(sent, dict) and sent.get("ok")
+                api.send_message(where, IN_DM if ok else DM_FIRST)
+        if outbox is not None:
+            from synox.agent.turnout import APPROVAL
+            outbox.add(APPROVAL, send)
+            return
+        send()
 
     def take_expired(self, waker, owner_id) -> List[dict]:
         """這個 AI（waker）發給這個人、已經過期沒人按的卡（還在 pending 裡的、被 put 清掉的都算）：拿出來（之後不會再給），
