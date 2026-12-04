@@ -310,6 +310,15 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     **追蹤檔永遠不寫工具參數的值**（只寫 `arg_shape`）、例外只寫類別名；自由文字只有 `agent.trace_text` 開著才寫，工具宣告 `agent.trace: "omit"`
     （與 SYNOX 的 `trace.OMIT_GROUPS`、有驗證碼欄位的節點）一律只寫長度。`AgentLoop(agent=None)`＝全關：只有 `agent.install`／`set_adapter` 傳 config 的
     `agent` 區塊，測試與評測自己建的 loop 不寫檔。追蹤寫不進去絕不讓一輪壞掉。
+28. **輪中插話與中斷**（[adr/0051](adr/0051-steering-and-stop.md)，`agent/lanes.py`、`steer.py`、`stop.py`）：`agent.steering`（有 `agent` 區塊而沒寫＝開；
+    `AgentLoop(agent=None)`／頻道 AI＝關；**只在 `__init__` 讀一次**）。關＝每段對話一把 `threading.Lock`、沒有 `/ai_stop`、系統提示逐字照舊。
+    開＝每段對話一條 `TurnLane`（照到達序號）：**收訊端在開執行緒之前 `loop.reserve()` 佔位**、把票交給 `run_turn(ticket=…)`（新的入口照做，
+    不然順序不保證）；叫醒輪也排進去。`AgentFallback.handle` 與 `/ai` 的順序固定：**`intercept_code`（6 位數）永遠第一** → `steer.offer`
+    （INJECTED／STOPPED＝不開執行緒）→ 照舊。只有人話主輪、同一個人、只有字才進 `ctx.inbox`；`SteerHook` 在 `before_model`（purpose＝step）
+    包進這一輪的 `⟦SYNOX-USER-<nonce>⟧`。停只走 `ctx.cancel`（kernel 的檢查點：`before_model` 之後、`after_model` 之後、每個工具呼叫之前、
+    步數用完之前），出口 `cancelled`／`forced`；**正在跑的工具永遠不中途切斷**。強制停殺模型只經 `llm.base.ABORT`（adapter 不認識 agent）：
+    `ClaudeCodeAdapter` 在 ABORT 有值時才走 Popen＋殺整棵樹，沒值＝原本的 `subprocess.run`。`/ai_stop` 是 `ai=False`、`interactive=True`；
+    按鈕 `agent_stop:<turn_id>` 只帶 turn id，`stop.request` 比對主人。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；

@@ -40,6 +40,7 @@ STAGE_FIELDS = {
     "gate.claim": ("step", "reason", "action", "retries"),
     "turn.end": ("exit", "detail", "ms", "steps", "retries", "tool_calls", "usage", "sent"),
     "turn.error": ("where", "type"),
+    "turn.stop": ("force", "source", "dropped"),       # 使用者叫停／強制停（docs/adr/0051）：不寫誰、不寫排掉的字
 }
 TEXT_FIELDS = {"turn.start": "prompt", "tool.result": "text", "turn.end": "reply"}
 ERROR_EXITS = ("crash", "adapter_crash", "llm_error", "fallback_ask", "vision_failed")
@@ -81,17 +82,17 @@ class Tracer:
     def write(self, record: dict) -> None:
         now = datetime.now()
         day = now.strftime("%Y-%m-%d")
-        line = json.dumps({"v": VERSION, "ts": now.isoformat(timespec="milliseconds"), **record},
-                          ensure_ascii=False, default=str)
         with self._lock:
             try:
+                line = json.dumps({"v": VERSION, "ts": now.isoformat(timespec="milliseconds"), **record},
+                                  ensure_ascii=False, default=str)
                 os.makedirs(self.folder, exist_ok=True)
                 if self._pruned != day:
                     self._prune(now.date())
                     self._pruned = day
                 with open(os.path.join(self.folder, day + ".jsonl"), "a", encoding="utf-8") as f:
                     f.write(line + "\n")
-            except OSError as e:
+            except (OSError, ValueError) as e:      # ValueError：寫不出來的值（例如循環參照）、資料夾路徑壞掉
                 if self._warned != day:
                     self._warned = day
                     logging.warning("[AGENT] trace: could not write %s (%s); trace is off for today",
@@ -305,8 +306,8 @@ class TraceHook(_hook_base()):
                   "model": info.model, "native": info.native, "tools": info.tools, "tools_all": info.tools_all,
                   "history": info.history, "images": info.images, "files": info.files, "quote": info.quote,
                   "chars": info.chars, "limits": ctx.limits.as_dict()}
-        if ctx.trace.text:
-            fields["prompt"] = clip(info.prompt)
+        if ctx.trace.text:              # 叫醒輪的「使用者訊息」是系統事件（含卡片結果的記號）：只寫長度
+            fields["prompt"] = omitted(len(info.prompt or "")) if ctx.kind == "wake" else clip(info.prompt)
         ctx.trace.event("turn.start", **fields)
 
     def before_model(self, ctx, messages, purpose) -> None:

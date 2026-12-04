@@ -211,7 +211,8 @@ def test_add_hook_orders_and_replaces_by_name(make_bot):
     loop.add_hook(Broken())
     loop.add_hook(second)                                                 # 同名換掉
     names = [h.name for h in loop.hooks]
-    assert names == ["broken", "trace", "recorder"] and second in loop.hooks and first not in loop.hooks
+    # steer（order 30）：agent.steering 預設開，插話的 hook（docs/adr/0051）
+    assert names == ["broken", "trace", "steer", "recorder"] and second in loop.hooks and first not in loop.hooks
 
 
 # ── 進行中的輪的登記表 ───────────────────────────────────────────────
@@ -399,3 +400,138 @@ def test_loop_without_agent_settings_writes_no_trace(make_bot, owner):
     loop.run_turn(bot.api, owner, bot.app.users.get_or_create(owner), "嗨")
     assert bot.api.last(owner) == "好"
     assert not os.path.exists(bot.app.config.path("agent_trace"))
+
+
+# ── 審查後的修正（插話／中斷那一批之前）─────────────────────────────────
+
+def test_trace_end_failure_does_not_break_the_turn(make_bot, owner, caplog, logs_on):
+    bot, loop, rec, user = _setup(make_bot, owner, ["好", "第二輪"])
+
+    class BadTrace:
+        enabled = False
+        text = False
+
+        def event(self, *a, **k):
+            pass
+
+        def note_reply(self, *a):
+            pass
+
+        def end(self, ctx):
+            raise ValueError("寫不出來")
+    import synox.agent.trace as trace_mod
+    real = trace_mod.for_turn
+    trace_mod.for_turn = lambda *a, **k: BadTrace()
+    try:
+        with caplog.at_level(logging.ERROR):
+            loop.run_turn(bot.api, owner, user, "嗨")
+    finally:
+        trace_mod.for_turn = real
+    assert bot.api.last(owner) == "好" and "[AGENT] trace turn.end failed (ignored)" in caplog.text
+    assert turns_of(bot.app).snapshot() == [] and loop._turn_ctx() is None
+    loop.run_turn(bot.api, owner, user, "再一次")
+    assert bot.api.last(owner) == "第二輪"
+
+
+def test_odd_model_and_tool_info_do_not_crash(make_bot, owner, monkeypatch):
+    """組 ModelInfo／ToolInfo 出錯（怪的 usage、結果）只記 log：送出與記憶跟沒事時一樣。"""
+    from synox.agent import loop as loop_mod
+
+    def story(broken):
+        bot, loop, rec, user = _setup(make_bot, owner, [{"tool": "note__add", "args": {"text": "一"}}, "記好了"])
+        if broken:
+            def boom(*a, **k):
+                raise TypeError("怪的值")
+            monkeypatch.setattr(loop_mod, "ModelInfo", boom)
+            monkeypatch.setattr(loop_mod, "ToolInfo", boom)
+        loop.run_turn(bot.api, owner, user, "記")
+        return bot.api.texts(owner), [(m.role, m.content) for m in loop.history[owner]], rec.ends
+    plain = story(False)
+    odd = story(True)
+    assert odd == plain and plain[0] == ["記好了"] and plain[2] == [(kernel.EXIT_ANSWERED, "")]
+
+
+def test_active_turns_keep_rooms_and_chats_apart():
+    """私訊 loop 與頻道 AI 的鍵撞號也不會互相蓋掉（插話、停只找私訊那一區）。"""
+    reg = ActiveTurns()
+    dm = _ctx(key=-5, chat=-5)
+    room = TurnContext(turn_id=kernel.new_turn_id(), key=-5, chat_id=-5, user_id=9, kind=kernel.TURN_ROOM,
+                       limits=TurnLimits(6), api=None, trace=None)
+    reg.begin(dm)
+    reg.begin(room)
+    assert reg.get(-5) is dm and reg.get(-5, scope=kernel.SCOPE_ROOM) is room
+    reg.end(dm)
+    assert reg.get(-5) is None and reg.get(-5, scope=kernel.SCOPE_ROOM) is room
+    reg.end(room)
+    assert reg.snapshot() == []
+
+
+def test_open_and_close_turn_are_reentrant(make_bot, owner):
+    bot = make_bot(["好"])
+    loop = bot.app.extras["synox_agent"]
+    user = bot.app.users.get_or_create(owner)
+    outer = loop._open_turn(bot.api, owner, user, kernel.TURN_USER)
+    api_b = FakeChannel()
+    api_b.thread = "b"
+    loop._ctx.thread = "b"
+    inner = loop._open_turn(api_b, owner, user, kernel.TURN_WAKE)
+    loop._ctx.thread = None
+    assert loop._turn_ctx() is inner
+    loop._close_turn(inner)
+    assert loop._turn_ctx() is outer                                      # 還原開輪前的那一輪
+    loop._close_turn(outer)
+    assert loop._turn_ctx() is None and turns_of(bot.app).snapshot() == []
+
+
+def test_child_force_actions_fire_once():
+    parent, child = CancelFlag(), CancelFlag()
+    child.link(parent)
+    hits = []
+    child.on_force(lambda: hits.append("kill"))
+    parent.request("user", force=True)
+    assert hits == ["kill"]
+    child.request("user", force=True)                                     # 子輪自己再強制：不重跑
+    assert hits == ["kill"]
+    child.on_force(lambda: hits.append("late"))                           # 之後才登記的：當場叫一次
+    assert hits == ["kill", "late"] and not child.killable
+
+
+def test_force_registration_is_atomic():
+    """強制停跟登記同時發生：每個動作剛好叫一次（不漏、不重複）。"""
+    for _ in range(200):
+        flag = CancelFlag()
+        hits = []
+        go = threading.Event()
+
+        def register():
+            go.wait()
+            flag.on_force(lambda: hits.append(1))
+        t = threading.Thread(target=register)
+        t.start()
+        go.set()
+        flag.request("user", force=True)
+        t.join(5)
+        assert hits == [1]
+
+
+def test_tracer_write_survives_unserializable_values(tmp_path, caplog, logs_on):
+    from synox.agent import trace as trace_mod
+    tracer = trace_mod.Tracer(str(tmp_path / "t"))
+    loop_ref = []
+    loop_ref.append(loop_ref)                                             # 循環參照：json.dumps 丟 ValueError
+    with caplog.at_level(logging.WARNING):
+        tracer.write({"turn": "t", "stage": "turn.error", "where": "body", "type": "X", "bad": loop_ref})
+        tracer.write({"turn": "t", "stage": "turn.error", "where": "body", "type": "X", "bad": loop_ref})
+    assert caplog.text.count("[AGENT] trace: could not write") == 1
+
+
+def test_wake_prompt_is_never_written(make_bot, owner):
+    import json as _json
+    bot = make_bot(["〔沒事〕"], raw={"agent": {"trace_text": True}})
+    loop = bot.app.extras["synox_agent"]
+    loop.wake_turn(bot.api, owner, bot.app.users.get_or_create(owner),
+                   CardOutcome("/note_clear", True, ok=True, result="清了祕密結果", tool="note__clear"))
+    folder = bot.app.config.path("agent_trace")
+    lines = [_json.loads(x) for n in os.listdir(folder) for x in open(os.path.join(folder, n), encoding="utf-8")]
+    start = next(r for r in lines if r["stage"] == "turn.start")
+    assert start["kind"] == "wake" and start["prompt"].startswith("〔不寫：") and "祕密結果" not in str(lines)

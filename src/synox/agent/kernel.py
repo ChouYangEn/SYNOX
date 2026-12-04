@@ -6,8 +6,9 @@
     TurnHook      掛點：on_turn_start、before_model、after_model、before_tool、after_tool、on_turn_end（全部選填）。
     EXIT_*        出口代號（ADR 0048 §5）：每個出口在原地送完、寫完記憶之後 ctx.finish(代號)。
 
-這一批**只放位置與欄位**：沒有人呼叫 CancelFlag.request、TurnInbox.put、TurnContext.child（之後的 ADR 才接）；
-token／秒數的限制欄位在、值是 0（不強制）。hook 的錯不會讓一輪壞掉（loop 的 _hooks 包 try/except）。
+插話與中斷（docs/adr/0051，agent/steer.py、agent/stop.py、agent/lanes.py）用 TurnInbox.put、CancelFlag.request；
+TurnContext.child 留給之後的子 agent（0052）。token／秒數的限制欄位在、值是 0（不強制）。
+hook 的錯不會讓一輪壞掉（loop 的 _hooks 包 try/except）。
 """
 
 from __future__ import annotations
@@ -41,16 +42,17 @@ EXIT_CARDED = "carded"                      # E15：出了核准卡（頻道 AI�
 EXIT_REPEAT_FAIL = "repeat_fail"            # E16：同一個呼叫連續失敗 3 次
 EXIT_OUT_OF_STEPS = "out_of_steps"          # E17：步數用完（detail：summary｜fallback｜blocked）
 EXIT_CRASH = "crash"                        # E18：沒接住的例外（_close_turn 時 exit 還是空的）
-# 保留給之後的（這一批不會出現）
+# E19／E20：使用者叫停／強制停（docs/adr/0051）；sub_limit 保留給之後的子 agent
 EXIT_CANCELLED, EXIT_FORCED, EXIT_SUB_LIMIT = "cancelled", "forced", "sub_limit"
 EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION_FAILED, EXIT_BUDGET_MID,
          EXIT_FALLBACK_ASK, EXIT_LLM_ERROR, EXIT_ADAPTER_CRASH, EXIT_WAKE_QUIET, EXIT_CLAIM_BLOCKED, EXIT_CLAIM_NUDGED,
-         EXIT_ANSWERED, EXIT_CANNOT_DO, EXIT_CARDED, EXIT_REPEAT_FAIL, EXIT_OUT_OF_STEPS, EXIT_CRASH)
+         EXIT_ANSWERED, EXIT_CANNOT_DO, EXIT_CARDED, EXIT_REPEAT_FAIL, EXIT_OUT_OF_STEPS, EXIT_CRASH,
+         EXIT_CANCELLED, EXIT_FORCED)
 
 # ctx.sent 的種類（給追蹤看「這一輪送了哪幾種東西」）
 SENT_ANSWER, SENT_ERROR, SENT_NOTE, SENT_CARD = "answer", "error", "note", "card"
 
-# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051；這一批不會出現）
+# ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051）
 TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped")
 
 
@@ -82,7 +84,7 @@ class TurnLimits:
 
 
 class CancelFlag:
-    """之後的中斷用（這一批沒有人呼叫 request；細節 docs/adr/0051）。執行緒安全。
+    """中斷用（docs/adr/0051，agent/stop.py 呼叫 request）。執行緒安全。
     on_force 登記「強制停時要做的事」（例如殺掉正在跑的模型程序）；link 把子輪接到父輪：父輪被要求停（含強制）子輪也算，
     父輪強制停時子輪登記的動作也會被叫。"""
 
@@ -90,28 +92,36 @@ class CancelFlag:
         self._lock = threading.Lock()
         self._requested = False
         self._forced = False
+        self._fired = False             # 這個 flag 登記的強制動作已經叫過了（自己強制停，或父輪強制停連帶叫的）
         self._reason = ""
         self._by = 0
         self._parent: Optional["CancelFlag"] = None
         self._children: List["CancelFlag"] = []
         self._on_force: List[Callable[[], None]] = []
 
-    def request(self, reason: str = "", *, force: bool = False, by: int = 0) -> None:
-        """by：誰要求的（記追蹤）。force＝True 時依序呼叫 on_force 登記的函式（各自 try/except），子輪的也叫。"""
+    def request(self, reason: str = "", *, force: bool = False, by: int = 0, background: bool = False) -> None:
+        """by：誰要求的（記追蹤）。force＝True 時依序呼叫 on_force 登記的函式（各自 try/except），子輪的也叫。
+        強制動作每個 flag 只叫一次：子輪已經因為父輪強制停叫過了，子輪自己再 request(force=True) 不重跑。
+        background＝True：旗標當場設好，強制動作（例如 taskkill，最多幾秒）丟到背景執行緒做，呼叫端馬上回（收訊的執行緒不卡）。"""
         with self._lock:
             self._requested = True
             if reason and not self._reason:
                 self._reason = str(reason)
             if by and not self._by:
                 self._by = int(by)
-            newly = bool(force) and not self._forced
             self._forced = self._forced or bool(force)
-        if newly:
+        if force and background:
+            threading.Thread(target=self._fire, daemon=True, name="agent-force-stop").start()
+        elif force:
             self._fire()
 
     def _fire(self) -> None:
-        with self._lock:
+        with self._lock:                 # 判斷「叫過了沒」與拿走登記的動作在同一把鎖裡（on_force 也看同一個旗標）
+            if self._fired:
+                return
+            self._fired = True
             fns = list(self._on_force)
+            self._on_force.clear()
             children = list(self._children)
         for fn in fns:
             try:
@@ -122,15 +132,19 @@ class CancelFlag:
             child._fire()
 
     def on_force(self, fn: Callable[[], None]) -> Callable[[], None]:
-        """登記強制停時要做的事；回取消登記的函式。已經是強制停了＝當場呼叫 fn（回的函式什麼都不做）。"""
-        if self.forced:
+        """登記強制停時要做的事；回取消登記的函式。已經是強制停了＝當場呼叫 fn（回的函式什麼都不做）。
+        判斷與登記在同一把鎖裡：不會「剛好在強制停的那一刻登記」而漏叫或叫兩次。"""
+        with self._lock:
+            parent = self._parent
+            now = self._fired or self._forced or (parent is not None and parent.forced)
+            if not now:
+                self._on_force.append(fn)
+        if now:
             try:
                 fn()
             except Exception:
                 logging.exception("[AGENT] force-stop action failed (ignored)")
             return lambda: None
-        with self._lock:
-            self._on_force.append(fn)
 
         def undo() -> None:
             with self._lock:
@@ -174,7 +188,7 @@ class CancelFlag:
 
 
 class TurnInbox:
-    """之後的插話用（這一批沒有人呼叫 put；細節 docs/adr/0051）。執行緒安全的先進先出；輪收尾時 close。"""
+    """插話用（docs/adr/0051，agent/steer.py 呼叫 put）。執行緒安全的先進先出；輪收尾時 close。"""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -236,14 +250,21 @@ class TurnContext:
     tool_calls: int = 0             # 處理了幾個工具呼叫（含 system__cannot_do）
     usage: dict = field(default_factory=dict)        # 這一輪 adapter 回的 usage 加總
     recovered: bool = False         # 這一步的呼叫是從文字裡救回來的（docs/adr/0009；給 before_tool 的 hook 看）
-    # docs/adr/0051（插話、中斷）、0052（子 agent）補的欄位：這一批只有 kernel 設 phase／nonce／ledger_view，其他沒人用
+    # docs/adr/0051（插話、中斷）、0052（子 agent）補的欄位
     phase: str = "idle"             # "model"｜"tool"｜"idle"（kernel 在掛點旁設；給強制停回覆用）
     nonce: str = ""                 # 這一輪的分隔符 nonce（_prepare 設；hook 包插話用。不進追蹤檔）
     ledger_view: Callable[[], list] = list   # 讀這一輪的證據帳本（_prepare 設成 lambda: st.ledger）
-    dropped: List[str] = field(default_factory=list)   # 叫停時一起取消的排隊輪
+    dropped: List[str] = field(default_factory=list)   # 叫停時一起取消的排隊輪（label：記憶那句的前 24 字）
+    dropped_said: List[str] = field(default_factory=list)   # 同上的整句（記進記憶用；不寫 log、不進追蹤檔）
     steered: List[str] = field(default_factory=list)   # 已經接進這一輪的補充（照順序；記憶用）
     stop_ack: Optional[int] = None  # 「⏹ 收到」那一則的 message id（沒有＝None）
+    said: str = ""                  # 這一輪記進記憶的那一句（_prepare 設；有補充時記憶換成「原句＋途中補充」）
+    steer_note: Optional[int] = None  # 「👀 收到」那一則短回覆的 message id（0＝送了但沒有 id；None＝還沒送）
+    steer_notes: int = 0            # 這一輪收到幾則補充（短回覆上的數字）
     delegations: int = 0            # 這一輪派過幾次子 agent（0052）
+    closed: bool = False            # 收尾開始了（_close_turn 設；之後的叫停只處理排隊的，見 stop.request）
+    closing: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)   # 「叫停」與「收尾」互斥
+    restore: Optional["TurnContext"] = field(default=None, repr=False, compare=False)   # 開輪前這個執行緒上的那一輪（收尾時還原）
 
     def finish(self, code: str, detail: str = "") -> None:
         """出口在原地送完、寫完記憶之後呼叫。只記第一次（同一輪呼叫兩次＝程式寫錯，記一行 log、保留第一個）。"""
@@ -347,38 +368,54 @@ HOOK_POINTS = ("on_turn_start", "before_model", "after_model", "before_tool", "a
 
 # ── 登記表 ───────────────────────────────────────────────────────────
 
+SCOPE_CHAT, SCOPE_ROOM = "chat", "room"
+
+
+def scope_of(kind: str) -> str:
+    """登記表的分區：頻道 AI（TURN_ROOM）一區，其他（人話、叫醒、子輪）一區。"""
+    return SCOPE_ROOM if kind == TURN_ROOM else SCOPE_CHAT
+
+
 class ActiveTurns:
     """app 層的登記表：app.extras["synox_active_turns"]（turns_of(app) 懶建）。執行緒安全。
-    主輪以對話鍵登記（一段對話同時最多一輪：開輪在對話鎖裡）；子輪只登記 turn id（不佔 key，key 是父輪的）。"""
+    主輪以 (分區, 對話鍵) 登記（一段對話同時最多一輪：開輪在對話鎖／佇列裡）；子輪只登記 turn id（不佔 key，key 是父輪的）。
+    分區：私訊 loop 與頻道 AI（RoomAgent）各一區，兩邊的鍵撞號也不會互相蓋掉、插話不會插錯輪。"""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._by_key: Dict[object, TurnContext] = {}
+        self._by_key: Dict[tuple, TurnContext] = {}     # (scope, 對話鍵) → 主輪
         self._by_id: Dict[str, TurnContext] = {}
+
+    @staticmethod
+    def _slot(ctx: TurnContext) -> tuple:
+        return (scope_of(ctx.kind), ctx.key)
 
     def begin(self, ctx: TurnContext) -> None:
         with self._lock:
             self._by_id[ctx.turn_id] = ctx
             if ctx.parent is not None:
                 return
-            old = self._by_key.get(ctx.key)
+            slot = self._slot(ctx)
+            old = self._by_key.get(slot)
             if old is not None and old is not ctx:
                 logging.warning("[AGENT] turn %s started while turn %s was still registered for the same chat",
                                 ctx.turn_id, old.turn_id)
-            self._by_key[ctx.key] = ctx
+            self._by_key[slot] = ctx
 
     def end(self, ctx: TurnContext) -> None:
         """只拿掉「這一個」（key 現在登記的不是它就不動）。"""
         with self._lock:
             if self._by_id.get(ctx.turn_id) is ctx:
                 del self._by_id[ctx.turn_id]
-            if ctx.parent is None and self._by_key.get(ctx.key) is ctx:
-                del self._by_key[ctx.key]
+            slot = self._slot(ctx)
+            if ctx.parent is None and self._by_key.get(slot) is ctx:
+                del self._by_key[slot]
 
-    def get(self, key) -> Optional[TurnContext]:
-        """這段對話現在正在跑的主輪。"""
+    def get(self, key, *, scope: str = None) -> Optional[TurnContext]:
+        """這段對話現在正在跑的主輪。scope：SCOPE_CHAT（私訊、網頁、群組裡的這個人；預設）｜SCOPE_ROOM（頻道 AI）——
+        兩種 loop 的對話鍵各自一份，使用者 id 與頻道 id 撞號也不會找錯輪（插話、停只找 SCOPE_CHAT）。"""
         with self._lock:
-            return self._by_key.get(key)
+            return self._by_key.get((scope or SCOPE_CHAT, key))
 
     def by_id(self, turn_id: str) -> Optional[TurnContext]:
         """主輪或子輪。"""
