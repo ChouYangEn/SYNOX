@@ -1,6 +1,17 @@
 # 交辦：把前身專案 agent loop 的核心更新帶進 SYNOX，並整理 loop
 
-**狀態**：待做（第一階段「調查＋差異表」已完成，第二階段「移植」還沒開工，沒有任何分支或 commit）
+**狀態**：A 包已做（2026-12-04，分支 `feat/agent-loop-a-pack`，基底 `main` `6176ab0`；commit `0649446` 清理、`4ea2569` #1／#2、`fe2aef7` #7 前半、
+`7b1358d` #11、`a3d718c` #14、`db1342b` #10 小改，加上文件那一個 commit；**還沒合併**，等主 session 驗收後 `--no-ff`）。決定與沒做的：
+
+- **Q0＝A**（只做 A 包）、**Q2＝B**（教訓已補進 [ADR 0036](../adr/0036-triangle-review.md) 文末「前身專案的教訓」，只改文件）。
+- **Q1、Q3、Q4 沒做**（等擁有者決定）。**Q5 沒做**：跟 [ADR 0049](../adr/0049-agent-memory-store.md) 的保管箱存檔是不同做法，**以 0049 為準，另案**
+  （交辦單 [`20261204-103100-agent-memory-store.md`](20261204-103100-agent-memory-store.md)）。
+- 行為改變與每一項的開關寫在 [ADR 0054](../adr/0054-agent-loop-a-pack.md)（這份單子寫的「下一號 ADR 0048」已過時：0048～0053 在這份之後被別的任務用掉了）。
+- **下面差異表與清理清單裡的 `loop.py` 行號都已失效**（寫在 kernel 重構之前）：`_turn_body` 已拆成 `_prepare`／`_step_model`／`_parse_reply`／`_answer`／`_run_calls`
+  （[ADR 0048](../adr/0048-turn-kernel.md) 實作備註）。#16、#17（狀態卡、插話）已另案（0050 設計、0051 已實作）；#23 記憶另有 0049。
+- 清理清單裡「`_turn_body` 裡沒用到的 `registry`」在 0048 拆步驟時已經不在了；其他各項都做了（逐項見 ADR 0054 §6）。
+- 驗證清單的「`git grep -n "cannot_do_line\|time_line"` 無結果」要讀成「`src/synox/agent/loop.py` 裡沒有」：`prompt.time_line` 是本來就有、有人用的函式，留著。
+
 **日期**：2026-12-04 · **性質**：開發交辦 · **基底分支**：`main`（開工前先 `git fetch`，用最新）
 
 ## [前情提要]

@@ -301,6 +301,9 @@ E05～E18 結束時，`_turn` 的 `finally` 另外會送 context 預算的提醒
 | E17 | `out_of_steps` | 943 → `_out_of_steps`（991–1020） | 細分 `fallback`（總結關著／叫不動／空白／額度用完）：raw `"（做了 N 步還沒做完，先停在這裡。可以換個說法再試。）"`；`blocked`（總結說做完了但沒證據）：say `head + "）\n" + blocked_message(...)`；`summary`：say `head + "）" + 總結` | `fallback`／`blocked`＝`"（步數用完，沒做完）"`；`summary`＝`"（步數用完，沒做完）" + 總結` |
 | E18 | `crash` | 任何沒接住的例外（例如 `call_tool` 裡非工具本身的錯） | 已經送出的不收回；不另外送 | —；例外照舊往外丟（`app.tasks` 記 log） |
 
+**2026-12-04 [0054](0054-agent-loop-a-pack.md)**：E09、E13、E14、E15（與 E05 的非 LLMError）在對應的開關開著時有刻意的改變，另外多一個出口
+E21 `forged_input`（使用者原話裡有偽造的分隔符、不叫模型）；開關關掉時上表一字不差。改了什麼見 0054 的對照表。
+
 另外兩條**不在 `_turn` 裡、不是一輪**，本 ADR 不動：`after_card`（只寫記憶、開叫醒輪）、`FallbackDesk.on_button`（重送＝重新 `run_turn`，是新的一輪）。
 
 保留給之後的出口代號（這一批不會出現）：`cancelled`（中斷）、`forced`（強制中斷）、`sub_limit`（子輪用完限制）。
