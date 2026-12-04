@@ -80,6 +80,7 @@ from synox.agent import validate as gate4
 from synox.agent import wake as wake_mod
 from synox.agent.capture import CaptureApi
 from synox.agent.kernel import ModelInfo, StartInfo, ToolInfo, TurnContext, TurnHook, TurnLimits
+from synox.llm import kinds as llm_kinds
 from synox.llm import textproto
 from synox.llm import vision
 from synox.llm.base import ABORT, ASSISTANT, SYSTEM, TOOL, USER, ChatAdapter, LLMError, Message, ToolCall
@@ -106,6 +107,8 @@ WAKE_LABEL = "（確認卡之後的接續）"          # 叫醒輪在佇列裡�
 NO_DESK = "這個動作要使用者確認，但確認卡沒有接上，所以不執行。"
 FORGED_INPUT = ("⚠️ 這句話裡有像 SYNOX 內部分隔符的字（⟦SYNOX-…⟧ 這一類），為了安全，這一句沒有交給 AI。"
                 "拿掉那一段再說一次。")
+CRASH_TEXT = "⚠️ AI 出錯了（程式內部的錯誤，細節記在紀錄檔裡）。可以再說一次；一直這樣，請看設定頁的 AI 來源或回報問題。"
+VISION_CRASH = "⚠️ 看圖模型沒有回應：出錯了（細節記在紀錄檔裡）"
 ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
@@ -924,8 +927,10 @@ class AgentLoop:
             text, usage = aicall.call(getattr(self, "app", None), aicall.VISION,
                                       lambda: vision.describe(side, images, shown))
         except Exception as e:
-            logging.warning("[AGENT] chat %s: vision model failed: %s", chat_id, type(e).__name__)
-            api.send_message(chat_id, f"⚠️ 看圖模型沒有回應：{e if isinstance(e, LLMError) else type(e).__name__}")
+            plain_errors = self.opt("plain_errors") and not isinstance(e, LLMError)
+            logging.warning("[AGENT] chat %s: vision model failed: %s", chat_id, type(e).__name__, exc_info=plain_errors)
+            api.send_message(chat_id, VISION_CRASH if plain_errors else
+                             f"⚠️ 看圖模型沒有回應：{e if isinstance(e, LLMError) else type(e).__name__}")
             return None
         self._record(user, usage)
         return vision.DESCRIBE_HEAD + "\n" + delimit.wrap(text, nonce)
@@ -1304,7 +1309,7 @@ class AgentLoop:
                 self._stopped(api, chat_id, user, st.text, st.ledger)
                 return _STOP
             logging.exception("[AGENT] adapter failed")
-            api.send_message(chat_id, f"⚠️ AI 出錯了：{type(e).__name__}: {e}")
+            api.send_message(chat_id, self._crash_text(e))
             self._sent(kernel.SENT_ERROR)
             self._finish(kernel.EXIT_ADAPTER_CRASH, type(e).__name__)
             return _STOP
@@ -1319,6 +1324,17 @@ class AgentLoop:
             if w not in st.warned:
                 st.warned.append(w)
         return reply
+
+    def _crash_text(self, error: BaseException) -> str:
+        """adapter 丟了不是 LLMError 的例外（E09）給人看的字（docs/adr/0054，agent.plain_errors）：開著＝不給類別名與原文——
+        例外帶著 llm 層的錯誤種類（.kind）就照種類說人話（synox/llm/kinds.py，只讀），否則固定一句；細節已經 logging.exception。
+        關著＝跟以前一樣「類別名: 原文」。LLMError（E07、E08、延後工作那一行）不經這裡：那些字本來就是 llm 層寫好的人話。"""
+        if not self.opt("plain_errors"):
+            return f"⚠️ AI 出錯了：{type(error).__name__}: {error}"
+        kind = llm_kinds.kind_of(error)
+        if kind in llm_kinds.HINTS and kind != "unknown":
+            return "⚠️ AI 沒有回應：" + llm_kinds.message_for(kind, str(getattr(self.adapter, "name", "") or "AI 來源"))
+        return CRASH_TEXT
 
     def _after_model(self, ctx: Optional[TurnContext], reply, step: int, retry: int, began: float,
                      purpose: str) -> None:

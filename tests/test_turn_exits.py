@@ -309,7 +309,20 @@ def test_e08_llm_error(turn, owner):
 
 
 def test_e09_adapter_crash(turn, owner, caplog, logs_on):
+    """刻意的行為改變（docs/adr/0054，agent.plain_errors 預設開）：畫面只有固定一句，類別名與原文只在 log。
+    關掉的樣子見下一題（跟 ADR 0048 §5 的 E09 一字不差）。"""
     bot, loop, rec, user = turn()
+    loop.adapter.script = [boom(RuntimeError("插頭鬆了"))]
+    with caplog.at_level(logging.ERROR):
+        loop.run_turn(rec, owner, user, "嗨")
+    assert rec.log == [("raw", owner, loop_mod.CRASH_TEXT, False)]
+    assert "RuntimeError" not in rec.log[0][2] and "插頭鬆了" not in rec.log[0][2]
+    assert mem(loop, owner) == [] and "[AGENT] adapter failed" in caplog.text and "插頭鬆了" in caplog.text
+    assert exits(loop) == [(K.EXIT_ADAPTER_CRASH, "RuntimeError")]
+
+
+def test_e09_adapter_crash_plain_errors_off(turn, owner, caplog, logs_on):
+    bot, loop, rec, user = turn(raw={"agent": {"plain_errors": False}})
     loop.adapter.script = [boom(RuntimeError("插頭鬆了"))]
     with caplog.at_level(logging.ERROR):
         loop.run_turn(rec, owner, user, "嗨")
