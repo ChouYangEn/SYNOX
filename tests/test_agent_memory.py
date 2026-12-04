@@ -644,3 +644,101 @@ def test_room_agent_refuses_a_store_and_reserved_dirs():
     room.set_scrubber(object())
     assert room.memory is None and getattr(room, "_scrub", None) is None
     assert {"agent_memory", "agent_deferred", "agent_trace"} <= RESERVED_DIRS
+
+
+# ── 12. 複查修正：讀不到檔時忘掉的段，之後讀得到也不能回來 ──────────────────────
+
+def _busy_old_file(tmp_path, monkeypatch, owner):
+    from synox.datastore.migrate import FAILED, Outcome
+    _write(tmp_path, {"person": owner, "keys": {"dm": {"touched": 9e9, "messages": [      # 舊版：要升級、要拿鎖
+        {"role": "user", "content": "SECRET-OLD"}, {"role": "assistant", "content": "ans"}]}}})
+    monkeypatch.setattr(M, "upgrade_file", lambda path, chain, codec: Outcome(path, chain.label, FAILED,
+                                                                             message="busy"))
+
+
+def _no_trace_of(tmp_path, owner, word):
+    saved = _file(tmp_path)
+    assert saved is None or word not in _plain(saved)
+    backups = os.path.join(_folder(tmp_path), "_migration_backups")
+    for name in os.listdir(backups) if os.path.isdir(backups) else ():
+        with open(os.path.join(backups, name), "rb") as f:
+            blob = f.read()
+        if name.startswith(f"{owner}.json.enc."):
+            assert word not in _uvault(tmp_path, owner).decrypt_bytes(blob).decode("utf-8"), name
+
+
+def test_busy_then_reset_then_readable_never_brings_it_back(make_bot, owner, tmp_path, monkeypatch):
+    from synox.agent.loop import RESET_RETRY
+    _busy_old_file(tmp_path, monkeypatch, owner)
+    bot = make_bot(["hi 的回答"])
+    loop = _loop(bot)
+    bot.talk(owner, "/ai_reset")
+    assert bot.last(owner) == "🤖 好，忘掉這裡的對話紀錄了（0 輪）。\n" + RESET_RETRY
+    assert bot.app.tasks.wait(10)
+    monkeypatch.undo()                                                      # 讀得到了
+    loop._ensure(person=owner)
+    assert bot.app.tasks.wait(10)
+    assert not any("SECRET-OLD" in m.content for m in loop.history.get(owner, []))
+    bot.talk(owner, "hi")
+    assert _sent(loop.adapter) == [(USER, "hi")]
+    _no_trace_of(tmp_path, owner, "SECRET-OLD")
+    assert not loop._tomb
+
+
+def test_busy_then_reset_with_memory_off_is_retried_and_never_read_back(make_bot, owner, tmp_path, monkeypatch):
+    from synox.agent import set_adapter
+    from synox.agent.loop import RESET_RETRY
+    _busy_old_file(tmp_path, monkeypatch, owner)
+    bot = make_bot(["好", "不知道"], raw={"agent": {"persist_memory": False}})
+    loop = _loop(bot)
+    bot.talk(owner, "/ai_reset")
+    assert bot.last(owner) == "🤖 好，忘掉這裡的對話紀錄了（0 輪）。\n" + RESET_RETRY
+    assert bot.app.tasks.wait(10)
+    assert owner in loop._tomb                                              # 沒刪成：名單留著，不是試一次就放棄
+    monkeypatch.undo()
+    bot.talk(owner, "隨便一句")                                              # 每輪收尾再刪一次
+    _no_trace_of(tmp_path, owner, "SECRET-OLD")
+    assert not loop._tomb
+    config = bot.app.config
+    config.agent = dict(config.agent, persist_memory=True)                   # 再打開：讀不回來
+    set_adapter(bot.app, loop.adapter, config)
+    bot.talk(owner, "我說過什麼")
+    assert not any("SECRET-OLD" in text for _role, text in _sent(loop.adapter))
+
+
+def test_tomb_survives_turning_memory_on_while_the_file_is_still_busy(make_bot, owner, tmp_path, monkeypatch):
+    from synox.agent import set_adapter
+    _busy_old_file(tmp_path, monkeypatch, owner)
+    bot = make_bot(["好", "不知道"], raw={"agent": {"persist_memory": False}})
+    loop = _loop(bot)
+    bot.talk(owner, "/ai_reset")
+    assert bot.app.tasks.wait(10)
+    config = bot.app.config
+    config.agent = dict(config.agent, persist_memory=True)                   # 還讀不到時就打開
+    set_adapter(bot.app, loop.adapter, config)
+    monkeypatch.undo()
+    bot.talk(owner, "我說過什麼")
+    assert not any("SECRET-OLD" in text for _role, text in _sent(loop.adapter))
+    assert bot.app.tasks.wait(10)
+    _no_trace_of(tmp_path, owner, "SECRET-OLD")
+
+
+def test_late_merge_does_not_duplicate_an_overlap():
+    from synox.llm.base import Message as Msg
+    file_part = [Msg(USER, "a"), Msg(ASSISTANT, "b")]
+    memory_part = [Msg(USER, "a"), Msg(ASSISTANT, "b"), Msg(USER, "c"), Msg(ASSISTANT, "d")]
+    assert [m.content for m in M.join_messages(file_part, memory_part)] == ["a", "b", "c", "d"]
+    assert [m.content for m in M.join_messages(file_part, [Msg(USER, "c"), Msg(ASSISTANT, "d")])] == ["a", "b", "c", "d"]
+
+
+def test_scrubber_cleans_old_evidence_when_memory_is_off(make_bot, owner, tmp_path):
+    import time as _time
+    os.makedirs(_folder(tmp_path), exist_ok=True)
+    old = os.path.join(_folder(tmp_path), f"{owner}.json.enc.corrupt-20200101-000000")
+    with open(old, "wb") as f:
+        f.write(b"x")
+    then = _time.time() - 40 * 86400
+    os.utime(old, (then, then))
+    bot = make_bot(["好"], raw={"agent": {"persist_memory": False}})
+    assert bot.app.tasks.wait(10)
+    assert not os.path.exists(old)

@@ -306,8 +306,12 @@ def _memory(app, loop: Optional[AgentLoop], agent: dict, config) -> None:
         return
     if not memory_store.enabled(agent):
         loop.set_memory(None)                             # 關掉＝不讀不寫；但 /ai_reset 等「忘掉」照樣從已經存在的檔裡刪掉那段
-        loop.set_scrubber(memory_store.MemoryStore(data_dir, vault, history_turns=loop.history_turns, days=0)
-                          if vault is not None else None)
+        current = getattr(loop, "_scrub", None)
+        if vault is None:
+            loop.set_scrubber(None)
+        elif current is None or getattr(current, "_vault", None) is not vault:
+            loop.set_scrubber(memory_store.MemoryStore(data_dir, vault, history_turns=loop.history_turns,
+                                                       days=memory_store.days_of(agent)))
         return
     loop.set_scrubber(None)
     if vault is None:

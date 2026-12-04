@@ -136,6 +136,17 @@ def clean_messages(raw, history_turns: int) -> List[Message]:
     return pairs[len(pairs) - keep:] if keep and len(pairs) > keep else (pairs if keep else [])
 
 
+def join_messages(older: List[Message], newer: List[Message]) -> List[Message]:
+    """檔裡的（較舊）＋記憶體裡的（較新）接起來：較舊的尾巴跟較新的開頭重疊的部分只留一份（存檔關了又開、剛好讀不到時
+    同一段不會變兩份）。"""
+    a = [(m.role, m.content) for m in older]
+    b = [(m.role, m.content) for m in newer]
+    for n in range(min(len(a), len(b)), 0, -1):
+        if a[len(a) - n:] == b[:n]:
+            return list(older) + list(newer)[n:]
+    return list(older) + list(newer)
+
+
 def _dump_messages(messages: List[Message]) -> List[dict]:
     """存的時候只取兩欄（images、tool_calls、tool_call_id、name 一律不存）。"""
     return [{"role": m.role, "content": m.content} for m in messages
@@ -415,8 +426,9 @@ class MemoryStore:
             logging.exception("[AGENT] could not prune the AI memory file")
             return False
 
-    def sweep(self, lock_for: Callable[[int], object]) -> int:
-        """整個資料夾的過期清理（啟動時、之後每天一次，在背景）：每個人的檔照 days 拿掉過期的段；
+    def sweep(self, lock_for: Callable[[int], object], *, segments: bool = True) -> int:
+        """整個資料夾的過期清理（啟動時、之後每天一次，在背景）：每個人的檔照 days 拿掉過期的段（segments=False＝不動段：
+        存檔關著時只清證據與備份）；
         壞檔留下的證據（.corrupt-<時間>）與這個資料夾的升級前備份（_migration_backups）超過 days 天的刪掉。回改了幾個人的檔。"""
         if not self.days or not os.path.isdir(self.folder):
             return 0
@@ -430,6 +442,8 @@ class MemoryStore:
             path = os.path.join(self.folder, name)
             base = name[:-len(SUFFIX)] if name.endswith(SUFFIX) else ""
             if base.isdigit():
+                if not segments:
+                    continue
                 person = int(base)
                 with lock_for(person):
                     changed += 1 if self.prune(person) else 0
@@ -442,6 +456,22 @@ class MemoryStore:
         except OSError:
             pass
         return changed
+
+
+def drop_backups(folder: str, person: int) -> None:
+    """這個人的升級前備份（agent_memory/_migration_backups/<id>.json.enc.v…）全部刪掉：忘掉一段之後，舊版的備份裡
+    還有那段的字。不往外丟。"""
+    root = os.path.join(folder, BACKUP_DIR)
+    prefix = f"{int(person)}{SUFFIX}."
+    try:
+        for name in os.listdir(root):
+            if name.startswith(prefix):
+                try:
+                    os.remove(os.path.join(root, name))
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 def _remove_if_older(path: str, cut: float) -> None:
@@ -467,5 +497,6 @@ def enabled(agent) -> bool:
     return agent.get("persist_memory", AGENT_MEMORY_DEFAULTS["persist_memory"]) is True
 
 
-__all__ = ["BUSY", "CORRUPT", "FOLDER", "FROZEN", "MAX_KEYS", "MEMORY", "MISSING", "MemoryStore", "OK", "clean_messages", "days_of", "enabled", "key_name", "key_of",
+__all__ = ["BUSY", "CORRUPT", "FOLDER", "FROZEN", "MAX_KEYS", "MEMORY", "MISSING", "MemoryStore", "OK", "drop_backups",
+           "join_messages", "clean_messages", "days_of", "enabled", "key_name", "key_of",
            "person_of"]
