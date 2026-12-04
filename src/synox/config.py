@@ -85,6 +85,17 @@ LLM_KINDS = ("openai", "anthropic", "gemini", "openai_compat", "claude_code", "l
 DEFAULT_LLM = {"kind": "none", "max_steps": 6, "max_tokens": 1024, "completion_guard": "auto", "verify_retries": 2,
                "summarize_on_limit": "auto"}
 LOCAL_MAX_TOKENS = 4096        # kind=local 沒寫 max_tokens 時的預設（llm/local.py、精靈、網頁設定頁共用）
+# kind=source 裡多半是「會先思考」的模型的來源（LLOP 分享的多半是）：來源細節沒填 max_tokens 時，
+# 回覆上限至少 LOCAL_MAX_TOKENS（只往上調、不改寫設定；docs/adr/0046 的 2026-12-04 段）。local/* 一律算。
+THINKING_SOURCES = ("remote/api_key/llop",)
+
+
+def thinking_prone(source) -> bool:
+    """這個 kind=source 的來源是不是多半會先思考（預設回覆上限要拉到 LOCAL_MAX_TOKENS）。"""
+    source = str(source or "")
+    return source.startswith("local/") or source in THINKING_SOURCES
+
+
 DEFAULT_VAULT = {"mode": "dpapi" if os.name == "nt" else "file"}
 DEFAULT_PACKS = {"enabled": "all", "disabled": []}
 DEFAULT_WEB = {"enabled": True, "port": 8830, "public_url": ""}
