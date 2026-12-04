@@ -306,7 +306,7 @@ def result_text(o: SubOutcome) -> str:
   「已經切斷」或「這一步會跑完」，不會誤說「正在跑的工具」）。
 - **派工本身的證據** `Evidence(system__delegate, "read", ok, …)` 不能背書寫入；`stop.done_text`（「⏹ 停了（已經做了：…）」）不把它算成動作。
   子輪碰過「內容不寫」的工具（`agent.trace: "omit"` 等）：父輪派工那一行的 `tool.result.text` 也不寫（開了 `trace_text` 也一樣）。子輪的 `turn.end.reply` 照 `trace_text`。
-- **狀態卡（0050）還沒有**：「🧩 交給小幫手…」那一行等狀態卡任務接（`StatusCard` 把 `system__delegate` 對到這句）。
+- **狀態卡（0050）**：2026-12-04 分支 `feat/turn-outbox` 接上了——`system__delegate` 那一步卡上寫「🧩 交給小幫手…」（`statuscard.step_for_tool`）；子輪沒有卡、沒有送出匣。
 - **子輪的系統提示**：`system_prompt`（第 1～5 層）＋`sub_rules`＋第 7 層（沒有插話那一行、沒有「暫時不能用的工具」那一段）；沒有 soul、自訂指令名稱、對話記憶。
   派工工具說明的「可選的工具名」只列子輪拿得到的（扣掉會出卡的）。父輪只有在有指令工具時才給派工工具（跟 `system__cannot_do` 一樣）。
 - **評測**：§6 寫「評測永遠沒有派工」——交辦單要求加一類派工題，所以題目多一個選填欄位 `subagents`（只有那幾題開，其他題一字不差）、類別 `delegate`（tune／holdout 各一）；

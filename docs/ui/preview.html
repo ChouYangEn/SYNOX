@@ -6712,7 +6712,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       S.rev = d.rev;
       clear(out);
       out.classList.remove("hidden");
-      var replies = d.messages.filter(function (m) { return m.from !== "me"; });
+      var replies = d.messages.filter(function (m) { return m.from !== "me" && !m.hidden; });
       if (!replies.length) { out.textContent = "（送出了。結果可能要等一下，到對話頁的「🧰 工具頁」看。）"; }
       replies.forEach(function (m) {
         out.appendChild(S.ctx.renderMessage(m, "tools", function () { toast("按了；結果在對話頁的「🧰 工具頁」"); }));
@@ -8499,10 +8499,12 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       if (id !== current) { return; }
       var s = $("stream");
       var empty = s.querySelector(".empty");
-      if (pend && d.messages.some(function (m) { return m.from !== "me" && !nodes[m.id]; })) { pendSet(false); }
+      if (pend && d.messages.some(function (m) { return !m.hidden && m.from !== "me" && !nodes[m.id]; })) { pendSet(false); }
       if (primed && window.SynoxNotify && d.messages.some(function (m) {       // 剛設好鬧鐘：上方的「⏰ 下一個」馬上更新
         return m.from === "bot" && !nodes[m.id] && String(m.text || "").indexOf("⏰") === 0; })) { window.SynoxNotify.refresh(); }
       d.messages.forEach(function (m) {
+        // 拿掉的訊息（AI 的狀態卡收掉了，docs/adr/0050）：泡泡直接拿掉，不留「已刪除」
+        if (m.hidden) { if (nodes[m.id]) { if (nodes[m.id].parentNode === s) { s.removeChild(nodes[m.id]); } delete nodes[m.id]; } return; }
         var node = renderMessage(m);
         if (nodes[m.id]) { s.replaceChild(node, nodes[m.id]); }
         else { if (empty) { s.removeChild(empty); empty = null; } s.appendChild(node); s.scrollTop = s.scrollHeight; }
