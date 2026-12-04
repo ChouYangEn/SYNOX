@@ -31,7 +31,7 @@ from typing import Callable, List, Optional
 from isdtelekit.core.registry import BUTTON
 from isdtelekit.core.timing import Pending
 
-from synox.agent.capture import CaptureApi, CardRunApi
+from synox.agent.capture import CaptureApi, CardRunApi, announce_card
 from synox.agent.wake import CardOutcome
 
 PREFIX = "agent_ok:"
@@ -84,6 +84,7 @@ class ApprovalDesk:
         listed = ("\n參數：\n" + "\n".join(lines)) if lines else ""
         text = (f"{header}：{shown}\n{node.summary}" + listed + (f"\n{why}" if why else "") +
                 f"\n（{minutes} 分鐘內有效；按 ✅ 才會執行）")
+        announce_card(api)                                 # 經 AI 的工具出卡：AI 已經寫的字先送（docs/adr/0054）
         sent = api.send_message(chat_id, text, reply_markup={"inline_keyboard": [[
             {"text": "✅ 執行", "callback_data": f"{PREFIX}go:{token}"},
             {"text": "❌ 取消", "callback_data": f"{PREFIX}no:{token}"}]]})

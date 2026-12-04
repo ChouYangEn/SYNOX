@@ -47,7 +47,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -57,6 +57,7 @@ from synox.guard import origin as guard_origin
 from isdtelekit.core.registry import AI, DANGER, Node
 
 from synox import health, policy, present
+from synox.config import AGENT_LOOP_DEFAULTS
 from synox.agent import aicall
 from synox.agent import auto as auto_mod
 from synox.agent import claims as claims_mod
@@ -67,6 +68,7 @@ from synox.agent import kernel
 from synox.agent import lanes as lanes_mod
 from synox.agent import prompt as prompt_mod
 from synox.agent import quote as quote_mod
+from synox.agent import said as said_mod
 from synox.agent import skills as skills_mod
 from synox.agent import steer as steer_mod
 from synox.agent import stop as stop_mod
@@ -102,6 +104,7 @@ GOAL_MAX = 80
 RECITE = "（目標：{goal}；做完就回答，做不到就說）"
 WAKE_LABEL = "（確認卡之後的接續）"          # 叫醒輪在佇列裡的票（不是人話：叫停時不列、不記）
 NO_DESK = "這個動作要使用者確認，但確認卡沒有接上，所以不執行。"
+ROOM_OPTS = ("plain_errors",)        # 頻道 AI 也開的小改（docs/adr/0054）；其他幾個只給私訊與網頁
 
 
 def _add_usage(a: dict, b: dict) -> dict:
@@ -196,6 +199,10 @@ class TurnState:
     retries: int = 0
     last_fail: object = None
     fail_count: int = 0
+    # 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text）：前幾步的、這一步的、已經先送出去的那一則
+    earlier: list = field(default_factory=list)
+    current: str = ""
+    spoken: str = ""
 
 
 class UsageBook:
@@ -421,6 +428,16 @@ class AgentLoop:
         """第 7 層（永遠放最後）：本輪規則（llm.prompt_tail 開才重複關鍵規則）＋分隔符＋現在時間。"""
         return prompt_mod.turn_rules(tools, nonce, repeat=self.tail_on(),
                                      extra=steer_mod.prompt_line(nonce) if self.steering else "")
+
+    def opt(self, key: str) -> bool:
+        """一輪的幾個小改開不開（docs/adr/0054；config 的 agent 區塊，鍵見 config.AGENT_LOOP_DEFAULTS）。
+        None／{}（測試、評測、臨時建的 loop）＝關；有 agent 區塊而沒寫＝預設（開）。頻道 AI 只開 ROOM_OPTS 裡的。"""
+        agent = getattr(self, "agent", None)
+        if not isinstance(agent, dict) or not agent:
+            return False
+        if self.turn_kind == kernel.TURN_ROOM and key not in ROOM_OPTS:
+            return False
+        return agent.get(key, AGENT_LOOP_DEFAULTS.get(key, False)) is True
 
     def tail_on(self) -> bool:
         """本輪規則重複關鍵規則＋多步覆誦（docs/adr/0017、0018）：llm.prompt_tail（auto＝本地／弱來源）。"""
@@ -1358,7 +1375,7 @@ class AgentLoop:
             self._gate_trace(ctx, st, verdict.reason, "nudge")
             code = kernel.EXIT_CLAIM_NUDGED
         else:
-            answer = self.say(api, chat_id, said.strip() or "（AI 沒有說話）")
+            answer = self.say(api, chat_id, self._with_lead(chat_id, st, st.ledger, said.strip() or "（AI 沒有說話）"))
             self.remember(chat_id, st.text, answer, user)
             code = kernel.EXIT_ANSWERED
         self._sent(kernel.SENT_ANSWER)
@@ -1378,6 +1395,8 @@ class AgentLoop:
         回 _STOP（這一輪結束）或 None（下一步）。"""
         ctx = self._turn_ctx()
         st.messages.append(Message(ASSISTANT, said if st.native else raw, tool_calls=calls if st.native else []))
+        keep = self.opt("keep_text")
+        st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
@@ -1393,7 +1412,8 @@ class AgentLoop:
                 ctx.tool_calls += 1
             self._hooks("before_tool", ctx, call, st.step + 1)
             if call.name == tools_mod.CANNOT_DO:
-                self.cannot_do(api, chat_id, user, st.text, call)
+                lead = self._with_lead(chat_id, st, st.ledger) if keep else ""
+                self.cannot_do(api, chat_id, user, st.text, call, lead=lead)
                 self._sent(kernel.SENT_ANSWER)
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
@@ -1401,16 +1421,21 @@ class AgentLoop:
             self._ctx.outcome = ""
             began = time.monotonic()
             self._phase(ctx, "tool")
+            self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
             try:
                 result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
             finally:
+                self._ctx.speak = None
                 self._phase(ctx, "idle")
             receipts = getattr(self._ctx, "receipts", None)
             st.ledger.append(self._evidence(call, ok, carded, result, receipts))
             if ctx is not None:
                 self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
             if carded:
-                self.remember(chat_id, st.text, self.carded_note(call.name), user)
+                if keep and not st.spoken:                 # 工具自己畫的卡沒先叫 announce_card：字補在卡後面（不丟）
+                    self._speak_before_card(api, chat_id, st, call)
+                note = self.carded_note(call.name)
+                self.remember(chat_id, st.text, f"{st.spoken}\n{note}" if st.spoken else note, user)
                 self._sent(kernel.SENT_CARD)
                 self._finish(kernel.EXIT_CARDED)
                 return _STOP
@@ -1443,7 +1468,34 @@ class AgentLoop:
             st.tools = st.full_tools
             if not st.native:                              # 文字協定的工具清單寫在系統提示裡
                 st.messages[0] = Message(SYSTEM, st.build_prompt(st.tools))
+        if st.current:                                     # 這一步的字收著，等這一輪的回答一起送（docs/adr/0054）
+            st.earlier.append(st.current)
+            st.current = ""
         return None
+
+    # ── 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text；關著＝這幾個都不會被叫）────────────────
+
+    def _with_lead(self, chat_id: int, st: TurnState, ledger, final: str = "") -> str:
+        """收著的字（前幾步夠長的＋這一步的）過閘門、去重複，放在 final 前面（空行隔開）。沒有收著的字＝final 原樣。"""
+        texts = said_mod.worth_keeping(st.earlier, st.current) if self.opt("keep_text") else []
+        if not texts:
+            return final
+        kept = [t for t in texts if self.claim_verdict(t, ledger, st.guard, st.promise).kind != claims_mod.REJECT]
+        if len(kept) < len(texts):
+            logging.info("[AGENT] chat %s: %d earlier text(s) held back at the claim gate", chat_id,
+                         len(texts) - len(kept))
+        st.earlier, st.current = [], ""
+        return said_mod.merge(kept, final)
+
+    def _speak_before_card(self, api, chat_id: int, st: TurnState, call: ToolCall) -> None:
+        """要出核准卡之前（_card_or_run、ApprovalDesk.request 經 CaptureApi.announce_card）：AI 這一輪已經寫的字先送一則。
+        閘門的證據帳本多算這一張卡（跟出卡之後的帳本一樣：走到確認卡算 ok）。只送一次。"""
+        if st.spoken:
+            return
+        text = self._with_lead(chat_id, st, list(st.ledger) + [self._evidence(call, True, True, "")])
+        if text:
+            st.spoken = self.say(api, chat_id, text)
+            self._sent(kernel.SENT_ANSWER)
 
     def _after_tool(self, ctx: TurnContext, st: TurnState, call: ToolCall, ok, carded, result, receipts,
                     began: float, outcome: str = "") -> None:
@@ -1555,7 +1607,7 @@ class AgentLoop:
                 return later
         return verdict
 
-    def cannot_do(self, api, chat_id: int, user, text: str, call: ToolCall) -> None:
+    def cannot_do(self, api, chat_id: int, user, text: str, call: ToolCall, *, lead: str = "") -> None:
         """AI 呼叫 system__cannot_do(reason)：不是指令樹的節點、不經 ai_decision，也**什麼都不做**——這一輪結束，
         送「做不到：{reason}」（reason 遮掉 secret 與 token 樣式、最多 200 字），記進對話記憶。"""
         from synox.agent.room import stored_secrets
@@ -1568,7 +1620,7 @@ class AgentLoop:
         if len(reason) > CANNOT_DO_MAX:
             reason = reason[:CANNOT_DO_MAX] + "…"
         logging.info("[AGENT] chat %s: AI said it cannot do this (reason %d chars)", chat_id, len(reason))
-        answer = self.say(api, chat_id, f"做不到：{reason or '（AI 沒有說原因）'}")
+        answer = self.say(api, chat_id, said_mod.merge([lead] if lead else [], f"做不到：{reason or '（AI 沒有說原因）'}"))
         self.remember(chat_id, text, answer, user)
 
     def _out_of_steps(self, api, chat_id: int, user, text: str, messages, stop_words, ledger, guard: bool,
@@ -1699,12 +1751,16 @@ class AgentLoop:
                      request: Callable[[], None], execute: Callable[[CaptureApi], None]) -> Tuple[str, bool, bool]:
         """過了第 4 關之後的最後一段（_call_tool 與 call_schema_tool 共用）：要卡＝request() 送核准卡（沒有卡桌＝不執行）；
         否則用 CaptureApi 執行 execute(capture)，丟例外記進隔離清單、回 AI 一行 FAIL，成功交給 tool_result。"""
+        speak = getattr(self._ctx, "speak", None)        # 先說話再出卡（docs/adr/0054；agent.keep_text 關＝None）
         if card:
             if self.desk is None:
                 return NO_DESK, False, False
+            if callable(speak):
+                speak()
             request()
             return "", True, True
         capture = CaptureApi(api, chat_id, waker=self)
+        capture.before_card = speak                      # 工具執行中要確認（needs_confirm）：卡送出之前先說
         try:
             execute(capture)
         except Exception as e:

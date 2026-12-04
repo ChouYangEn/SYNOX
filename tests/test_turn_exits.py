@@ -427,13 +427,30 @@ def test_e14_cannot_do_without_a_reason(turn, owner):
 
 
 def test_e15_carded_in_dm(turn, owner):
+    """刻意的行為改變（docs/adr/0054，agent.keep_text 預設開）：AI 同一個回覆裡說的話經 say 先送、再出卡；
+    記憶是「說的話＋換行＋carded_note」。關掉的樣子見下一題（跟 ADR 0048 §5 的 E15 一字不差）。"""
     clear = Reply(text="我來清掉", tool_calls=[ToolCall("note__clear", {}, id="c1"),
                                              ToolCall("note__add", {"text": "不該跑"}, id="c2")])
     bot, loop, rec, user = turn([clear, "不該到這裡"])
     loop.run_turn(rec, owner, user, "清空筆記")
+    first, (via, chat, text, buttons) = rec.log
+    assert first == ("say", owner, "我來清掉", False)                     # 先說話
+    assert (via, chat, buttons) == ("raw", owner, True) and "AI 想執行：/note_clear" in text
+    assert "我來清掉" not in text
+    assert mem(loop, owner) == pair("清空筆記", "我來清掉\n" + loop.carded_note("note__clear"))
+    assert mem(loop, owner)[-1][1] == "我來清掉\n（已送出確認卡：note__clear，等使用者按）"
+    assert len(loop.adapter.calls) == 1 and [e.tool for e in loop.last_ledger()] == ["note__clear"]
+    assert exits(loop) == [K.EXIT_CARDED]
+
+
+def test_e15_carded_in_dm_keep_text_off(turn, owner):
+    clear = Reply(text="我來清掉", tool_calls=[ToolCall("note__clear", {}, id="c1"),
+                                             ToolCall("note__add", {"text": "不該跑"}, id="c2")])
+    bot, loop, rec, user = turn([clear, "不該到這裡"], raw={"agent": {"keep_text": False}})
+    loop.run_turn(rec, owner, user, "清空筆記")
     ((via, chat, text, buttons),) = rec.log
     assert (via, chat, buttons) == ("raw", owner, True) and "AI 想執行：/note_clear" in text
-    assert "我來清掉" not in text                                         # AI 同一個回覆裡說的話不送
+    assert "我來清掉" not in text                                         # 關著：AI 同一個回覆裡說的話不送
     assert mem(loop, owner) == pair("清空筆記", loop.carded_note("note__clear"))
     assert mem(loop, owner)[-1][1] == "（已送出確認卡：note__clear，等使用者按）"
     assert len(loop.adapter.calls) == 1 and [e.tool for e in loop.last_ledger()] == ["note__clear"]

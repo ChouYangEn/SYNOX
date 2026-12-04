@@ -31,6 +31,9 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                /ai_stop 與整句停用詞＝停（只在啟動時讀；docs/adr/0051）
                ＋ "deferred": true, "deferred_hours": 24, …   AI 叫不動（額度用完、限流…）時把那句排起來，
                                                恢復後自動重跑或問要不要接著做（只在啟動時讀；docs/adr/0053）
+               ＋ "keep_text": true, "forged_marks": true, "plain_errors": true, "answer_rules": true,
+                 "note_expired": true        一輪的幾個小改（工具呼叫前寫的字不掉、先說話再出卡、擋偽造的分隔符、
+                                               未知例外只給固定一句、答案的兩條要求、卡過期記進 AI 記憶；docs/adr/0054）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -192,6 +195,9 @@ AGENT_DEFERRED_DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask
                            "deferred_claude_retries": 2}
 AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (0, 10080), "deferred_max_jobs": (1, 100),
                          "deferred_claude_retries": (0, 10)}
+# 一輪的幾個小改（docs/adr/0054）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝用的地方（AgentLoop.opt）套這些值。
+AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": True, "answer_rules": True,
+                       "note_expired": True}
 AGENT_STOP_PHRASES_MAX = 20
 AGENT_STOP_PHRASE_CHARS = 20
 MODES = ("personal", "server")
@@ -528,6 +534,13 @@ def parse_agent(value) -> "tuple[dict, list]":
             else:
                 problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，"
                                 f"先用預設 {AGENT_DEFERRED_DEFAULTS[key]}。")
+    # 一輪的幾個小改（docs/adr/0054）：只有寫了才放進來，寫錯＝不放＋一句
+    for key, default in AGENT_LOOP_DEFAULTS.items():
+        if key in value:
+            if isinstance(value[key], bool):
+                out[key] = value[key]
+            else:
+                problems.append(f"config.json 的 agent.{key} 只能是 true 或 false，先用預設 {str(default).lower()}。")
     return out, problems
 
 

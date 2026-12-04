@@ -9,6 +9,8 @@ note_receipt：schedule.receipt.emit 交來的排程回執（docs/adr/0029 §3.2
 note_structured：loader 交來的「給 AI 的結構化結果」（核心合一規劃 11.6，agent/structured.py）：剛剛攔下來的那一行
 （給人看的字）在 for_ai() 裡換成 message＋精簡 JSON；close() 照舊回給人看的字。
 waker：發這次呼叫的 AgentLoop（loop 設）；工具執行中要確認（needs_confirm）出的卡記得它，按了之後叫醒它（規劃 11.10）。
+before_card／announce_card：工具要送卡之前叫 announce_card(api)（ApprovalDesk.request、提議習慣的卡），loop 設的
+before_card 讓 AI 這一步已經寫的字先送出去（docs/adr/0054，agent.keep_text；沒設＝什麼都不做）。
 
 CardRunApi（核准卡按 ✅ 之後執行用）：跟 CaptureApi 一樣記下結果，但**每一則都照常送給使用者**（人看到的跟以前一樣）；
 via_ai＝False（照人按的處理：要碼照問、手動執行的警告照給），sync_result＝True（cli／mcp 同步跑完，結果才收得到）。
@@ -16,6 +18,7 @@ via_ai＝False（照人按的處理：要碼照問、手動執行的警告照給
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any, List, Optional, Sequence, Tuple
 
@@ -45,6 +48,7 @@ class CaptureApi:
         self.carded = False                 # 執行中送了確認卡（工具回 needs_confirm）：這一輪 AI 就停在這裡
         self.failure = None                 # 工具失敗了（health.Failure）：loop 交回 AI 的是固定格式的一行，不是人看的字
         self.receipts: List[object] = []     # 這次呼叫真的排上的事（schedule.receipt.ScheduleReceipt；承諾把關看這裡）
+        self.before_card = None              # 送卡之前叫一次（loop 設；docs/adr/0054）
 
     def note_structured(self, shown: str, message: str, payload: Any) -> None:
         """loader：剛剛送出的那一則（shown，給人看的字）在 AI 那一份換成 message＋精簡 JSON（structured.compose）。
@@ -86,6 +90,15 @@ class CaptureApi:
 
     def mark_carded(self) -> None:
         self.carded = True
+
+    def announce_card(self) -> None:
+        """工具要送一張卡給人之前叫：loop 設的 before_card 跑一次（AI 已經寫的字先送），之後就清掉。出錯只記 log。"""
+        fn, self.before_card = self.before_card, None
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                logging.exception("[AGENT] text before the card failed (ignored)")
 
     def note_failure(self, failure) -> None:
         self.failure = failure
@@ -157,6 +170,12 @@ class CaptureApi:
         with self._lock:
             self._open = False
             return "\n".join(self._lines)
+
+
+def announce_card(api) -> None:
+    """送卡的程式碼叫（api 不是 AI 的 CaptureApi＝什麼都不做）：讓 AI 這一步已經寫的字排在卡前面（docs/adr/0054）。"""
+    if isinstance(api, CaptureApi):
+        api.announce_card()
 
 
 class CardRunApi(CaptureApi):
