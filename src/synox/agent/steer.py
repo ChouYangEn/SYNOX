@@ -106,16 +106,7 @@ class MessageIdEntry:
         return self.inner.dispatcher
 
     def dispatch(self, api, update: dict, *a, **kw):
-        message = (update or {}).get("message") if isinstance(update, dict) else None
-        mid = chat = None
-        if isinstance(message, dict):
-            mid = message.get("message_id")
-            chat = (message.get("chat") or {}).get("id")
-        token = set_inbound(chat, mid)
-        try:
-            return self.inner.dispatch(api, update, *a, **kw)
-        finally:
-            reset_inbound(token)
+        return with_message_id(self.inner.dispatch)(api, update, *a, **kw)
 
     def __getattr__(self, name):
         if name.startswith("_"):
@@ -123,12 +114,31 @@ class MessageIdEntry:
         return getattr(self.inner, name)
 
 
+def with_message_id(dispatch):
+    """把一個 dispatch(api, update, …) 包成「先把 update 裡那則訊息的 id 放進 contextvar，結束時清掉」。"""
+    def wrapped(api, update, *a, **kw):
+        message = update.get("message") if isinstance(update, dict) else None
+        mid = chat = None
+        if isinstance(message, dict):
+            mid = message.get("message_id")
+            chat = (message.get("chat") or {}).get("id")
+        token = set_inbound(chat, mid)
+        try:
+            return dispatch(api, update, *a, **kw)
+        finally:
+            reset_inbound(token)
+    wrapped.synox_message_id = True
+    return wrapped
+
+
 def install_entry(app) -> None:
-    """app.build 在 telegram_link.install 之後叫（agent.steering 開著才叫）。"""
+    """app.build 在 telegram_link.install 之後叫（agent.steering 開著才叫）。換掉 app.telegram 這個物件自己的 dispatch
+    （物件本身不換：別的地方認得它是 TelegramEntry／LinkedEntry，Poller 只叫 dispatch）。"""
     entry = getattr(app, "telegram", None)
-    if entry is None or isinstance(entry, MessageIdEntry):
+    current = getattr(entry, "dispatch", None)
+    if entry is None or not callable(current) or getattr(current, "synox_message_id", False):
         return
-    app.telegram = MessageIdEntry(entry)
+    entry.dispatch = with_message_id(current)
 
 
 # ── 停用詞、收訊端 ───────────────────────────────────────────────────

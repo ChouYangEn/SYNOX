@@ -257,6 +257,8 @@ class UsageBook:
 
 class AgentLoop:
     turn_kind = kernel.TURN_USER            # 頻道 AI（agent/room.py）換成 TURN_ROOM
+    steering = False                        # 類別預設（沒經 __init__ 的物件＝插話關）；__init__ 照 config 設
+    _lanes = None
 
     def __init__(self, app, adapter: ChatAdapter, *, max_steps: int = 6, history_turns: int = 6, desk=None,
                  budget=None, llm: Optional[dict] = None, agent: Optional[dict] = None):

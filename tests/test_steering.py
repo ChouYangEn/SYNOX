@@ -110,7 +110,7 @@ def test_off_keeps_the_lock_path(make_bot, owner):
     bot, loop, ends = setup(make_bot, [g, "第二句的答案"], agent={"steering": False})
     assert loop.steering is False and loop._lanes is None
     assert bot.app.registry.node("agent.ai_stop") is None and all(h.name != "steer" for h in loop.hooks)
-    assert not isinstance(bot.app.telegram, steer.MessageIdEntry)
+    assert not getattr(bot.app.telegram.dispatch, "synox_message_id", False)
     bot.say(owner, "第一句")
     assert g.entered.wait(5)
     bot.say(owner, "第二句")                                             # 卡在鎖上，等第一輪做完另開一輪
@@ -127,7 +127,8 @@ def test_on_by_default_registers_the_pieces(make_bot, owner):
     bot, loop, ends = setup(make_bot, ["好"])
     assert loop.steering is True and isinstance(loop._lanes, lanes.TurnLane)
     assert bot.app.registry.node("agent.ai_stop") is not None
-    assert isinstance(bot.app.telegram, steer.MessageIdEntry)
+    assert getattr(bot.app.telegram.dispatch, "synox_message_id", False)          # 物件不換，只包 dispatch
+    assert type(bot.app.telegram).__name__ in ("TelegramEntry", "LinkedEntry")
     loop.run_turn(bot.api, owner, bot.app.users.get_or_create(owner), "嗨")
     system = loop.adapter.calls[0][0][0].content
     assert "SYNOX-USER-" in system and system.rstrip().splitlines()[-1].startswith(("- 現在", "現在"))
