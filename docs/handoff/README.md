@@ -21,6 +21,7 @@
 | [20261204-103000-subagent-delegation.md](20261204-103000-subagent-delegation.md) | **交辦單**：子 agent 派工（ADR 0052）——`system__delegate`、工具只能收窄、深度與次數上限、取消往下傳、證據併回父輪、`TurnLimits.slice` 改用 -1；merge 前的驗證清單 | 另一條線（開發；agent） |
 | [20261204-103100-agent-memory-store.md](20261204-103100-agent-memory-store.md) | **交辦單**：AI 對話記憶存檔（ADR 0049）——每人一個保管箱加密檔、重開不忘、忘的語意不變、壞檔不擋啟動；merge 前的驗證清單 | 另一條線（開發；agent） |
 | [20261204-103200-turn-status-card.md](20261204-103200-turn-status-card.md) | **交辦單**：一輪一張不響的狀態卡＋送出順序（ADR 0050）——各通道退路、網頁 `retract_message`、卡上〔⏹ 停〕；merge 前的驗證清單 | 另一條線（開發；agent） |
+| [20261205-100000-remaining-after-0.3.0-alpha.5.md](20261205-100000-remaining-after-0.3.0-alpha.5.md) | **交辦單**：0.3.0-alpha.5 之後剩的事——只有擁有者能做（簽章、線上頁面、舊版升級）／換帳號或別的 session（Libs 舊帳號名、loop 配合 LLM 層）／真機測試 | 可隨時（待做） |
 | [open-questions/](open-questions/) | 要擁有者決定的題目（一件一檔）：S3 沒有隔離時預設不執行、S5 要求宣告 `runtime.container`、驗證機能不能拉官方 Python 映像、能不能跑 MXC 探針、能不能裝 bubblewrap／podman／Docker Desktop、常駐小吉祥物預設開或關、環境變數白名單怎麼上線 | 開工前看 |
 | [2026-11-14-session-handoff.md](2026-11-14-session-handoff.md) | 2026-11-13～14 合進 `dev` 的東西、線上頁面與本機副本、SYNOX_Libs 的衣櫃分支、怎麼跑測試（Linux 基準線 14 個失敗）／打包／發版、沒在 Windows 上試過的清單、要擁有者決定的事 | 另一條線（工作交接；只在 git clone／GitHub 上有） |
 | [../release-playbook.md](../release-playbook.md) | 發版與更新的手冊：在 Windows 上先測 `Update.bat`（`scripts/make_update_testkit.py` 做測試包、`Update.bat -FromZip`、`-Rollback`）、發 SYNOX／工具庫、改下載連結、出事怎麼退、給新 session 的檢查表 | 另一條線（發版、更新） |
