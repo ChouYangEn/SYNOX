@@ -54,7 +54,7 @@ DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask_after_min": 60
             "deferred_claude_retries": 2}
 BACKOFF_MIN = (2, 5, 15, 30, 60)                 # 探測失敗的退避（分鐘），之後每 60 分鐘
 JITTER = 0.2
-STUCK_S = 15 * 60                                # 放出去的那一件超過這麼久沒收尾＝當作卡住
+STUCK_S = 45 * 60                                # 放出去的那一件超過這麼久沒收尾＝當作卡住（一輪 6 步 × Claude Code 每步最長 180 秒，要比它長）
 TICK_INTERVAL = 300.0
 TICK_TIMEOUT = 240.0                             # 探測是一次真的 AI 呼叫（Claude Code 最多 180 秒）
 RESULT_MAX = 200

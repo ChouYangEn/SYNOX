@@ -244,7 +244,7 @@ runtime.of(app).loop.register("agent_deferred", "AI 恢復後重跑", fn=release
 `Releaser.tick()`（很快就回；真的跑一輪丟到 `app.tasks`）：
 
 1. 拿掉過期的（§6）。
-2. 有一件正在放（`self.inflight`，超過 15 分鐘當作卡住、清掉）＝這次什麼都不做。
+2. 有一件正在放（`self.inflight`，超過 45 分鐘當作卡住、清掉）＝這次什麼都不做。
 3. 挑全部人裡 `due` 最早、已經到時間的那一件；沒有＝回。
 4. `health.is_down()` 而且 `until` 還沒到＝把那件的 `due` 改成 `until`＋抖動，回。
 5. 探測：`aicall.call(app, PROBE, loop.adapter.probe)`（`probe()` 回字串＝失敗）。
@@ -403,7 +403,7 @@ registry.bind_callback("agent_rt:", "agent.ai_retry_list", on_retry_button)
 
 原則：**任何路徑都不能自動重放已做過的寫入；使用者取消了就絕不能再跑。**
 
-- **M1 放到一半的不自動再跑**：重開 Host 時讀回 `state=running` 的那件、或放出去超過 15 分鐘沒收尾（當作卡住）的那件，一律改成
+- **M1 放到一半的不自動再跑**：重開 Host 時讀回 `state=running` 的那件、或放出去超過 45 分鐘沒收尾（當作卡住）的那件，一律改成
   `mode=ask`、`why=interrupted`，卡上寫「上次重跑到一半被中斷了（可能已經做了一部分）」、按鈕〔▶ 再跑一次〕由人決定。
   `expired()` 只保留還在 `active` 的 id，所以卡住改過的那件照樣會過期收掉。
 - **M2 接著做那一輪又失敗**：帶 seed（〔▶ 接著做〕）或跑過任何工具的輪，`consider` 一律判 `ask`，`done`＝帳本裡成功的（含 seed）。
