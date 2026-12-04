@@ -413,15 +413,15 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
 
 - 用 API 金鑰的四種 kind（`openai`、`anthropic`、`gemini`、`openai_compat`）都經 `ntu_easy_llm.agent.chat`（0.5.0 起才有；舊的 `ask*` 沒有工具呼叫）。
   `claude_code`、`fake`、`none` 不需要它。`easy_llm.py` 用到時才 import；沒裝 → `LLMError("還沒安裝 ntu_easy_llm：…")`。
-- **釘的版本：0.6.0a3**（GitHub release 的預發布版）：`pyproject.toml` 的 `llm`、`llop` 兩組都是**同一個**官方 release wheel 的直接網址
+- **釘的版本：0.6.0a4**（GitHub release 的預發布版；2026-12-04 從 0.6.0a3 升上來，配合 LLOP 0.4）：`pyproject.toml` 的 `llm`、`llop` 兩組都是**同一個**官方 release wheel 的直接網址
   （`tests/test_update_deps.py` 檢查兩組一致；升版時兩行一起改，`synox deps sync` 會把舊的 `.venv` 補到這一版）
 
   ```
-  llm = ["ntu_easy_llm @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a3/ntu_easy_llm-0.6.0a3-py3-none-any.whl"]
-  llop = ["ntu_easy_llm[llop] @ <同一個網址>"]      # LLOP 的 SDK 由 ntu_easy_llm 的 [llop] 釘（0.6.0a3 釘 LLOP 0.3.0a3）
+  llm = ["ntu_easy_llm @ https://github.com/ChouYangEn0401/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a4/ntu_easy_llm-0.6.0a4-py3-none-any.whl"]
+  llop = ["ntu_easy_llm[llop] @ <同一個網址>"]      # LLOP 的 SDK 由 ntu_easy_llm 的 [llop] 釘（0.6.0a4 的 [llop] 釘 LLOP 0.4.0a1 的 release wheel；維護者的開發機 venv 另外升到 SDK 0.4.0a2，測試在那上面跑）
   ```
 
-  0.6.0a3 另有訂閱登入的選裝組（`claude-login`、`copilot`、`chatgpt`、`subscriptions`）；SYNOX 的 pyproject **沒有**對應的組，
+  0.6.0a3 起另有訂閱登入的選裝組（`claude-login`、`copilot`、`chatgpt`、`subscriptions`）；SYNOX 的 pyproject **沒有**對應的組，
   訂閱來源在設定頁反灰、寫「要先安裝 ntu_easy_llm[…]」。目錄的 `SourceNode.tools`（訂閱來源＝False，只能聊天）SYNOX 沒用：
   `SourceAdapter` 看 adapter 的 `capabilities().tools`，不支援就不送工具、agent 走文字協定。
   開發機：`.venv\Scripts\python.exe -m pip install -e .[llm]`（它會一起裝 openai、anthropic、google-genai 三個 SDK——
@@ -440,7 +440,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
   ask 丟 `FallbackAsk`，卡在 `agent/fallback_card.py`）。SYNOX **不直接 import llmop**（LLOP 經 `ntu_easy_llm[llop]`）；換不換來源的邏輯
   全在 ntu_easy_llm 的 router（0.6.0a1 起就有），SYNOX 不寫重試／冷卻。ntu_easy_llm 的雙語原因（「中文 / English」，斜線前面不一定有空白）
   在設定頁只留中文（`sources.unavailable_text`）。
-- **LLOP 0.4（2026-12-04）**：沒有帳號，key 由服務提供者在管理頁建立、交給使用者「API 連結＋key」；設定檔在使用者那台的終端機建（明文 `llmop client add-plain`；加密 `prepare` → `add`），SYNOX 只列已建好的（`sources.LLOP_PROFILE_HELP`）。每把 key 的用量上限（429 `tokens_limit_exceeded`／`rate_limit_exceeded`＋`Retry-After`）與停用（403 `key_disabled`）只在 SYNOX 的 `kinds.message_for` 講成人話（等多久、找管理員），`kind` 不變。LLOP SDK 的版本由 ntu_easy_llm 的 `[llop]` 釘，ntu_easy_llm 出了釘 LLOP 0.4 的新版，再把 `pyproject.toml` 的 `llm`、`llop` 兩行網址一起改。
+- **LLOP 0.4（2026-12-04）**：沒有帳號，key 由服務提供者在管理頁建立、交給使用者「API 連結＋key」；設定檔在使用者那台的終端機建（明文 `llmop client add-plain`；加密 `prepare` → `add`），SYNOX 只列已建好的（`sources.LLOP_PROFILE_HELP`）。每把 key 的用量上限（429 `tokens_limit_exceeded`／`rate_limit_exceeded`＋`Retry-After`）與停用（403 `key_disabled`）只在 SYNOX 的 `kinds.message_for` 講成人話（等多久、找管理員），`kind` 不變。LLOP SDK 的版本由 ntu_easy_llm 的 `[llop]` 釘：2026-12-04 起 `pyproject.toml` 的 `llm`、`llop` 兩行一起釘 ntu_easy_llm 0.6.0a4（它的 `[llop]` 釘 LLOP 0.4.0a1 的 release wheel；開發機的 venv 實際裝 SDK 0.4.0a2）。使用者怎麼接（明文／加密、`max_tokens`、長回答被切）寫在 [advanced-install.md](advanced-install.md)「AI 來源：接 LLOP」。
 - **設定頁的「列出模型」**（API 金鑰來源與 kind=source）：`POST /api/settings/llm/models` 先用來源的 `list_models`（新 adapter），沒有時
   `llm/model_list.py` 只替 OpenAI／OpenAI 相容服務退一步讀 `GET <網址>/models`；錯誤一句白話＋「還是可以自己輸入」，**金鑰一律 `scrub()` 掉**。
   「測一下」失敗帶 `kind`（`ChatAdapter.probe_kind`、`logic.probe_llm_kind`），`model_not_found`／`permission` 回 `relist: true`（建議重選）。

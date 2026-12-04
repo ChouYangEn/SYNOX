@@ -168,8 +168,8 @@ SYNOX 的硬規則是「本機服務只綁 127.0.0.1」（[AGENT.md](AGENT.md) i
 ```
 FROM synox-synox:latest
 USER root
-COPY ntu_easy_llm-0.6.0a3-py3-none-any.whl /tmp/
-RUN python -m pip install /tmp/ntu_easy_llm-0.6.0a3-py3-none-any.whl && rm -f /tmp/ntu_easy_llm-0.6.0a3-py3-none-any.whl
+COPY ntu_easy_llm-0.6.0a4-py3-none-any.whl /tmp/
+RUN python -m pip install /tmp/ntu_easy_llm-0.6.0a4-py3-none-any.whl && rm -f /tmp/ntu_easy_llm-0.6.0a4-py3-none-any.whl
 USER synox:synox
 ```
 

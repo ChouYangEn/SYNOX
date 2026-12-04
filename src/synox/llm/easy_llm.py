@@ -44,6 +44,13 @@ MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic
 MIN_VERSION = (0, 5, 0)
 CONTRACT_VERSION = (0, 6, 0)        # get_adapter、ErrorKind、catalog、waterfall 的型別從這一版起才有
 NEEDS_06 = "這個來源要 ntu_easy_llm 0.6 以上（現在的版本沒有來源目錄）。" + INSTALL_HINT
+# 會先思考的模型（LLOP 分享的多半是）：max_tokens 太小時思考就用光、回覆是空的（finish="thinking"）。預設值不改，只把話講清楚。
+THINK_HINT = "會先思考的模型請到「設定 → AI」把「回覆長度上限（token）」調到 4096 以上。"
+THINKING_EMPTY = "這次模型把回覆長度上限（max_tokens {n}）都用在思考，還沒開始回答。" + THINK_HINT
+PROBE_EMPTY = ("{where}：接得通，但模型這次沒有回出字。「測一下」只給很小的額度，會先思考的模型常常還沒想完就用光了："
+               "直接在對話裡試一句；對話也是空白的話，" + THINK_HINT)
+# ntu_easy_llm 的 probe 對「接得通但回空白」給 bad_response＋這兩種英文原因（_http.py、adapters/llop.py、fake.py）
+EMPTY_PROBE_REASONS = ("empty reply", "every token thinking")
 
 # kind → (ntu_easy_llm 的 provider, 顯示名稱)
 PROVIDERS = {
@@ -266,7 +273,10 @@ class SourceAdapter(ChatAdapter):
             if isinstance(e, (TypeError, AttributeError, AssertionError)) and kinds.kind_of(e) is None:
                 raise                                  # 程式錯誤不翻成「AI 出錯」，讓 log 看得到
             raise error_from(e, self.where)
-        return from_easy_reply(reply)
+        out = from_easy_reply(reply)
+        if out.finish == "thinking" and not out.text.strip() and not out.tool_calls:
+            out.warnings.append(THINKING_EMPTY.format(n=int(max_tokens or self.max_tokens)))
+        return out
 
     def probe(self) -> Optional[str]:
         """「測一下」：真的送一句（probe(send=True)）。None＝好；否則一句中文（種類放在 probe_kind）。"""
@@ -284,6 +294,8 @@ class SourceAdapter(ChatAdapter):
             return None
         if result.kind is not None:
             self.probe_kind = str(result.kind)
+            if self.probe_kind == "bad_response" and any(r in str(result.reason or "") for r in EMPTY_PROBE_REASONS):
+                return PROBE_EMPTY.format(where=self.where)       # 不是「格式看不懂／網址填錯」：接得通，只是沒回出字
             return kinds.message_for(result.kind, self.where, result.reason)
         return result.reason or "接不通（原因不明）。"
 

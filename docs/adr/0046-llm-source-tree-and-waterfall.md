@@ -92,3 +92,10 @@ SDK 的 `enroll`（帳號密碼）已移除，撤銷 key 只能管理員在管�
 閘道對每把 key 有用量上限：超過回 429（`tokens_limit_exceeded`／`rate_limit_exceeded`，附 `Retry-After`），
 key 被停用回 403 `key_disabled`。SYNOX 在自己的層（`llm/kinds.py` 的 `message_for`）把這兩種講成人話：
 「請等約 N 秒再試」與「這把 API key 已被管理員停用，請聯絡管理員」；錯誤的種類（`kind`）不變，備援照舊判斷。
+
+### 2026-12-04：釘 ntu_easy_llm 0.6.0a4
+
+`pyproject.toml` 的 `llm`、`llop` 兩行一起改釘 ntu_easy_llm 0.6.0a4（它的 `[llop]` 釘 LLOP 0.4.0a1 的 release wheel；開發機實際裝 LLOP SDK 0.4.0a2）。
+上面「後續：LLOP 0.4」寫的「要等 ntu_easy_llm 出釘 LLOP 0.4 的新版」到這裡完成。這類模型多半會先思考：`max_tokens` 太小時回覆是空的、
+`finish="thinking"`；SYNOX 不改預設值（1024），只在自己的層把「測一下」與對話裡的空回覆講清楚（建議調到 4096 以上）。使用者步驟寫在
+[advanced-install.md](../advanced-install.md)「AI 來源：接 LLOP」。

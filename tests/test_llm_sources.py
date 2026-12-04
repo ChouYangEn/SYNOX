@@ -216,6 +216,24 @@ def test_source_adapter_probe_and_models():
         unregister_adapter("remote/api_key/example_test")
 
 
+def test_thinking_model_empty_reply_is_explained():
+    """會先思考的模型（LLOP 分享的多半是）：max_tokens 太小時回空白、finish=thinking。
+    對話：回覆照舊（agent 會自己放大重試），但多一則提醒說調大上限；測一下：說「接得通、沒回出字」，不說網址填錯。"""
+    needs_06()
+    from synox.llm.easy_llm import THINK_HINT
+    a = make_adapter({"llm": fake_source([{"text": "", "finish": "thinking"}, {"text": "好", "finish": "stop"},
+                                          {"text": "", "finish": "thinking"}])})
+    reply = a.chat([Message(USER, "hi")], max_tokens=2048)
+    assert reply.finish == "thinking" and reply.text == ""
+    assert len(reply.warnings) == 1 and "max_tokens 2048" in reply.warnings[0] and THINK_HINT in reply.warnings[0]
+    ok = a.chat([Message(USER, "hi")])
+    assert ok.text == "好" and ok.warnings == []                             # 有回字＝不加提醒
+    problem = a.probe()
+    assert problem and "接得通" in problem and "4096" in problem
+    assert "網址" not in problem and "格式看不懂" not in problem
+    assert a.probe_kind == "bad_response"                                    # 種類不變（排隊重試照舊判斷）
+
+
 def test_source_unavailable_says_why():
     needs_06()
     with pytest.raises(LLMError) as e:
