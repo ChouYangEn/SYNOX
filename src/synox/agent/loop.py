@@ -570,6 +570,10 @@ class AgentLoop:
     def _lane_said(text: str, images=None, files=None) -> str:
         """排隊那一張票記的那一句（被叫停一起取消時列出來、記進記憶）：打的字；沒打字＝附件／圖片的替身。"""
         said = (text or "").strip()
+        if said.startswith("__MEDIA__:"):                  # Telegram 的附件標記：列出來時寫成人話
+            from isdtelekit.telegram.updates import parse_media
+            found = parse_media(said) or ("", "", "")
+            return f"（附件：{found[2]}）" if found[2] else ("（圖片）" if found[0] == "photo" else "（附件）")
         if said and not said.startswith("（使用者只傳了附件"):
             return said
         if files or images is not None:
