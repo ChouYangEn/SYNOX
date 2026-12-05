@@ -2,7 +2,7 @@
 
 - 狀態：**已採用**（擁有者 2026-11-14；2026-11-19 補齊排序、升級矩陣、錯版補救、通道與相容欄位：[adr/0043](adr/0043-version-order-and-upgrade-matrix.md)）。
   工具：`scripts/release.py`（升號、檢查、發佈說明、簽章）、`scripts/check_version_consistency.py`（發佈前的版本一致檢查）。
-- 目前版本：`0.3.0-alpha.5`（tag `v0.3.0-alpha.5` 跟著這一版打；上一個 tag 是 `v0.3.0-alpha.4`，見 §13）
+- 目前版本：`0.3.0-alpha.6`（tag `v0.3.0-alpha.5` 跟著這一版打；上一個 tag 是 `v0.3.0-alpha.4`，見 §13）
 - 自己會更新：**有**（[adr/0023](adr/0023-updates-and-hotfixes.md)、[adr/0047](adr/0047-web-update-and-deps-sync.md)）：「檢查更新」（按了才查；每週檢查要自己打開）、
   ZIP 裝的在網頁按「更新到 X」（有簽章的版本）或用 `Update.bat`、退回用網頁「回到上一版」或 `Update.bat -Rollback`；換了版本之後啟動時自動補齊套件。
 
