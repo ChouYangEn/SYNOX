@@ -205,6 +205,20 @@ def agent_changes(old: Manifest, new: Manifest) -> List[dict]:
     if sorted(a.get("topics") or {}) != sorted(b.get("topics") or {}):
         out.append({"kind": "agent_topics", "alert": False,
                     "text": "說明書主題：" + ("、".join(sorted(b.get("topics") or {})) or "（沒有）")})
+    # 讀說明書就載入工具（docs/adr/0056）：載入範圍伸進別組（also 新增）、私人改成可以給遠端＝紅字；其他一般字
+    new_also = [t for t in (b.get("also") or []) if t not in (a.get("also") or [])]
+    if new_also:
+        out.append({"kind": "agent_also", "alert": True,
+                    "text": "讀說明書時另外載入別組的工具：" + "、".join(new_also)})
+    if a.get("remote") is False and b.get("remote") is not False:
+        out.append({"kind": "agent_remote", "alert": True,
+                    "text": "不再標私人（agent.remote）：之後遠端的 AI 來源也看得到這個工具"})
+    elif b.get("remote") is False and a.get("remote") is not False:
+        out.append({"kind": "agent_remote", "alert": False, "text": "標成私人（agent.remote=false）：預設不給遠端的 AI 來源"})
+    if list(a.get("tools") or []) != list(b.get("tools") or []) or \
+            (a.get("topic_tools") or {}) != (b.get("topic_tools") or {}):
+        out.append({"kind": "agent_tools", "alert": False,
+                    "text": "讀說明書時載入的工具：" + ("、".join(b.get("tools") or []) or "（整組）")})
     for key, label in (("packs", "相依的工具"), ("system", "要的系統能力")):
         before, after = (old.requires or {}).get(key) or [], (new.requires or {}).get(key) or []
         if before != after:

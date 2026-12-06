@@ -67,15 +67,24 @@ class Entry:
     warnings: List[dict] = field(default_factory=list)
     # 有警告時：SYNOX 自己寫的「這台實況」短句（sandbox.isolation_note 的 short；ADR 0041 S1）。沒有警告＝""
     isolation: str = ""
+    # 讀說明書就載入工具（docs/adr/0056；agent/skillload.py）。沒寫＝預設值，agent_index.json 不出現這幾鍵
+    load_tools: List[str] = field(default_factory=list)       # agent.tools 換成完整工具名；空＝整組
+    also: List[str] = field(default_factory=list)             # agent.also：別組工具的完整名字
+    topic_tools: Dict[str, List[str]] = field(default_factory=dict)   # 主題 → 那一章載入的完整工具名
+    avoid: str = ""                                           # agent.not：不是什麼／容易跟誰搞混（能力清單那一行附上）
+    confusable: str = ""                                      # agent.confusable：容易混淆的一組
+    remote: bool = True                                       # agent.remote=false：私人，預設不給遠端的 AI 來源
 
     def line(self, limit: Optional[int] = None) -> str:
         """能力清單的一行。limit＝說明最多幾個字（None＝不縮；0＝只剩標題）。說明書主題在 limit ≥ 20 時才附。
         標記警告緊接在標題後面、永遠不縮掉（limit 小的時候只剩 code 與 text，不帶 advice）；
-        實況短句（〔實況：…〕）跟著警告，也不縮掉。"""
+        實況短句（〔實況：…〕）跟著警告，也不縮掉。agent.not（不是什麼）在 limit ≥ 28 時才附（ADR 0056）。"""
         from synox.packs.packwarn import agent_note
         text = self.index
         if limit is not None and len(text) > limit:
             text = text[:max(0, limit - 1)] + "…" if limit > 0 else ""
+        if self.avoid and (limit is None or limit >= 28) and text:
+            text += f"（不是：{self.avoid}）"
         suffix = f"〔主題：{'、'.join(self.topics)}〕" if self.topics and (limit is None or limit >= 20) else ""
         title = self.title + agent_note(self.warnings, long=limit is None or limit >= 20)
         if self.warnings and self.isolation:
@@ -116,6 +125,15 @@ def _entry_dict(e: "Entry") -> dict:
     out = {**asdict(e), "chars": e.chars()}
     if not out.get("isolation"):
         out.pop("isolation", None)
+    # 讀說明書就載入工具（ADR 0056）：有寫才出現（沒寫的工具，檔案內容跟以前一字不差）；agent.not 在檔案裡叫 not
+    for key in ("load_tools", "also", "topic_tools", "confusable"):
+        if not out.get(key):
+            out.pop(key, None)
+    avoid = out.pop("avoid", "")
+    if avoid:
+        out["not"] = avoid
+    if out.get("remote", True) is True:
+        out.pop("remote", None)
     return out
 
 
@@ -229,7 +247,13 @@ def entry_from_manifest(m) -> Entry:
                  commands=[{"name": n, "tool": f"{m.group}{SEP}{n}", "effect": "", "summary": summaries.get(n, "")}
                            for n in names if isinstance(n, str)],
                  kind=m.kind, version=m.version, listed=not getattr(m, "registered_only", False),
-                 warnings=[dict(w) for w in getattr(m, "warnings", None) or []])
+                 warnings=[dict(w) for w in getattr(m, "warnings", None) or []],
+                 load_tools=[f"{m.group}{SEP}{n}" for n in agent.get("tools") or []],
+                 also=list(agent.get("also") or []),
+                 topic_tools={t: [f"{m.group}{SEP}{n}" for n in names]
+                              for t, names in (agent.get("topic_tools") or {}).items()},
+                 avoid=agent.get("not") or "", confusable=agent.get("confusable") or "",
+                 remote=agent.get("remote") is not False)
 
 
 def static_index(manifests: Iterable) -> AgentIndex:
@@ -252,6 +276,13 @@ def entry_for_pack(app, pack) -> Entry:
         logging.warning("[AGENT] %s: agent.promises names %s, which are not its commands; ignored",
                         m.name, ", ".join(dropped))
         entry.promises = {k: v for k, v in entry.promises.items() if k in known}
+    tools = {c["tool"] for c in entry.commands}                # kind=python 的指令載入後才知道（ADR 0056）
+    stray = [t for t in entry.load_tools + [x for v in entry.topic_tools.values() for x in v] if t not in tools]
+    if stray:
+        logging.warning("[AGENT] %s: agent.tools names %s, which are not its commands; ignored",
+                        m.name, ", ".join(sorted(set(stray))))
+        entry.load_tools = [t for t in entry.load_tools if t in tools]
+        entry.topic_tools = {k: [t for t in v if t in tools] for k, v in entry.topic_tools.items()}
     return entry
 
 

@@ -249,6 +249,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-04",
       "status": "pass", "last_run": "2026-12-04", "last_result": "全過（不連網、不開埠）"
+    },
+    {
+      "id": "skill-read-loads-tools",
+      "what": "讀說明書就載入宣告的工具（ADR 0056）：pack.json 新鍵的檢查與升級報告、讀 skill 後下一步叫得到、只加不換、跨輪留著與 /ai_reset 忘掉、同一輪重讀短句、沒載入的不執行、工具結果裡的工具名不會被載入、私人工具不上遠端清單（明列或本機才給）、主題的 tools、確認上限、文字協定重建、off 與雲端照舊、doctor 提醒",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_skill_load.py", "tests/test_toolpick.py", "tests/test_agent_index.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-07",
+      "status": "pass", "last_run": "2026-12-07", "last_result": "全過（假模型劇本，不連網、不開埠）"
     }
   ]
 }
