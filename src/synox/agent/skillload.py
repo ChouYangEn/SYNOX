@@ -400,16 +400,18 @@ def problems(entries: Sequence) -> List[str]:
     """宣告的問題：載入的工具不存在、also 指到沒有的工具、整組超過一次能載入的量又沒寫 agent.tools／主題、
     confusable 只有自己一個、私人工具的 also 伸進別組。不寫進 AI 的字，只給人看。"""
     all_tools = {c["tool"] for e in entries for c in e.commands}
+    # 只看 pack.json 的時候（doctor），kind=python 的指令寫在程式裡、還不知道：那幾組不檢查，免得誤報
+    unknown = {e.group for e in entries if getattr(e, "kind", "") == "python" and not e.commands}
     labels: Dict[str, List[str]] = {}
     out: List[str] = []
     for e in entries:
         mine = {c["tool"] for c in e.commands}
         for t in list(getattr(e, "load_tools", []) or []) + [x for v in (getattr(e, "topic_tools", {}) or {}).values()
                                                             for x in v]:
-            if t not in mine:
+            if t not in mine and e.group not in unknown:
                 out.append(f"{e.name}：agent.tools 的 {t} 不是它的指令")
         for t in getattr(e, "also", []) or []:
-            if t not in all_tools:
+            if t not in all_tools and t.split(SEP, 1)[0] not in unknown:
                 out.append(f"{e.name}：agent.also 的 {t} 找不到（沒裝那個工具，或名字寫錯）")
         if len(mine) > PER_LOAD_TOOLS and not getattr(e, "load_tools", None):
             out.append(f"{e.name}：有 {len(mine)} 個指令，一次只能載入 {PER_LOAD_TOOLS} 個；"

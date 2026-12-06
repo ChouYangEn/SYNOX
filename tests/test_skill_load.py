@@ -340,6 +340,16 @@ def test_text_protocol_rebuilds_the_tool_section(make_bot, owner):
     assert "money__add" not in calls[0][0][0].content and "money__add" in calls[1][0][0].content
 
 
+def test_doctor_lists_declaration_problems_and_private_packs(tmp_path):
+    from synox import doctor
+    (dirs,) = _packs(tmp_path, {"notes": {"agent": {"remote": False, "also": ["zz__nope"], "confusable": "solo"}}})
+    manifests = [manifest_mod.read(os.path.join(dirs, n)) for n in ("money", "notes")]
+    lines, bad = doctor.agent_lines(None, manifests)
+    text = "\n".join(lines)
+    assert "zz__nope" in text and "「solo」" in text and "agent.remote_skills" in text and "notes" in text
+    assert bad == 0                                                       # 只提醒，不算問題數
+
+
 def test_off_and_cloud_behave_as_before(make_bot, owner):
     off = make_bot(["好"], llm=SMALL, raw={"agent": {"skill_load": "off"}})
     off.talk(owner, "嗨")
