@@ -160,3 +160,5 @@ ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選�
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
 ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
 ADR 0050 再多 `status_card`、`status_card_end` 兩個鍵（同樣只加不改、不升版；狀態卡與送出匣只在記憶體）。網頁對話紀錄（`D/web_chats/`）的「拿掉」（`hidden`）是直接刪掉那一則＋只在記憶體的 tombstone，**檔案格式不變**。
+ADR 0056 再多 `skill_load`、`remote_skills` 兩個鍵（同樣只加不改、不升版；讀說明書載入過的工具只在記憶體）。`data/agent_index.json` 的項目
+只在工具寫了新的 `agent` 鍵時才多 `load_tools`、`also`、`topic_tools`、`not`、`confusable`、`remote`（沒寫的工具檔案一字不差；這個檔每次載入重寫、給健康檢查與網頁看）。
