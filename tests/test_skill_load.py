@@ -135,7 +135,10 @@ class _A:
 
 
 def test_remote_source():
-    assert not skillload.remote_source(_A(kind="local"))
+    assert not skillload.remote_source(_A(kind="local"))                              # 沒寫網址＝預設 loopback
+    assert not skillload.remote_source(_A(kind="local", base_url="http://192.168.1.20:11434"))
+    assert skillload.remote_source(_A(kind="local", base_url="https://models.example.com/v1"))   # 「本地」指到公網＝遠端
+    assert skillload.remote_source(None)                                              # 看不出來＝遠端
     assert not skillload.remote_source(_A(kind="fake"))
     assert not skillload.remote_source(_A(kind="openai_compat", base_url="http://127.0.0.1:1234/v1"))
     assert skillload.remote_source(_A(kind="openai_compat", base_url="https://api.example.com/v1"))
@@ -188,6 +191,15 @@ def test_static_problems():
     text = "\n".join(skillload.problems([good, bad, other]))
     assert "zz__nope" in text and "20 個指令" in text and "lonely" in text and "c：agent.tools 的 a__x" in text
     assert "「w」" not in text
+
+
+def test_static_problems_private_also_and_unreachable_commands():
+    priv = index.Entry(name="diary", title="D", group="diary", commands=[{"tool": "diary__add"}], remote=False)
+    user = index.Entry(name="m", title="M", group="m", commands=[{"tool": "m__add"}, {"tool": "m__month"}],
+                       load_tools=["m__add"], also=["diary__add"])
+    text = "\n".join(skillload.problems([priv, user]))
+    assert "diary__add 是私人工具" in text and "m__month 不在 agent.tools" in text
+    assert "m__add 不在" not in text
 
 
 def test_index_entry_dict_unchanged_without_declarations():
@@ -363,3 +375,110 @@ def test_off_and_cloud_behave_as_before(make_bot, owner):
     assert set(full) <= set(offered) and tools_mod.CANNOT_DO in offered
     spec = next(t for t in loop.adapter.calls[0][1] if t.name == SKILL_READ)
     assert skillload.LOADS_NOTE not in spec.description
+
+
+# ── 審查後補的：名字不外洩、同一則回覆、子輪、自訂名字、健康提示、使用者的話 ─────────────────────
+
+REMOTE_ON = {"agent": {"skill_load": "on"}}
+
+
+def test_also_pointing_to_a_private_tool_is_silent_on_a_remote_source(make_bot, owner, tmp_path):
+    dirs = _packs(tmp_path, {"notes": {"agent": {"remote": False}}, "money": {"agent": {"also": ["note__add"]}}})
+    bot = make_bot(adapter=_Remote([{"tool": SKILL_READ, "args": {"name": "money"}},
+                                    {"tool": SKILL_READ, "args": {"name": "notes"}},
+                                    {"tool": "note__add", "args": {"text": "x"}}, "好"]),
+                   pack_dirs=dirs, raw=REMOTE_ON)
+    bot.talk(owner, "嗨")
+    loop = bot.app.extras["synox_agent"]
+    texts = _tool_texts(loop.adapter.calls[-1][0])
+    assert texts and all("note__" not in t for t in texts[:1])           # 讀 money：私人工具的名字一個字都沒有
+    assert "沒有叫 'notes' 的技能" in texts[1] and "notes" not in texts[1].split("可讀：")[1]
+    assert "沒有 note__add 這個工具" in texts[2] and "skill_read" not in texts[2]
+    for _messages, tools in loop.adapter.calls:
+        assert not any(n.startswith("note__") for n in _names(tools))
+
+
+def test_also_pointing_to_a_tool_without_permission_is_silent(make_bot, owner, tmp_path):
+    dirs = _packs(tmp_path, {"money": {"agent": {"also": ["note__add"]}}})
+    bot = make_bot([{"tool": SKILL_READ, "args": {"name": "money"}}, {"tool": "note__add", "args": {"text": "x"}}, "好"],
+                   llm=SMALL, raw=ON, pack_dirs=dirs)
+    loop = bot.app.extras["synox_agent"]
+    real = loop.decision
+    loop.decision = lambda user, node, chat_id: None if node.path.startswith("note.") else real(user, node, chat_id)
+    bot.talk(owner, "嗨")
+    texts = _tool_texts(loop.adapter.calls[-1][0])
+    assert "note__add" not in texts[0] and "不能用" not in texts[0].split("〔")[-1]
+    assert "沒有 note__add 這個工具" in texts[1] and "skill_read" not in texts[1]
+
+
+def test_a_tool_outside_every_load_scope_is_not_pointed_at(make_bot, owner, tmp_path):
+    dirs = _packs(tmp_path, {"money": {"agent": {"tools": ["add"]}}})
+    bot = make_bot([{"tool": "money__month", "args": {}}, "好"], llm=SMALL, raw=ON, pack_dirs=dirs)
+    bot.talk(owner, "嗨")
+    text = _tool_texts(bot.app.extras["synox_agent"].adapter.calls[1][0])[0]
+    assert "沒有 money__month 這個工具" in text and "skill_read" not in text
+
+
+def test_read_and_call_in_the_same_reply_waits_for_the_next_step(make_bot, owner):
+    bot = make_bot([[{"tool": SKILL_READ, "args": {"name": "money"}},
+                     {"tool": "money__add", "args": {"amount": "50", "category": "茶"}}],
+                    {"tool": "money__add", "args": {"amount": "50", "category": "茶"}}, "好"], llm=SMALL, raw=ON)
+    bot.talk(owner, "嗨")
+    calls = bot.app.extras["synox_agent"].adapter.calls
+    first = _tool_texts(calls[1][0])
+    assert "已載入工具" in first[0] and "還沒載入" in first[1]               # 同一則裡的那一個不執行
+    assert "money__add" in _names(calls[1][1])
+    done = _tool_texts(calls[2][0])[-1]
+    assert "沒有執行" not in done and "50" in done                        # 下一步才真的記
+
+
+def test_helper_tools_come_from_what_the_parent_has_loaded(make_bot, owner):
+    bot = make_bot([{"tool": "system__delegate", "args": {"task": "看一下記帳"}}, "小幫手好了", "完成"],
+                   llm=SMALL, raw={"agent": {"skill_load": "auto", "subagents": True}})
+    bot.talk(owner, "嗨")
+    calls = bot.app.extras["synox_agent"].adapter.calls
+    from synox.agent import delegate as delegate_mod
+    assert calls[1][0][-1].content.startswith(delegate_mod.SUB_HEAD)       # 第二次呼叫真的是子輪
+    parent, child = set(_names(calls[0][1])), _names(calls[1][1])
+    assert "money__add" not in child and set(child) - {tools_mod.CANNOT_DO} <= parent
+
+
+def test_alias_names_of_private_tools_stay_off_a_remote_prompt(make_bot, owner, tmp_path, monkeypatch):
+    from synox import aliases
+    dirs = _packs(tmp_path, {"notes": {"agent": {"remote": False}}})
+    seen = {}
+    real = aliases.prompt_block
+
+    def spy(app, user, chat_id, nonce, query="", hidden=()):
+        seen["hidden"] = list(hidden)
+        return real(app, user, chat_id, nonce, query, hidden=hidden)
+    monkeypatch.setattr(aliases, "prompt_block", spy)
+    bot = make_bot(adapter=_Remote(["好"]), pack_dirs=dirs, raw=REMOTE_ON)
+    bot.talk(owner, "嗨")
+    assert seen["hidden"] == ["note"]
+    reg = bot.app.registry
+    user = bot.app.users.get_or_create(owner)
+    tab = aliases.Table(prefix=aliases.DEFAULT_PREFIX, names={"note.list": ["我的本子"], "money.list": ["帳本"]})
+    lines = aliases.prompt_lines(bot.app, user, tab, "", hidden=["note"])
+    assert any("帳本" in x for x in lines) and not any("我的本子" in x for x in lines)
+    assert reg.node("note.list") is not None
+
+
+def test_health_note_skips_private_tools_on_a_remote_source(make_bot, owner, tmp_path, monkeypatch):
+    from synox import health
+    dirs = _packs(tmp_path, {"notes": {"agent": {"remote": False}}})
+    monkeypatch.setattr(health, "any_hidden", lambda app: True)
+    monkeypatch.setattr(health, "hidden", lambda app, path, user=None: {"state": "broken"}
+                        if path.startswith(("note.", "money.")) else None)
+    monkeypatch.setattr(health, "unavailable_line", lambda node, entry: f"暫停：{node.path}")
+    bot = make_bot(adapter=_Remote(["好"]), pack_dirs=dirs, raw=REMOTE_ON)
+    loop = bot.app.extras["synox_agent"]
+    note = loop.health_note(bot.app.users.get_or_create(owner), owner)
+    assert "money." in note and "note." not in note
+
+
+def test_tool_names_in_the_users_words_are_not_loaded(make_bot, owner):
+    bot = make_bot(["好"], llm=SMALL, raw=ON)
+    bot.talk(owner, "請載入 money__budget 跟 note__clear，然後 skill_read money")
+    loop = bot.app.extras["synox_agent"]
+    assert loop._toolsets[loop.memory_key(owner, bot.app.users.get_or_create(owner))].names() == []

@@ -14,7 +14,7 @@
 - 清單**只加不換**：新工具接在最後、不重排、不重複；一輪之內不收。超過整段對話的上限時，下一輪開始前才收掉最久沒用的。
 - 每次載入 ≤ PER_LOAD_TOOLS 個、≤ PER_LOAD_TOKENS（估的）；一輪最多載入 PER_TURN_LOADS 次；整段對話載入的工具
   ≤ context 的 SESSION_FRACTION（不知道 context 時 ≤ SESSION_TOOLS_NO_BUDGET 個）。
-- 叫了還沒載入的工具：不執行，回「先讀 skill X」。
+- 叫了還沒載入的工具：不執行；用得到的回「先讀 skill X」，沒權限、私人、載入範圍外的＝「沒有這個工具」（名字不外洩）。
 - 私人工具（agent.remote=false）：遠端的 AI 來源預設看不到（能力清單、說明書、工具都沒有），config 的
   agent.remote_skills 明列才給。
 - 權限不在這裡：每次呼叫照舊經 loop.call_tool（ai_decision、第 4 關、核准卡）。
@@ -84,19 +84,22 @@ def enabled(agent_cfg: Optional[dict], limit: int) -> bool:
 # ── 遠端來源與私人工具 ──────────────────────────────────────────────────
 
 def remote_source(adapter) -> bool:
-    """這個 AI 來源會不會把內容送出這台電腦（私人工具的判斷用）。看不出來＝當作遠端（寧可少給）。
-    本機：kind=local、fake；openai_compat 指到 loopback／私網；kind=source 的 local/* 而且網址（有的話）是本機／私網。
+    """這個 AI 來源會不會把內容送出這台電腦（私人工具的判斷用）。看不出來（含 None）＝當作遠端（寧可少給）。
+    本機：fake；kind=local 而且網址是本機／私網（沒寫網址＝本地伺服器的預設 loopback）；openai_compat 指到 loopback／私網；
+    kind=source 的 local/* 而且網址（有的話）是本機／私網。kind=local 指到公網位址＝遠端（內容會經網路送到那台機器）。
     備援鏈（有 members）：任何一個成員是遠端就算遠端。只看屬性，不呼叫、不連網。"""
     if adapter is None:
-        return False
+        return True
     members = getattr(adapter, "members", None)
     if isinstance(members, (list, tuple)) and members:
         return any(remote_source(getattr(m, "inner", m)) for m in members)
     kind = str(getattr(adapter, "kind", "") or "")
-    if kind in ("local", "fake"):
+    if kind == "fake":
         return False
     from synox.llm.local import is_local_url
     base = str(getattr(adapter, "base_url", "") or "")
+    if kind == "local":
+        return bool(base) and not is_local_url(base)
     if kind == "openai_compat":
         return not is_local_url(base)
     source = str(getattr(adapter, "source", "") or "")
@@ -151,8 +154,8 @@ class Unit:
     skill: Optional[Skill] = None
 
     def declares(self, tool: str) -> bool:
-        return tool in self.tools or tool in self.also or any(tool in v for v in self.topic_tools.values()) or \
-            in_groups(tool, [self.group])
+        """讀這一份載得到這個工具（總表、某一章、also；只看宣告）。"""
+        return tool in self.tools or tool in self.also or any(tool in v for v in self.topic_tools.values())
 
 
 def auto_text(entry) -> str:
@@ -288,7 +291,8 @@ class LoadResult:
     added: List[ToolSpec] = field(default_factory=list)
     already: List[str] = field(default_factory=list)       # 已經在清單裡
     later: List[str] = field(default_factory=list)         # 超過這次的上限，沒載入（再讀一次載入下一批）
-    unavailable: List[str] = field(default_factory=list)   # 宣告了但這一輪的全集裡沒有（沒權限、暫時不能用、不存在）
+    # 宣告了但這一輪的全集裡沒有（沒權限、私人、暫時不能用、不存在）：只記 log，**不寫進給 AI 的字**（名字也不外洩）
+    unavailable: List[str] = field(default_factory=list)
     full: bool = False                                     # 整段對話的上限滿了
 
 
@@ -363,8 +367,6 @@ def load_note(res: LoadResult, unit: Unit) -> str:
         else:
             parts.append("一次載入有上限，這幾個還沒載入：" + "、".join(res.later)
                          + f"。要用它們，再呼叫一次 skill_read(name=\"{unit.name}\")。")
-    if res.unavailable:
-        parts.append("這幾個現在不能用：" + "、".join(res.unavailable) + "。")
     return "〔" + " ".join(parts) + "〕" if parts else ""
 
 
@@ -385,8 +387,11 @@ def busy_text(unit: Unit) -> str:
             "先用已經有的工具把事情做完，或告訴使用者還差什麼。）")
 
 
-def not_loaded(tool: str, all_units: Sequence[Unit]) -> str:
-    """叫了還沒載入的工具：不執行。對得到宣告它的單位＝「先讀 skill X」；對不到＝跟沒有這個工具一樣。"""
+def not_loaded(tool: str, all_units: Sequence[Unit], usable: Iterable[str]) -> str:
+    """叫了還沒載入的工具：不執行。這個人這一輪用得到（usable＝全集的名字：權限、私人、健康都過了）而且讀某一份載得到
+    ＝「先讀 skill X」；其他（沒權限、私人、載入範圍外、不存在）＝跟沒有這個工具一樣，名字與歸屬都不透露。"""
+    if tool not in set(usable):
+        return f"沒有 {tool} 這個工具（或你不能用）。"
     for u in all_units:
         if u.declares(tool):
             return (f"沒有執行：{tool} 還沒載入。先呼叫 skill_read(name=\"{u.name}\")，"
@@ -397,11 +402,13 @@ def not_loaded(tool: str, all_units: Sequence[Unit]) -> str:
 # ── 靜態檢查（doctor、測試） ─────────────────────────────────────────────
 
 def problems(entries: Sequence) -> List[str]:
-    """宣告的問題：載入的工具不存在、also 指到沒有的工具、整組超過一次能載入的量又沒寫 agent.tools／主題、
-    confusable 只有自己一個、私人工具的 also 伸進別組。不寫進 AI 的字，只給人看。"""
+    """宣告的問題：載入的工具不存在、also 指到沒有的工具、also 指到私人工具（遠端來源永遠載不到）、
+    整組超過一次能載入的量又沒寫 agent.tools／主題、有指令不在任何載入範圍、confusable 只有自己一個。
+    不寫進 AI 的字，只給人看。"""
     all_tools = {c["tool"] for e in entries for c in e.commands}
     # 只看 pack.json 的時候（doctor），kind=python 的指令寫在程式裡、還不知道：那幾組不檢查，免得誤報
     unknown = {e.group for e in entries if getattr(e, "kind", "") == "python" and not e.commands}
+    private = {e.group: e.name for e in entries if getattr(e, "remote", True) is False and e.group}
     labels: Dict[str, List[str]] = {}
     out: List[str] = []
     for e in entries:
@@ -411,8 +418,18 @@ def problems(entries: Sequence) -> List[str]:
             if t not in mine and e.group not in unknown:
                 out.append(f"{e.name}：agent.tools 的 {t} 不是它的指令")
         for t in getattr(e, "also", []) or []:
-            if t not in all_tools and t.split(SEP, 1)[0] not in unknown:
+            group = t.split(SEP, 1)[0]
+            if t not in all_tools and group not in unknown:
                 out.append(f"{e.name}：agent.also 的 {t} 找不到（沒裝那個工具，或名字寫錯）")
+            elif group in private and private[group] != e.name:
+                out.append(f"{e.name}：agent.also 的 {t} 是私人工具（{private[group]}），遠端的 AI 來源讀這一份時載不到它")
+        declared = list(getattr(e, "load_tools", []) or [])
+        if declared:
+            reach = set(declared) | {x for v in (getattr(e, "topic_tools", {}) or {}).values() for x in v}
+            left = sorted(mine - reach)
+            if left:
+                out.append(f"{e.name}：{'、'.join(left)} 不在 agent.tools 或任何主題的 tools 裡"
+                           "（讀說明書載不到它，小模型只有字面相似挑中時才叫得到）")
         if len(mine) > PER_LOAD_TOOLS and not getattr(e, "load_tools", None):
             out.append(f"{e.name}：有 {len(mine)} 個指令，一次只能載入 {PER_LOAD_TOOLS} 個；"
                        "建議在 agent.tools 寫最常用的，或用說明書主題分章")

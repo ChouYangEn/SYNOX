@@ -1426,7 +1426,8 @@ class AgentLoop:
         """使用者自己取的指令名稱與符號（synox/aliases.py）：只給本人、只在私訊；頻道 AI（agent/room.py）換成永遠 ""。"""
         from synox import aliases
         try:
-            return aliases.prompt_block(self.app, user, chat_id, nonce, query)
+            hidden = [g for g in self.withheld().values() if g]     # 私人工具的自訂名字不給遠端來源（docs/adr/0056）
+            return aliases.prompt_block(self.app, user, chat_id, nonce, query, hidden=hidden)
         except Exception:
             logging.exception("[AGENT] alias block failed (ignored)")
             return ""
@@ -1985,6 +1986,9 @@ class AgentLoop:
         keep = self.opt("keep_text") and sub is None
         st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
+        # 這一步開始時給模型看的工具（docs/adr/0056）：同一則回覆裡先 skill_read(X) 再叫 X 的工具，後者模型其實沒看過規格，
+        # 照這份快照判斷「還沒載入」（下一步才叫得到）
+        offered_now = {t.name for t in st.tools} if st.skill is not None else set()
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
                 if sub is not None:
@@ -2025,10 +2029,12 @@ class AgentLoop:
                         result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
                     elif st.skill is not None and call.name == skills_mod.SKILL_READ:
                         result, carded, ok = self._skill_read(st, call)     # 讀說明書就載入工具（docs/adr/0056）
-                    elif st.skill is not None and call.name not in {t.name for t in st.tools}:
-                        # 還沒載入的工具不執行（模型沒看過它的參數格式）：告訴它先讀哪一份（docs/adr/0056）
+                    elif st.skill is not None and call.name not in offered_now:
+                        # 還沒載入的工具不執行（模型沒看過它的參數格式）：用得到的才告訴它先讀哪一份；
+                        # 沒權限、私人、載入範圍外的＝跟沒有這個工具一樣，名字與歸屬都不透露（docs/adr/0056）
                         self._outcome("denied")
-                        result, carded, ok = skillload_mod.not_loaded(call.name, st.skill.units), False, False
+                        result, carded, ok = skillload_mod.not_loaded(
+                            call.name, st.skill.units, [t.name for t in st.full_tools]), False, False
                     else:
                         result, carded, ok = self.call_tool(api, chat_id, user, call,
                                                             st.readable if st.readable is not None else st.skills)
@@ -2364,7 +2370,9 @@ class AgentLoop:
         if problem:
             return problem, False
         ctx.delegations += 1
-        tools, allow, held = delegate_mod.narrow(self, user, chat_id, st.full_tools, args.get("tools"))
+        # skill_load 開著（docs/adr/0056）：子輪只從父輪現在看得到的（已載入的）裡收窄，不從全集——沒載入的父輪自己也叫不到
+        parent_tools = st.tools if st.skill is not None else st.full_tools
+        tools, allow, held = delegate_mod.narrow(self, user, chat_id, parent_tools, args.get("tools"))
         remaining = ctx.limits.steps - st.step
         usage = ctx.usage or {}
         used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
