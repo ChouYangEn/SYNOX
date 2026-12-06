@@ -116,7 +116,8 @@ def test_outside_tool_still_runs_and_next_step_gets_everything(make_bot, owner):
     loop = probe.app.extras["synox_agent"]
     full = _names(loop.tools_for(probe.app.users.get_or_create(owner), owner))
     assert len([n for n in full if not toolpick.kept(n)]) > 1
-    bot = make_bot(adapter=FakeAdapter([]), llm={"kind": "fake", "max_tools": 1})
+    # 退回全集只在 agent.skill_load 關著時（開著＝沒載入的不執行，見 tests/test_skill_load.py 與 docs/adr/0056）
+    bot = make_bot(adapter=FakeAdapter([]), llm={"kind": "fake", "max_tools": 1}, raw={"agent": {"skill_load": "off"}})
     loop = bot.app.extras["synox_agent"]
     adapter = loop.adapter
     first = loop.pick_tools(loop.tools_for(bot.app.users.get_or_create(owner), owner), "嗨")

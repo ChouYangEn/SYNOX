@@ -1229,8 +1229,15 @@ def pack_version_problem(name: str, spec: str, version: Optional[str]) -> str:
 
 # ── agent 區塊（ADR 0030；agent/index.py 彙整成索引） ──────────────────
 
-AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs", "trace")
+AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs", "trace",
+              # 讀說明書就載入工具（docs/adr/0056）：載入哪些、別組的、不是什麼、容易混淆的一組、給不給遠端來源
+              "tools", "also", "not", "confusable", "remote")
 AGENT_LOADS = ("on_trigger", "on_call", "always")
+AGENT_LOAD_TOOLS_MAX = 16                # agent.tools／主題的 tools：一次載入最多幾個（跟 agent/skillload.PER_LOAD_TOOLS 一樣）
+AGENT_ALSO_MAX = 8
+AGENT_NOT_MAX = 60
+ALSO_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}__[a-z0-9][a-z0-9_]{0,63}$")
+CONFUSABLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 AGENT_TRACE = ("omit",)                  # agent.trace：這個工具的內容不寫進 AI 的追蹤檔（docs/adr/0048 §6）
 PROMISE_KINDS = ("schedule", "watch")
 AGENT_INDEX_MAX = 60
@@ -1341,15 +1348,28 @@ def parse_agent(raw: dict, folder: str, kind, cli: dict, strict: bool) -> "tuple
             if not isinstance(topics, dict) or len(topics) > AGENT_TOPICS_MAX:
                 bad.append(f"agent.skill.topics 要是 {{\"主題名\": \"檔案\"}}（最多 {AGENT_TOPICS_MAX} 個）")
             else:
+                known = declared_commands(raw, kind, cli)
                 for name, rel in topics.items():
                     if not isinstance(name, str) or not TOPIC_RE.match(name):
                         bad.append(f"agent.skill.topics 的主題名 {name!r} 只能用小寫英數字、-、_（32 字內）")
                         continue
+                    tools = None
+                    if isinstance(rel, dict):        # {"file": "skills/x.md", "tools": ["add"]}（docs/adr/0056）
+                        if sorted(set(rel) - {"file", "tools"}) or "file" not in rel:
+                            bad.append(f"agent.skill.topics.{name} 要是檔名，或 {{\"file\": \"檔案\", \"tools\": [\"指令名\"]}}")
+                            continue
+                        tools, problem = _load_tools(rel.get("tools", []), known, f"agent.skill.topics.{name}.tools")
+                        if problem:
+                            bad.append(problem)
+                            continue
+                        rel = rel["file"]
                     problem = _pack_file_problem(folder, rel, f"agent.skill.topics.{name}")
                     if problem:
                         bad.append(problem)
                     else:
                         out["topics"][name] = rel.replace("\\", "/")
+                        if tools:
+                            out.setdefault("topic_tools", {})[name] = tools
     if "provides" in value:
         provides = value["provides"]
         if not isinstance(provides, list) or len(provides) > AGENT_PROVIDES_MAX or \
@@ -1386,7 +1406,48 @@ def parse_agent(raw: dict, folder: str, kind, cli: dict, strict: bool) -> "tuple
             bad.append(f"agent.trace 只能是 {'、'.join(AGENT_TRACE)}（這個工具的結果不寫進 AI 的追蹤檔）")
         else:
             out["trace"] = value["trace"]
+    # 讀說明書就載入工具（docs/adr/0056）：跟 trace 一樣，只有寫了才有這幾個鍵（沒寫的工具 agent 區塊跟以前一模一樣）
+    if "tools" in value:
+        tools, problem = _load_tools(value["tools"], declared_commands(raw, kind, cli), "agent.tools")
+        if problem:
+            bad.append(problem)
+        else:
+            out["tools"] = tools
+    if "also" in value:
+        also = value["also"]
+        if not isinstance(also, list) or len(also) > AGENT_ALSO_MAX or \
+                not all(isinstance(a, str) and ALSO_RE.match(a) for a in also):
+            bad.append(f"agent.also 要是別組工具的完整名字清單（群組__指令，例如 notes__add；最多 {AGENT_ALSO_MAX} 個）")
+        else:
+            out["also"] = list(dict.fromkeys(also))
+    if "not" in value:
+        problem = _ai_text_problem(value["not"], "agent.not", AGENT_NOT_MAX)
+        if problem:
+            bad.append(problem)
+        else:
+            out["not"] = value["not"].strip()
+    if "confusable" in value:
+        if not isinstance(value["confusable"], str) or not CONFUSABLE_RE.match(value["confusable"]):
+            bad.append("agent.confusable 要是一組的代號（小寫英數字、-、_，32 字內），容易搞混的幾個工具寫同一個")
+        else:
+            out["confusable"] = value["confusable"]
+    if "remote" in value:
+        if not isinstance(value["remote"], bool):
+            bad.append("agent.remote 只能是 true 或 false（false＝私人／機密：預設不給遠端的 AI 來源）")
+        else:
+            out["remote"] = value["remote"]
     return out, bad
+
+
+def _load_tools(value, known: Optional[set], label: str) -> "tuple[List[str], str]":
+    """agent.tools／主題的 tools：這個工具自己的指令名（不帶群組）。kind=python（known＝None）載入後才對得到。"""
+    if not isinstance(value, list) or len(value) > AGENT_LOAD_TOOLS_MAX or \
+            not all(isinstance(n, str) and COMMAND_RE.match(n) for n in value):
+        return [], f"{label} 要是這個工具的指令名清單（不帶群組；最多 {AGENT_LOAD_TOOLS_MAX} 個）"
+    missing = [n for n in value if known is not None and n not in known]
+    if missing:
+        return [], f"{label} 的 {'、'.join(missing)} 不是這個工具宣告過的指令"
+    return list(dict.fromkeys(value)), ""
 
 
 def agent_needs_core(m: "Manifest") -> List[str]:
