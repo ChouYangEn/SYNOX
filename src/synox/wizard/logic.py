@@ -347,6 +347,10 @@ def existing_telegram_token(existing: dict, vault_opener=None, config_path: str 
         import logging
         logging.warning("[WIZARD] %s", e)
         return ""
+    except Exception as e:                                   # 保管箱打不開（例如 cryptography 壞掉）：不能讓那一頁畫不出來
+        import logging
+        logging.warning("[WIZARD] old Telegram token unreadable: %s: %s", type(e).__name__, e)
+        return ""
 
 
 def local_owner_id() -> int:

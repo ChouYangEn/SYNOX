@@ -103,6 +103,7 @@ STRINGS = {
     "note_autostart": "로그인 시 시작",
     "note_packs": ".synoxpack 더블클릭 설치",
     "note_web_later": "몇 초 후 웹 화면이 열립니다(나중에 Telegram에서 /web을 보내면 새 로그인 링크를 받을 수 있습니다)",
+    "page_error": "이 페이지에서 오류가 났습니다: {error}\n\nSYNOX의 Python 패키지가 손상되었을 가능성이 큽니다(교체가 중간에 멈춤). 이 창과 모든 SYNOX 창을 닫고 Setup.bat을 더블클릭하세요. 먼저 패키지를 확인하고 고칩니다. 그래도 안 되면 Uninstall.bat에서 \"2\"(환경 제거)를 고른 뒤 Setup.bat을 실행하세요(설정과 데이터는 유지됩니다).",
     "port_taken_ask": "이 PC에서 다른 SYNOX가 실행 중입니다({where}). 웹 포트 {port}를 사용 중이라 이 SYNOX의 웹 화면이 열리지 않고 로그인 링크도 작동하지 않습니다.\n\n그쪽을 닫고 이쪽을 열까요?",
     "port_taken_kept": "다른 SYNOX가 아직 실행 중입니다({where}): 이 SYNOX의 웹 화면이 열리지 않습니다. 그쪽을 닫은 뒤 이 폴더의 Open-SYNOX.bat을 더블클릭하세요",
     "note_web_auto": "몇 초 후 웹 화면(SYNOX 메인 화면)이 자동으로 열립니다",

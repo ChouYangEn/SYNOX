@@ -103,6 +103,7 @@ STRINGS = {
     "note_autostart": "サインイン時に起動",
     "note_packs": ".synoxpack をダブルクリックでインストール",
     "note_web_later": "数秒後に Web 画面が開きます（あとで Telegram で /web を送ると新しいログインリンクを取得できます）",
+    "page_error": "このページでエラーが起きました：{error}\n\nSYNOX の Python パッケージが壊れている可能性が高いです（入れ替えが途中で止まった）。このウィンドウとすべての SYNOX ウィンドウを閉じて、Setup.bat をダブルクリックしてください。最初にパッケージを確認・修復します。それでも直らない場合は Uninstall.bat で「2」（環境を削除）を選び、Setup.bat を実行してください（設定とデータは残ります）。",
     "port_taken_ask": "この PC で別の SYNOX が動いています（{where}）。Web のポート {port} を使っているため、こちらの Web 画面が開けず、ログインリンクも使えません。\n\nそちらを閉じて、こちらを開きますか？",
     "port_taken_kept": "別の SYNOX がまだ動いています（{where}）：こちらの Web 画面は開けません。そちらを閉じてから、このフォルダの Open-SYNOX.bat をダブルクリックしてください",
     "note_web_auto": "数秒後に Web 画面（SYNOX のメイン画面）が自動で開きます",

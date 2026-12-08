@@ -54,6 +54,7 @@ TEXT = {
     "why_pip": "pip 安裝失敗（細節在 data/logs/" + LOG_NAME + "）",
     "why_still": "裝完版本還是不對（細節在 data/logs/" + LOG_NAME + "）",
     "why_no_pip": "叫不動 pip（{e}）",
+    "why_busy": "SYNOX 正在用這個套件（Windows 上換到一半會壞掉），下次開 SYNOX 之前會先補",
     "unknown_have": "沒有裝",
 }
 
@@ -420,21 +421,33 @@ def _write_log(data_dir: str, text: str) -> None:
 
 def sync(root: str, data_dir: str, *, say: Callable[[str], None] = print, run=subprocess.run,
          have: Optional[Have] = None, requires: Optional[Requires] = None, python: Optional[str] = None,
-         prefix: Optional[str] = None, environ=None, clock=time.time, force: bool = False, pk="auto") -> dict:
+         prefix: Optional[str] = None, environ=None, clock=time.time, force: bool = False, pk="auto",
+         loaded: Optional[Callable[[str], bool]] = None) -> dict:
     """比 → （需要、而且可以的話）補 → 再比。**從不丟例外**（出錯＝回 ok False 的結果、記 log），所以 SYNOX 照常啟動。
     回傳（也存進 data/deps.json 的 last）：
       {"at", "ok", "mode", "extras", "fixed": [Item], "problems": [Item＋line], "lines": [給人看的], "how", "key"}"""
     try:
         return _sync(root, data_dir, say=say, run=run, have=have or _default_have,
                      requires=requires or _default_requires, python=python or sys.executable, prefix=prefix,
-                     environ=environ, clock=clock, force=force, pk=pk)
+                     environ=environ, clock=clock, force=force, pk=pk, loaded=loaded)
     except Exception as e:                                   # 什麼都不能讓 SYNOX 起不來
         logging.exception("[DEPS] dependency check failed")
         return {"at": clock(), "ok": False, "mode": "error", "extras": [], "fixed": [], "problems": [],
                 "lines": [f"⚠️ 檢查套件時出錯，先照常啟動（{type(e).__name__}）。"], "how": "", "key": ""}
 
 
-def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, clock, force, pk) -> dict:
+def _loaded(name: str) -> bool:
+    """這個程序已經 import 了這個套件的模組嗎（只看 sys.modules 與套件的中繼資料，不 import）。"""
+    try:
+        from importlib import metadata
+        mods = [m for m, dists in metadata.packages_distributions().items()
+                if any(canonical(d) == canonical(name) for d in dists)]
+    except Exception:
+        return False
+    return any(m in sys.modules for m in mods)
+
+
+def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, clock, force, pk, loaded=None) -> dict:
     now = clock()
     result = {"at": now, "ok": True, "mode": "", "extras": [], "fixed": [], "problems": [], "lines": [], "how": "",
               "key": ""}
@@ -465,7 +478,8 @@ def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, 
             mode, TEXT["how_manual"].format(cmd=pip_cmd))
         return _finish(data_dir, state, result, todo, {i.name: "沒有自動裝" for i in todo}, how, say, log=mode != "manual")
     last = state.get("last") if isinstance(state.get("last"), dict) else {}
-    if not force and last.get("key") == key and not last.get("ok") and isinstance(last.get("at"), (int, float)) \
+    if not force and last.get("key") == key and not last.get("ok") and not last.get("busy") \
+            and isinstance(last.get("at"), (int, float)) \
             and now - float(last["at"]) < BACKOFF:
         hours = max(1, int(round((BACKOFF - (now - float(last["at"]))) / 3600)))
         whys = {p.get("name"): p.get("reason") for p in last.get("problems") or [] if isinstance(p, dict)}
@@ -476,6 +490,13 @@ def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, 
         say(res["lines"][-1])
         return res
 
+    busy = [i for i in todo if (loaded or _loaded)(i.name)]
+    if busy:
+        # 這個程序已經載入了它（例如讀設定就載入了 cryptography）：在這裡跑 pip 會在檔案被鎖住時換到一半，
+        # 留下一半新一半舊的套件（真的發生過）。交給 Start.bat 在開 SYNOX 之前、乾淨的程序裡補（synox/envcheck.py）。
+        result["busy"] = True                                # 不是失敗：下次開之前會補，不能觸發退避
+        return _finish(data_dir, state, result, todo, {i.name: TEXT["why_busy"] for i in todo},
+                       TEXT["how"].format(cmd=cmd_hint), say, log=False)
     say(TEXT["fixing"].format(items=_items_text(todo)))
     cmd = [python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--timeout", "20",
            "--retries", "1", *args]

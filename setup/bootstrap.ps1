@@ -499,6 +499,7 @@ function Update-PackagesOnly {
     }
     Say (Tr 'installing')
     Install-Packages
+    & $VenvPy -m synox.envcheck | Out-Host                  # 同上：檔案雜湊不對的套件同版本重裝
 }
 
 try {
@@ -532,6 +533,9 @@ try {
     }
     Say (Tr 'installing')
     Install-Packages
+    # pip 只看版本號：「版本對、檔案卻一半新一半舊」它會說已經裝好。所以再比一次每個檔的雜湊，壞了就同版本重裝（src/synox/envcheck.py）
+    & $VenvPy -m synox.envcheck | Out-Host
+    if ($LASTEXITCODE -eq 3) { throw (Tr 'pip_failed') }
     # 清掉舊版留下的檔（新 ZIP 直接解在舊的上面時）、捷徑指回這一份、登記這一份（src/synox/instances.py）
     try { & $VenvPy -m synox -q install-here | Out-Host } catch { }
     # .synoxpack 檔案關聯（圖示＋點兩下＝Install-Pack.bat）：只寫 HKCU，重跑一樣；每一行印動了哪個機碼。失敗不擋安裝

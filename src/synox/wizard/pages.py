@@ -72,6 +72,7 @@ class Wizard:
         except Exception:
             pass
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.report_callback_exception = self.on_error   # 任何一頁出錯：跳出說明，不要留下一片空白、按不下去的頁面
         # 「下一步」那一列先釘在視窗最下面：內容再長也不會把它擠出畫面（擁有者回報過按鈕被藏起來）
         self.nav = ttk.Frame(root, padding=(18, 8, 18, 14))
         self.nav.pack(side="bottom", fill="x")
@@ -143,6 +144,16 @@ class Wizard:
         lbl = self.ttk.Label(parent or self.body, text=text, wraplength=self.wrap, justify=self.justify, **kw)
         lbl.pack(anchor=self.west, pady=4)
         return lbl
+
+    def on_error(self, exc_type, exc, tb):
+        """tkinter 回呼裡的例外（以前在 pythonw 底下完全看不到，頁面畫到一半就停）：記 log、跳視窗說清楚怎麼辦。"""
+        import logging
+        logging.error("[WIZARD] page failed", exc_info=(exc_type, exc, tb))
+        try:
+            from tkinter import messagebox
+            messagebox.showerror("SYNOX", t("page_error", error=f"{exc_type.__name__}: {exc}"), parent=self.root)
+        except Exception:
+            pass
 
     def later(self, fn, *args):
         """背景執行緒 → 畫面執行緒。"""

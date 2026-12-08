@@ -10,6 +10,12 @@
 - **新的 ZIP 直接解在舊的上面也不會留垃圾**：Setup.bat、Update.bat 裝好之後會刪掉舊版有、新版已經沒有的程式檔（只刪 SYNOX 自己的程式檔，
   `config.json`、`data`、`packs`、你自己放的檔都不動）；桌面捷徑、開機自動啟動、.synoxpack 的點兩下如果還指著另一份 SYNOX，改指現在這一份。
 - 重跑 Setup.bat 時，這個資料夾的 SYNOX 正開著會先關掉再換套件（精靈最後會再開）。
+- **修好「`cryptography` 壞掉、SYNOX 開不起來、安裝精靈第二步一片空白」**（`ImportError: cannot import name 'fernet'`）：
+  套件被換成一半新一半舊。原因是 SYNOX 開著的時候在自己的程序裡跑 pip 補套件，Windows 上被載入的檔案鎖住、換到一半。
+  - Start.bat、Open-SYNOX.bat、Setup.bat 在開 SYNOX 之前，用一個乾淨的程序比對每個有編譯檔的套件跟安裝紀錄（RECORD 的 SHA256），
+    壞了就用同一個版本強制重裝；補套件也移到這一步做。以前重跑 Setup.bat 修不好，因為 pip 只看版本號，會說「已經裝好」。
+  - 正在跑的 SYNOX 不再替自己已經載入的套件跑 pip，改成下次開之前補。
+  - 套件壞掉時，每個指令都印出怎麼修，不再丟一長串錯誤；安裝精靈任何一頁出錯都會跳出說明，不再留下按不下去的空白頁。
 - **Uninstall.bat 只拿掉這一份的東西**：桌面捷徑、開機自動啟動、.synoxpack 指著別的 SYNOX 資料夾時不再被刪；
   「移除環境」與「全部」另外清掉 `_previous`（舊版備份）、更新暫存、`__pycache__`、`*.egg-info`，以及使用者資料夾裡登記的這一份。
 

@@ -1523,7 +1523,26 @@ def main(argv=None) -> int:
     if args.cmd not in handlers:
         parser.print_help()
         return 1
-    return handlers[args.cmd](args)
+    try:
+        return handlers[args.cmd](args)
+    except ImportError as e:
+        if not _broken_package(e):
+            raise
+        logging.exception("[SYNOX] a package in .venv is damaged")
+        print(BROKEN_PACKAGE.format(error=f"{type(e).__name__}: {e}"))
+        return 3
+
+
+BROKEN_PACKAGE = ("❌ SYNOX 的 Python 套件壞了（{error}）。\n"
+                  "   多半是 SYNOX 開著的時候換過套件、換到一半。怎麼修：關掉所有 SYNOX 視窗 → 點兩下 Setup.bat"
+                  "（會先檢查並把壞掉的套件同版本重裝）。還不行：點兩下 Uninstall.bat 選「2 移除環境」→ 再點 Setup.bat。"
+                  "設定、資料、工具都不會動。")
+
+
+def _broken_package(e: ImportError) -> bool:
+    """這個 ImportError 是 .venv 裡的套件壞掉（不是 SYNOX 自己的程式）：錯誤裡的檔案在 site-packages。"""
+    where = str(getattr(e, "path", "") or "") + " " + str(e)
+    return "site-packages" in where
 
 
 if __name__ == "__main__":

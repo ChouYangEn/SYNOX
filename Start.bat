@@ -18,6 +18,9 @@ exit /b 0
 title SYNOX
 rem Tells SYNOX it was started here, so the web page can restart it the same way (src/synox/web/restart.py).
 set "SYNOX_LAUNCHER=start.bat"
+rem Check the packages in .venv first (a half-replaced package, e.g. cryptography, is repaired) and add the ones
+rem this version needs -- in a clean process, before SYNOX loads them (src/synox/envcheck.py).
+"%VENV_PY%" -m synox.envcheck
 "%VENV_PY%" -m synox run
 if errorlevel 1 pause
 exit /b

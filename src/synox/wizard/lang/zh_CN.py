@@ -98,6 +98,7 @@ STRINGS = {
     "note_autostart": "登录时自动启动",
     "note_packs": ".synoxpack 双击安装",
     "note_web_later": "几秒后会打开网页界面（之后在 Telegram 发送 /web 可再次获取登录链接）",
+    "page_error": "这一页出错了：{error}\n\n多半是 SYNOX 的 Python 套件坏了（换套件换到一半）。请关掉这个窗口和所有 SYNOX 窗口，再双击 Setup.bat：它会先检查并修好套件。还是不行：双击 Uninstall.bat 选“2 移除环境”，再双击 Setup.bat（设置和数据都不会动）。",
     "port_taken_ask": "这台电脑另一份 SYNOX 正在运行（{where}），占用了网页的端口 {port}。两份同时开，这一份的网页打不开、登录链接也会失效。\n\n要关掉那一份、改开这一份吗？",
     "port_taken_kept": "另一份 SYNOX 还开着（{where}）：这一份的网页会打不开。先关掉那一份，再双击这个文件夹的 Open-SYNOX.bat",
     "note_web_auto": "几秒后会自动打开网页界面（SYNOX 的主界面）",

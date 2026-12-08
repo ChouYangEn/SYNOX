@@ -103,6 +103,7 @@ STRINGS = {
     "note_autostart": "Start at sign-in",
     "note_packs": ".synoxpack double-click install",
     "note_web_later": "The web interface opens in a few seconds (send /web in Telegram later for a new login link)",
+    "page_error": "This page failed: {error}\n\nMost likely SYNOX's Python packages are damaged (a package was replaced halfway). Close this window and every SYNOX window, then double-click Setup.bat: it checks and repairs the packages first. Still broken: run Uninstall.bat, choose \"2\" (remove environment), then Setup.bat (settings and data are kept).",
     "port_taken_ask": "Another copy of SYNOX is running on this PC ({where}) and holds the web port {port}. With both open, this copy's web page cannot start and its login links will not work.\n\nClose that copy and open this one instead?",
     "port_taken_kept": "Another copy of SYNOX is still running ({where}): this copy's web page cannot start. Close that copy, then double-click Open-SYNOX.bat in this folder",
     "note_web_auto": "The web interface (SYNOX's main screen) opens automatically in a few seconds",

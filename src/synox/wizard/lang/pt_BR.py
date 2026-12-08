@@ -103,6 +103,7 @@ STRINGS = {
     "note_autostart": "Iniciar ao entrar",
     "note_packs": "Instalação de .synoxpack com clique duplo",
     "note_web_later": "A interface web abre em alguns segundos (envie /web no Telegram depois para um novo link de login)",
+    "page_error": "Esta página falhou: {error}\n\nProvavelmente os pacotes Python do SYNOX estão danificados (um pacote foi trocado pela metade). Feche esta janela e todas as do SYNOX e clique duas vezes em Setup.bat: ele verifica e repara os pacotes primeiro. Se continuar: Uninstall.bat, escolha \"2\" (remover ambiente) e depois Setup.bat (configurações e dados são mantidos).",
     "port_taken_ask": "Outra cópia do SYNOX está rodando neste PC ({where}) e ocupa a porta web {port}. Com as duas abertas, a página web desta cópia não abre e os links de login dela não funcionam.\n\nFechar a outra cópia e abrir esta?",
     "port_taken_kept": "Outra cópia do SYNOX ainda está aberta ({where}): a página web desta cópia não pode abrir. Feche a outra cópia e clique duas vezes em Open-SYNOX.bat nesta pasta",
     "note_web_auto": "A interface web (a tela principal do SYNOX) abre automaticamente em alguns segundos",

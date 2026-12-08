@@ -59,6 +59,19 @@ Setup.bat 裝好套件之後、Update.bat（含交棒）換好檔之後叫。失
 - `env`／`all` 另外刪：`_previous\`（Update.bat 留的舊版）、`data\update\`（更新暫存）、每個 `__pycache__\`（`data\` 裡的不動）、
   `src\*.egg-info`、`build\`；並從 `installs.json` 拿掉這一份（空了就整個檔刪掉）。
 
+### 5. 套件壞成一半新一半舊：開之前檢查、同版本重裝（`synox/envcheck.py`）
+
+- 真的發生過：`cryptography` 的 Python 檔是新版、`_rust.pyd` 是舊版 → `ImportError: cannot import name 'fernet'`，所有指令都開不起來，
+  精靈第二步讀保管箱時出錯、整頁空白。原因：`synox run` 的 `_deps_at_start` 在**已經載入 cryptography 的程序**裡跑 pip
+  （註解說「還沒 import」並不對：讀設定就載入了），Windows 上被載入的 .pyd 被鎖住，pip 換到一半。
+- `python -m synox.envcheck`（Start.bat、Open-SYNOX.bat 在開 SYNOX 之前；Setup.bat、`bootstrap.ps1 -Update` 裝完套件之後）：
+  乾淨的程序、不 import 被檢查的套件；有編譯檔的套件逐檔比 RECORD 的 SHA256（自己讀 RECORD：新版 Python 的 `dist.files` 會略過不存在的檔；
+  site-packages 外的啟動檔不看，安裝時會改寫），壞了就 `pip install --force-reinstall --no-deps <套件>==<版本>`（有 wheelhouse 就離線），
+  再比一次；接著跑 `deps.sync`。修不好＝說明「Uninstall.bat 移除環境 → Setup.bat」、結束碼 3。
+  實測（Linux 真的 venv）：把 `_rust.abi3.so` 換成別的內容 → 一般 `pip install cryptography` 只說 already satisfied、import 照樣當掉；envcheck 修好。
+- `deps.sync`：要補的套件在這個程序的 `sys.modules` 裡（`packages_distributions` 對應）＝不跑 pip，記成 `busy`（不算失敗、不觸發 6 小時退避），交給下次開之前補。
+- `synox` 指令碰到 site-packages 裡的 ImportError：印怎麼修、結束碼 3；精靈 `report_callback_exception` 跳視窗說明；`existing_telegram_token` 保管箱打不開＝當作沒填。
+
 ### 新的持久化資料（ADR 0044）
 
 | 檔 | 版本 | 說明 |

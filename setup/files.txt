@@ -84,6 +84,7 @@ docs/adr/0052-subagent-delegation.md
 docs/adr/0053-deferred-ai-work.md
 docs/adr/0054-agent-loop-a-pack.md
 docs/adr/0055-context-window-auto.md
+docs/adr/0056-one-synox-per-computer.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -315,6 +316,7 @@ src/synox/discord/pairing.py
 src/synox/discord/rest.py
 src/synox/discord/scope.py
 src/synox/doctor.py
+src/synox/envcheck.py
 src/synox/evals/__init__.py
 src/synox/evals/cases.py
 src/synox/evals/checks.py

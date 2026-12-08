@@ -103,6 +103,7 @@ STRINGS = {
     "note_autostart": "Start bei Anmeldung",
     "note_packs": ".synoxpack-Installation per Doppelklick",
     "note_web_later": "Die Weboberfläche öffnet sich in wenigen Sekunden (sende später /web in Telegram für einen neuen Anmeldelink)",
+    "page_error": "Diese Seite ist fehlgeschlagen: {error}\n\nWahrscheinlich sind die Python-Pakete von SYNOX beschädigt (ein Paket wurde nur halb ersetzt). Schließen Sie dieses und alle SYNOX-Fenster und doppelklicken Sie Setup.bat: Es prüft und repariert zuerst die Pakete. Klappt es immer noch nicht: Uninstall.bat, \"2\" (Umgebung entfernen), dann Setup.bat (Einstellungen und Daten bleiben).",
     "port_taken_ask": "Auf diesem PC läuft eine andere SYNOX-Kopie ({where}) und belegt den Web-Port {port}. Solange beide offen sind, startet die Webseite dieser Kopie nicht und ihre Anmeldelinks funktionieren nicht.\n\nDie andere Kopie schließen und diese öffnen?",
     "port_taken_kept": "Eine andere SYNOX-Kopie läuft noch ({where}): Die Webseite dieser Kopie kann nicht starten. Schließen Sie die andere Kopie und doppelklicken Sie dann Open-SYNOX.bat in diesem Ordner",
     "note_web_auto": "Die Weboberfläche (der Hauptbildschirm von SYNOX) öffnet sich in wenigen Sekunden automatisch",

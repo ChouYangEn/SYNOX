@@ -10,6 +10,12 @@ set "PYTHONIOENCODING=utf-8"
 set "PYTHONUTF8=1"
 if not exist "%VENV_PY%" goto notinstalled
 if not exist "%~dp0config.json" goto notinstalled
+rem Packages first (src/synox/envcheck.py): a damaged package is repaired here instead of crashing below.
+"%VENV_PY%" -m synox.envcheck
+if errorlevel 3 (
+  pause
+  exit /b 1
+)
 "%VENV_PY%" -m synox web-login
 if errorlevel 1 pause
 exit /b
