@@ -87,6 +87,35 @@ def test_fit_text_protocol_results():
     assert context.is_result(first) and out.omitted_results >= 1
 
 
+def test_fit_turn_room_keeps_this_turns_results_when_the_fixed_part_is_over():
+    """docs/adr/0058：系統提示＋這一輪的話就超過預算時，把這一輪的結果砍光也到不了預算——有保底就不砍。"""
+    msgs = _conversation(n_turns=3, results=3, result_chars=100)
+    start = 7
+    fixed = context.total_tokens([msgs[0]] + [m for m in msgs[start:] if m.role != TOOL])
+    results = context.total_tokens([m for m in msgs if m.role == TOOL])
+    limit = fixed - 50                                                    # 光是固定的部分就放不下
+    old = context.fit(msgs, limit, start=start)                           # 沒有保底（以前）：全部省略、最後一則照截
+    assert old.omitted_results == 2 and old.over and old.fixed == fixed and old.room == 0
+    out = context.fit(msgs, limit, start=start, turn_room=results + 10)
+    assert out.dropped_turns == 3 and out.omitted_results == 0 and out.cut_chars == 0     # 舊對話照丟，結果都留著
+    assert [m.content for m in out.messages if m.role == TOOL] == [m.content for m in msgs if m.role == TOOL]
+    assert out.over and out.fixed == fixed and out.room == results + 10   # 仍然算超過：照樣告訴使用者
+    assert "fixed=" in out.log_text() and "room=" in out.log_text()
+
+
+def test_fit_turn_room_is_a_floor_not_a_licence():
+    msgs = _conversation(n_turns=0, results=3, result_chars=800)
+    fixed = context.total_tokens([m for m in msgs if m.role != TOOL])
+    out = context.fit(msgs, fixed - 50, start=1, turn_room=600)           # 結果比保底大：最舊的先省略、最新的截到放得下
+    tools = [m for m in out.messages if m.role == TOOL]
+    assert [t.content for t in tools[:-1]] == [context.OMITTED, context.OMITTED] and out.cut_chars > 0
+    assert tools[-1].content.startswith("結果2：") and "已經執行過" in context.OMITTED
+    assert context.total_tokens(out.messages) <= fixed + 600 + 60        # 兩則省略的那一行各算一點
+    roomy = context.fit(msgs, context.total_tokens(msgs) - 400, start=1, turn_room=600)
+    plain = context.fit(msgs, context.total_tokens(msgs) - 400, start=1)
+    assert [m.content for m in roomy.messages] == [m.content for m in plain.messages]    # 預算到得了：保底不改任何事
+
+
 def test_note_text():
     assert context.note_text(limit=8192) == ""
     text = context.note_text(limit=8192, dropped_turns=2, omitted_results=1, capped=["note__list", "note__list"])

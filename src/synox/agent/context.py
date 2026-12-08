@@ -3,14 +3,18 @@ Context 預算（docs/adr/0015、0016；研究交接書規格 6，卡片 E1、E2
 的順序分級截斷——**不讓伺服器靜默地從最前面（系統提示）截掉**。
 
     estimate(text)                    粗估 token：CJK 字 1、其他每 4 字 1，再 ×1.15（留 15% 餘裕；不精確沒關係）
-    fit(messages, limit, reserve=, start=, soul=) -> Fit
+    fit(messages, limit, reserve=, start=, soul=, turn_room=) -> Fit
         limit＝llm.context_size（0＝不裁，原樣回）；reserve＝回覆上限＋工具規格的估算。順序：
         (1) 丟最舊的歷史（對話記憶的「使用者／AI」一對一對丟）
-        (2) 這一輪除了最後一則以外的工具結果，內容換成「（省略）」
+        (2) 這一輪除了最後一則以外的工具結果，內容換成 OMITTED（一行：較早的結果省略了、這個呼叫已經執行過）
         (3) 截最後一則工具結果（保頭 2/3、尾 1/3）
         (4) 還超過：拿掉系統提示裡的 soul.md 區塊（擁有者偏好；最後才動）
         系統提示的其他部分與這一輪使用者說的話永遠不裁；都做完還超過＝Fit.over（照送，並告訴使用者）。
         **不改傳進來的 list 與 Message**（回新的 list；對話紀錄 append-only，E5）。
+        turn_room（docs/adr/0058）：這一輪的工具結果**保底**有這麼多 tokens——(2)(3) 的目標是
+        max(預算, 這一輪砍不掉的部分 + turn_room)。系統提示＋工具規格＋回覆上限本身就超過預算時（小 context 的本地模型），
+        以前每一步都把這一輪的結果全部省略、最新一則截到 200 字，仍然超過——白白丟掉 AI 剛查到的東西，AI 看不到結果就再查一次。
+        0＝沒有保底（以前的行為）。Fit.fixed＝砍不掉的部分（系統提示＋這一輪的話＋這一輪 AI 的工具呼叫）。
     cap_result(text, limit_chars)     工具結果超過上限：保頭 2/3、尾 1/3，中間一行「（省略 N 字…）」
 
 誰開：`llm.context_size` 有設（> 0）才有預算；沒設＝不裁（保持以前的行為）。工具結果上限 `llm.tool_result_chars`
@@ -31,7 +35,7 @@ from synox.llm.base import TOOL, USER, Message
 
 SAFETY = 1.15
 MESSAGE_OVERHEAD = 4                   # 每則訊息的角色、模板標記（粗估）
-OMITTED = "（省略）"
+OMITTED = "（較早的工具結果，為了省空間省略了；這個呼叫已經執行過）"
 SOUL_OMITTED = "（使用者偏好 soul.md 這一輪太長、省略了）"
 CAP_NOTE = "（省略 {n} 字；工具的完整輸出已直接給使用者的部分不受影響）"
 DEFAULT_RESULT_CHARS = 3000
@@ -90,6 +94,8 @@ class Fit:
     cut_chars: int = 0
     soul_dropped: bool = False
     over: bool = False
+    fixed: int = 0                     # 砍不掉的部分（系統提示＋這一輪的話＋這一輪 AI 的工具呼叫；不含工具規格與回覆上限）
+    room: int = 0                      # 這一輪工具結果的保底（turn_room；docs/adr/0058）
 
     @property
     def changed(self) -> bool:
@@ -98,7 +104,7 @@ class Fit:
     def log_text(self) -> str:
         return (f"limit={self.limit} budget={self.budget} before={self.before} after={self.after} "
                 f"dropped_turns={self.dropped_turns} omitted_results={self.omitted_results} cut_chars={self.cut_chars} "
-                f"soul_dropped={self.soul_dropped} over={self.over}")
+                f"soul_dropped={self.soul_dropped} over={self.over} fixed={self.fixed} room={self.room}")
 
 
 def _omit(m: Message) -> Message:
@@ -109,19 +115,22 @@ def _omit(m: Message) -> Message:
 
 
 def fit(messages: Sequence[Message], limit: int, *, reserve: int = 0, start: Optional[int] = None,
-        soul: str = "") -> Fit:
-    """messages[0] 是系統提示、messages[start] 是這一輪使用者說的話（沒給＝最後一則不是工具結果的 user）。"""
+        soul: str = "", turn_room: int = 0) -> Fit:
+    """messages[0] 是系統提示、messages[start] 是這一輪使用者說的話（沒給＝最後一則不是工具結果的 user）。
+    turn_room：這一輪工具結果的保底 tokens（docs/adr/0058；0＝沒有）。"""
     msgs = list(messages)
     out = Fit(messages=msgs, limit=int(limit or 0))
     if out.limit <= 0 or not msgs:
         return out
     out.budget = max(0, out.limit - max(0, int(reserve or 0)))
     out.before = out.after = total_tokens(msgs)
-    if out.before <= out.budget:
-        return out
+    out.room = max(0, int(turn_room or 0))
     if start is None:
         start = max((i for i, m in enumerate(msgs) if m.role == USER and not is_result(m)), default=len(msgs) - 1)
     start = max(1, min(int(start), len(msgs) - 1))
+    out.fixed = message_tokens(msgs[0]) + sum(message_tokens(m) for m in msgs[start:] if not is_result(m))
+    if out.before <= out.budget:
+        return out
 
     def total() -> int:
         return total_tokens(msgs)
@@ -132,21 +141,23 @@ def fit(messages: Sequence[Message], limit: int, *, reserve: int = 0, start: Opt
         del msgs[1:1 + n]
         start -= n
         out.dropped_turns += 1
-    # (2) 這一輪除了最後一則以外的工具結果：內容換成（省略）
+    # (2) 這一輪除了最後一則以外的工具結果：內容換成 OMITTED
     results = [i for i in range(start + 1, len(msgs)) if is_result(msgs[i])]
+    # 這一輪的結果保底（docs/adr/0058）：砍不掉的部分就超過預算時，把結果砍光也到不了預算，只是讓 AI 看不到剛查到的東西
+    target = max(out.budget, out.fixed + out.room) if out.room else out.budget
     for i in results[:-1]:
-        if total() <= out.budget:
+        if total() <= target:
             break
         msgs[i] = _omit(msgs[i])
         out.omitted_results += 1
     # (3) 截最後一則工具結果（保頭尾）
-    if results and total() > out.budget:
+    if results and total() > target:
         i = results[-1]
         original = msgs[i]
         content = original.content or ""
         keep = len(content)
-        while keep > MIN_CUT_CHARS and total() > out.budget:
-            over = total() - out.budget
+        while keep > MIN_CUT_CHARS and total() > target:
+            over = total() - target
             ratio = max(0.0, 1 - (over + 8) / max(1, estimate(msgs[i].content)))
             keep = max(MIN_CUT_CHARS, min(keep - 1, int(keep * ratio)))
             msgs[i] = dataclasses.replace(original, content=cap_result(content, keep))

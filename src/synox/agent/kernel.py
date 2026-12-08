@@ -54,8 +54,8 @@ EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION
 SENT_ANSWER, SENT_ERROR, SENT_NOTE, SENT_CARD = "answer", "error", "note", "card"
 
 # ToolInfo.outcome 的值（skipped：同一步因為插話沒執行的呼叫，docs/adr/0051；held：子輪攔下要確認的動作、沒有做，
-# docs/adr/0052）
-TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped", "held")
+# docs/adr/0052；repeat：這一輪已經成功過的同一個唯讀呼叫，沒有再執行、把上一次的結果再給 AI，docs/adr/0058）
+TOOL_OUTCOMES = ("ok", "carded", "fail", "gate4", "denied", "unlock", "skill", "skipped", "held", "repeat")
 
 
 def new_turn_id() -> str:

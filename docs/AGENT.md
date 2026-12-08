@@ -274,12 +274,14 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     跟原生呼叫走同一個 `call_tool`（`ai_decision`、第 4 關、確認卡）。思考段（`<think>`）裡的呼叫一律不解。
     停止詞只對 `supports_stop=True` 的 adapter 傳（[adr/0010](adr/0010-stop-words.md)）；`system__cannot_do` 不是節點、不經 `ai_decision`、
     什麼都不做（[adr/0011](adr/0011-cannot-do-exit.md)）；同一個呼叫連續失敗 3 次結束這一輪、步數用完的總結（[adr/0012](adr/0012-repeat-failure-and-step-limit-summary.md)）。
+    **同一個唯讀呼叫這一輪成功過就不再執行**（[adr/0058](adr/0058-turn-results-room-and-repeat-calls.md)，`loop._repeat_key`／`_count_repeats`）：只管 `skill_read` 與效果是 READ、不用卡的節點（寫入、危險、不認得的照常執行，中間有這種呼叫就把記的結果清掉）；不執行、不送東西給人、
+    不進證據帳本，上一次的結果再包進分隔符交回 AI、外面附 `REPEAT_CALL_NOTE`；連續 2 步整步都是重複＝下一步不給工具（`_step_tools`，出口仍是 `answered`；只對 `claims.summarize_on` 開著的來源，其他來源照舊給工具）。鍵只在記憶體裡比，不寫 log、不進追蹤檔。
 
 21. **小模型 harness 的新行為預設只對本地／弱來源**（`agent/auto.py`，[adr/0014](adr/0014-per-turn-tool-cap.md)）：每輪工具數上限
     （`llm.max_tools`）、本輪規則＋時間最後一行＋覆誦（`llm.prompt_tail`）的 auto 一律問 `auto.weak_source`／`switch_on`，不要自己再判斷一次；
     雲端、claude_code 的提示與工具清單預設一個字都不變。挑工具**不能讓 `system__cannot_do`、`skill_read`、系統指令消失**，清單只是提示——
     權限仍只看 `ai_decision`（清單外但有權的照常執行，下一步退回全集）。context 預算只看 `llm.context_size`（沒設＝不裁），
-    截斷只對送出的**副本**，而且一律寫 log＋這一輪結束時另送一則提醒（不靜默）。adapter 只回文字：挑工具、截斷、規則都在 harness（loop）。
+    截斷只對送出的**副本**，而且一律寫 log＋這一輪結束時另送一則提醒（不靜默）；**這一輪的工具結果有保底的空間**（`fit(turn_room=)`＝`min(context ÷ 8, 回覆上限 ÷ 2)`，[adr/0058](adr/0058-turn-results-room-and-repeat-calls.md)：預算到不了時不把剛查到的結果全部省略），每次叫模型之前的數字寫進追蹤檔的 `context.fit`（只有數字）。adapter 只回文字：挑工具、截斷、規則都在 harness（loop）。
     取樣參數只在 kind=local 的 Ollama 送（`local.sampling_options`）。
 22. **看圖只是 provider 能力，harness 不分叉**（[adr/0021](adr/0021-vlm-vision.md)）：圖只走 `Message.images`（`ImagePart`，bytes 只在記憶體），
     格式轉換只在各 adapter；能不能看只問 `adapter.check_vision()`（經 `vision.route`），**adapter 收到圖卻不支援一律 `LLMError`，不偷偷丟掉**。

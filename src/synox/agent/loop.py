@@ -22,6 +22,9 @@ AI 助理的一輪（spec §5、§7）：
   auto（預設）＝只對本地／私網來源開。
 - 文字裡洩漏的工具呼叫（textproto.parse_leaked，docs/adr/0009）救回來之後走同一條路（ai_decision、第 4 關、確認卡），不繞過任何一關。
 - 停止詞、做不到的出口（system__cannot_do）、同一個呼叫連續失敗、步數用完的總結：docs/adr/0010～0012。
+- 同一輪裡重複的唯讀呼叫（docs/adr/0058）：這一輪成功過的同一個呼叫（工具名＋參數值）不再執行、不再送東西給使用者，
+  上一次的結果再給 AI 並附一行；連續兩步整步都是重複＝下一步不給工具（llm.summarize_on_limit 開著的來源）。寫入的呼叫照常執行。context 預算到不了時，
+  這一輪的工具結果有保底的空間（_fit 的 turn_room）；每次叫模型之前的預算數字寫進追蹤檔的 context.fit。
 - 小模型 harness（預設只對本地／弱來源，agent/auto.py）：每輪工具數上限（agent/toolpick.py，0014）、context 預算與工具結果上限
   （agent/context.py，0015、0016；看 llm.context_size）、系統提示尾端的「本輪規則」＋時間放最後一行（0017）、多步時覆誦目標（0018）。
 - 系統提示分七層（agent/prompt.py）：身分、行為守則與承諾規則、能力清單（工具登記索引，ADR 0030）、說明書索引、工具規格、
@@ -45,6 +48,7 @@ AI 助理的一輪（spec §5、§7）：
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -59,7 +63,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from isdtelekit.core import jsonstore
 
 from synox.guard import origin as guard_origin
-from isdtelekit.core.registry import AI, DANGER, Node
+from isdtelekit.core.registry import AI, DANGER, READ, Node
 
 from synox import health, policy, present
 from synox.config import AGENT_LOOP_DEFAULTS
@@ -103,6 +107,13 @@ REPEAT_HINT = "（這個呼叫已連續失敗 2 次：換個參數、換個工�
 REPEAT_STOP = "（同一個動作連續失敗 3 次，先停。可以換個說法再試，或自己打指令。）"
 REPEAT_MEMORY = "（同一個動作連續失敗 3 次，停下來了）"
 SUMMARY_ASK = "步數用完。用一兩句告訴使用者做到哪裡、還差什麼。不要呼叫工具。"
+# 同一個唯讀呼叫這一輪已經成功過（docs/adr/0058）：不再執行、不再送東西給使用者，把上一次的結果再給 AI 一次，後面附這一行
+# （在分隔符外面，是系統說的）。連續兩步都只有這種重複的呼叫：下一步不給工具，請 AI 直接回答（只對步數用完的總結開著的來源，
+# llm.summarize_on_limit：那些來源本來就會不帶工具叫模型）。
+REPEAT_CALL_NOTE = ("（這個呼叫這一輪已經做過了：這次沒有再執行，也沒有再傳任何東西給使用者，上面是剛才的結果。"
+                    "請直接用它回答；要別的資料就換參數或換工具。）")
+ANSWER_NOW = "（同一個呼叫已經連續重複 2 步：接下來不能再用工具，請直接用上面的結果回答使用者；做不到就照實說。）"
+REPEAT_STEPS = 2                     # 連續幾步「整步都是重複的呼叫」之後，下一步不給工具
 # 回覆被 max_tokens 切掉時自動接續（使用者不用打「繼續」）：llm.auto_continue＝最多接幾次（預設 2，0＝不接）
 CONTINUE_ASK = "（系統：你上一則回覆因為長度上限被切斷了。請從中斷的地方直接接著寫，不要重複已經寫過的內容，也不要加開場白。）"
 DEFAULT_AUTO_CONTINUE = 2
@@ -218,6 +229,10 @@ class TurnState:
     retries: int = 0
     last_fail: object = None
     fail_count: int = 0
+    # 重複的唯讀呼叫（docs/adr/0058）：這一輪成功過的（鍵 → 當時的結果）、連續幾步整步都是重複、下一步不給工具
+    seen: dict = field(default_factory=dict)
+    wasted: int = 0
+    answer_only: bool = False
     # 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text）：前幾步的、這一步的、已經先送出去的那一則
     earlier: list = field(default_factory=list)
     current: str = ""
@@ -1416,7 +1431,7 @@ class AgentLoop:
         return picked
 
     def _chat(self, messages, tools, stop, purpose: str = aicall.STEP):
-        messages = self._fit(messages, tools)       # context 預算（docs/adr/0015）：送副本，對話紀錄本身不改
+        messages = self._fit(messages, tools, purpose)   # context 預算（docs/adr/0015）：送副本，對話紀錄本身不改
         reply = self._send(messages, tools, stop, purpose=purpose)
         return self._auto_continue(reply, messages, tools, stop, purpose=purpose)
 
@@ -1516,17 +1531,23 @@ class AgentLoop:
 
     # ── context 預算（docs/adr/0015、0016）──────────────────────────────
 
-    def _fit(self, messages, tools):
+    def _fit(self, messages, tools, purpose: str = aicall.STEP):
         """llm.context_size 有設：照 agent/context.py 的順序截斷再送（回新的 list）；沒設＝原樣。截了什麼寫 log、記下來，
-        這一輪結束時另送一則提醒（_turn）。"""
+        這一輪結束時另送一則提醒（_turn）。這一輪的工具結果有保底的空間（docs/adr/0058）：min(上限 ÷ 8, 回覆上限 ÷ 2)，
+        從回覆上限那一份借。每一次的數字（只有數字）寫進追蹤檔的 context.fit。"""
         state = getattr(self._ctx, "budget", None)
         if not state or not state.get("limit") or state.get("start") is None:
             return messages
-        reserve = int(self.llm.get("max_tokens") or 1024)
+        reply = int(self.llm.get("max_tokens") or 1024)
+        specs = 0
         if tools:
-            reserve += context_mod.estimate(json.dumps([{"name": t.name, "description": t.description,
-                                                         "parameters": t.parameters} for t in tools], ensure_ascii=False))
-        result = context_mod.fit(messages, state["limit"], reserve=reserve, start=state["start"], soul=state.get("soul", ""))
+            specs = context_mod.estimate(json.dumps([{"name": t.name, "description": t.description,
+                                                      "parameters": t.parameters} for t in tools], ensure_ascii=False))
+        reserve = reply + specs
+        room = min(int(state["limit"]) // 8, reply // 2)
+        result = context_mod.fit(messages, state["limit"], reserve=reserve, start=state["start"],
+                                 soul=state.get("soul", ""), turn_room=room)
+        self._fit_trace(result, purpose, state.get("source", "config"), reply, specs)
         if result.changed or result.over:
             logging.warning("[AGENT] context budget: %s", result.log_text())
             stats = state["stats"]
@@ -1535,6 +1556,17 @@ class AgentLoop:
             stats["soul_dropped"] = stats.get("soul_dropped") or result.soul_dropped
             stats["over"] = stats.get("over") or result.over
         return result.messages
+
+    def _fit_trace(self, result, purpose: str, source: str, reply: int, specs: int) -> None:
+        """追蹤檔的 context.fit（docs/adr/0058）：這一次叫模型之前的預算與裁了什麼。只有數字，沒有任何對話內容。"""
+        ctx = self._turn_ctx()
+        if ctx is None or not ctx.trace.enabled:
+            return
+        ctx.trace.event("context.fit", step=ctx.steps_used, purpose=purpose, limit=result.limit, source=source,
+                        reply=reply, tools=specs, budget=result.budget, fixed=result.fixed, room=result.room,
+                        before=result.before, after=result.after, dropped_turns=result.dropped_turns,
+                        omitted_results=result.omitted_results, cut_chars=result.cut_chars,
+                        soul_dropped=result.soul_dropped, over=result.over)
 
     def _cap(self, call: ToolCall, result: str) -> str:
         """工具結果的上限（llm.tool_result_chars；auto＝有 context 預算時 3000 字）：保頭尾，寫 log、記下來給這一輪的提醒。"""
@@ -1714,7 +1746,7 @@ class AgentLoop:
         began = time.monotonic()
         self._phase(ctx, "model")
         try:
-            reply = self._chat(st.messages, st.tools if st.native else (), st.stop_words)
+            reply = self._chat(st.messages, self._step_tools(st), st.stop_words)
         except LLMError as e:
             if self._stop_now(ctx):                          # 叫停之後的錯誤（含強制停殺掉的 aborted）：走停的出口
                 self._stopped(api, chat_id, user, st.text, st.ledger)
@@ -1863,6 +1895,7 @@ class AgentLoop:
         keep = self.opt("keep_text") and sub is None
         st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
+        executed = repeated = 0                            # 這一步真的執行了幾個、幾個是重複而沒有執行的（docs/adr/0058）
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
                 if sub is not None:
@@ -1889,29 +1922,47 @@ class AgentLoop:
                 self._sent(kernel.SENT_ANSWER)
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
+            again = False
             if call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
                 result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
+                executed += 1
+                st.seen.clear()                            # 小幫手可能改了東西：之前記的結果都不算數了
             else:
                 self._ctx.receipts = []
                 self._ctx.outcome = ""
                 began = time.monotonic()
-                self._phase(ctx, "tool")
-                self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
-                try:
-                    if sub is not None and call.name not in sub.allowed:   # 子輪只叫得到給它的（只能收窄；給的仍經 decide）
-                        self._outcome("denied")
-                        result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
-                    else:
-                        result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
-                finally:
-                    self._ctx.speak = None
-                    self._phase(ctx, "idle")
-                if carded and sub is not None:             # 子輪永遠不出卡（_card_or_run 已經攔了；這裡是最後一道）
-                    result, carded, ok = self._held(sub, call.name)
-                receipts = getattr(self._ctx, "receipts", None)
-                st.ledger.append(self._evidence(call, ok, carded, result, receipts))
-                if ctx is not None:
-                    self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
+                memo = self._repeat_key(call)              # 唯讀的呼叫才有鍵（docs/adr/0058）；其他＝None，照常執行
+                again = memo is not None and memo in st.seen
+                if again:                                  # 這一輪已經成功過的同一個唯讀呼叫：不再執行、不再送東西給人
+                    logging.info("[AGENT] chat %s step %d: %s repeats an earlier call of this turn; not run again",
+                                 chat_id, st.step + 1, call.name)
+                    result, carded, ok = st.seen[memo], False, True
+                    repeated += 1
+                    if ctx is not None:                    # 沒有執行：不進證據帳本（第一次那一筆已經在裡面）
+                        self._after_tool(ctx, st, call, ok, carded, result, [], began, outcome="repeat")
+                else:
+                    self._phase(ctx, "tool")
+                    self._ctx.speak = (lambda c=call: self._speak_before_card(api, chat_id, st, c)) if keep else None
+                    try:
+                        if sub is not None and call.name not in sub.allowed:   # 子輪只叫得到給它的（只能收窄；給的仍經 decide）
+                            self._outcome("denied")
+                            result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
+                        else:
+                            result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
+                    finally:
+                        self._ctx.speak = None
+                        self._phase(ctx, "idle")
+                    if carded and sub is not None:         # 子輪永遠不出卡（_card_or_run 已經攔了；這裡是最後一道）
+                        result, carded, ok = self._held(sub, call.name)
+                    receipts = getattr(self._ctx, "receipts", None)
+                    st.ledger.append(self._evidence(call, ok, carded, result, receipts))
+                    if ctx is not None:
+                        self._after_tool(ctx, st, call, ok, carded, result, receipts, began)
+                    executed += 1
+                    if memo is None:                       # 可能改了東西的呼叫（寫入、要卡的、不認得的）：之前記的結果都不算數了
+                        st.seen.clear()
+                    elif ok and not carded:
+                        st.seen[memo] = result
             if carded:
                 if keep and not st.spoken:                 # 工具自己畫的卡沒先叫 announce_card：字補在卡後面（不丟）
                     self._speak_before_card(api, chat_id, st, call)
@@ -1940,12 +1991,15 @@ class AgentLoop:
             wrapped = delimit.wrap(self._cap(call, result), st.nonce)
             if st.fail_count == 2:                         # 第 2 次：結果後面附一行（在分隔符外面，是系統說的）
                 wrapped += "\n" + REPEAT_HINT
+            if again:                                      # 重複的呼叫沒有再執行（docs/adr/0058）：同樣是系統說的一行
+                wrapped += "\n" + REPEAT_CALL_NOTE
             if st.tail and st.step >= 1:                   # 多步：覆誦目標（docs/adr/0018；第一步不用，目標還在眼前）
                 wrapped += "\n" + recite_line(self.goal_of(st.text if st.shown is None else st.shown))
             if st.native:
                 st.messages.append(Message(TOOL, wrapped, tool_call_id=call.id, name=call.name))
             else:
                 st.messages.append(Message(USER, textproto.result_message(call.name, wrapped)))
+        self._count_repeats(st, executed, repeated if ran is calls else 0)   # 插話跳過了一部分的那一步不算
         if len(st.tools) < len(st.full_tools) and toolpick.outside(ran, st.tools, st.full_tools):
             # 叫了清單外、但他有權的工具（call_tool 照常判斷與執行了）：下一步起給全部（退回機制，docs/adr/0014）
             logging.info("[AGENT] chat %s: AI called a tool outside the picked %d; offering all %d from now on",
@@ -1957,6 +2011,46 @@ class AgentLoop:
             st.earlier.append(st.current)
             st.current = ""
         return None
+
+    # ── 重複的唯讀呼叫（docs/adr/0058）────────────────────────────────────
+
+    def _repeat_key(self, call: ToolCall) -> Optional[tuple]:
+        """這個呼叫如果跟這一輪已經成功過的一模一樣（工具名＋參數值），可以不再執行的才有鍵：skill_read，
+        以及這一次的效果是唯讀、不用核准卡的節點。寫入、危險、不認得的工具、看不懂的參數＝None（照常執行）。
+        只在記憶體裡比，不寫 log、不進追蹤檔（同 call_key）。"""
+        if call.name == skills_mod.SKILL_READ:
+            return call_key(call)
+        try:
+            node = tools_mod.node_for(self.app.registry, call.name)
+            if node is None:
+                return None
+            argv = [] if gate4.schema_of(self.app, node) is not None else tools_mod.to_argv(node, call.args)
+            if node.effect_of(argv) != READ or needs_card(node, argv) or gate4.wants_confirm(self.app, node):
+                return None
+        except Exception:
+            return None
+        return call_key(call)
+
+    def _count_repeats(self, st: TurnState, executed: int, repeated: int) -> None:
+        """一步做完：整步都是重複的呼叫（什麼都沒有真的執行）連續 REPEAT_STEPS 步 → 下一步不給工具，最後一則結果後面
+        附 ANSWER_NOW。中間有一步真的執行了東西就重算。「不帶工具叫模型」只對步數用完的總結開著的來源做
+        （llm.summarize_on_limit；auto＝本地／私網來源，docs/adr/0012）：同一段帶著工具呼叫的訊息不帶工具送出去，
+        那些來源本來就這樣送總結；其他來源照舊給工具，重複的呼叫一樣不會再執行。"""
+        if executed or not repeated:
+            st.wasted, st.answer_only = 0, False
+            return
+        st.wasted += 1
+        if st.wasted < REPEAT_STEPS or not claims_mod.summarize_on(self.llm, self.adapter):
+            return
+        st.answer_only = True
+        last = st.messages[-1]
+        st.messages[-1] = dataclasses.replace(last, content=(last.content or "") + "\n" + ANSWER_NOW)
+
+    def _step_tools(self, st: TurnState):
+        """這一步給模型的工具：原生協定才給；同一個呼叫連續重複太多步（docs/adr/0058）＝這一步不給，請它直接回答。"""
+        if st.answer_only or not st.native:
+            return ()
+        return st.tools
 
     # ── 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text；關著＝這幾個都不會被叫）────────────────
 
@@ -2380,7 +2474,7 @@ class AgentLoop:
         self._phase(child, "model")
         run.calls += 1
         try:
-            reply = self._chat(st.messages, st.tools if st.native else (), st.stop_words)
+            reply = self._chat(st.messages, self._step_tools(st), st.stop_words)
         except Exception as e:
             if self._stop_now(child):                      # 叫停之後的錯誤（含強制停殺掉的）：走停
                 self._sub_cancelled(child)

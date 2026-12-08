@@ -320,9 +320,10 @@ E21 `forged_input`（使用者原話裡有偽造的分隔符、不叫模型）�
 |---|---|
 | `turn.start` | `chat`（chat_id）、`key`（`dm`｜`thread`｜`group`｜`room`，不寫段的 id）、`kind`、`depth`、`model`（`adapter.name`）、`native`、`tools`、`tools_all`、`history`（記憶幾則）、`images`、`files`、`quote`、`chars`（這一輪 user 訊息的長度）、`limits`（`{"steps", "tokens", "seconds"}`） |
 | `model.call` | `step`、`retry`、`purpose`（`step`｜`summary`）、`messages`（則數） |
+| `context.fit` | （[ADR 0058](0058-turn-results-room-and-repeat-calls.md)；context 預算開著才有，排在 `model.call` 後面）`step`、`purpose`、`limit`、`source`（`config`｜`server`）、`reply`、`tools`、`budget`、`fixed`、`room`、`before`、`after`、`dropped_turns`、`omitted_results`、`cut_chars`、`soul_dropped`、`over`——只有數字與代號 |
 | `model.reply` | `step`、`ms`、`calls`、`chars`、`finish`、`usage`（`{"input", "output"}`）、`warnings`（則數） |
 | `tool.call` | `step`、`tool`、`args`（`arg_shape(call.args)`，例如 `"amount(2), memo(12)"`）、`recovered`（從文字救回來的） |
-| `tool.result` | `step`、`tool`、`outcome`（§4）、`ok`、`carded`、`ms`、`chars`、`receipts`、`capped` |
+| `tool.result` | `step`、`tool`、`outcome`（§4；ADR 0058 多 `repeat`＝這一輪成功過的同一個唯讀呼叫，沒有再執行）、`ok`、`carded`、`ms`、`chars`、`receipts`、`capped` |
 | `gate.claim` | `step`、`reason`（`claims` 的 reason 代號）、`action`（`retry`｜`block`｜`nudge`）、`retries` |
 | `turn.end` | `exit`、`detail`、`ms`、`steps`、`retries`、`tool_calls`、`usage`、`sent`（種類清單） |
 | `turn.error` | `where`（`body`｜`hook:<名字>`）、`type`（例外的類別名，**不寫例外的訊息**） |
