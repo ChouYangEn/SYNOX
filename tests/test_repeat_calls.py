@@ -132,14 +132,26 @@ def test_a_write_in_between_makes_the_read_run_again(make_bot, owner):
     assert [e.tool for e in loop.last_ledger()] == ["note__list", "note__add", "note__list"]
 
 
-def test_identical_writes_still_run(make_bot, owner):
-    """寫入的呼叫不擋（「記兩筆一樣的」是合法的要求）：兩次都真的執行。"""
+def test_identical_write_in_one_turn_is_done_once(make_bot, owner):
+    """擁有者真機：context 太小時 AI 看不到第一次記帳的結果，又記一次＝兩筆一樣的。同一輪、同樣參數、成功過的寫入不再做第二次，
+    告訴 AI 已經做過了（使用者真的要兩筆：下一輪再說一次）。"""
     add = {"tool": "note__add", "args": {"text": "買牛奶"}}
-    bot = make_bot([add, add, "記了兩筆"])
-    loop = run(bot, owner, "買牛奶記兩次")
+    bot = make_bot([add, add, "記好了", add, "又記了一筆"])
+    loop = run(bot, owner, "記買牛奶")
+    got = results(loop.adapter.calls[2][0])
+    assert "第 1 筆" in got[0].content and "第 2 筆" not in got[1].content
+    assert got[1].content.endswith(loop_mod.REPEAT_WRITE_NOTE) and "第 1 筆" in got[1].content
+    assert [e.tool for e in loop.last_ledger()] == ["note__add"]
+    run(bot, owner, "再記一筆一樣的")                                   # 新的一輪不擋
+    assert "第 2 筆" in results(loop.adapter.calls[4][0])[-1].content
+
+
+def test_different_writes_in_one_turn_all_run(make_bot, owner):
+    bot = make_bot([{"tool": "note__add", "args": {"text": "買牛奶"}}, {"tool": "note__add", "args": {"text": "買蛋"}}, "好了"])
+    loop = run(bot, owner, "記買牛奶跟買蛋")
     got = results(loop.adapter.calls[2][0])
     assert "第 1 筆" in got[0].content and "第 2 筆" in got[1].content
-    assert not any(loop_mod.REPEAT_CALL_NOTE in m.content for m in got)
+    assert not any(loop_mod.REPEAT_WRITE_NOTE in m.content for m in got)
 
 
 def test_a_failed_read_is_run_again(make_bot, owner):

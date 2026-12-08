@@ -112,6 +112,10 @@ SUMMARY_ASK = "步數用完。用一兩句告訴使用者做到哪裡、還差�
 # llm.summarize_on_limit：那些來源本來就會不帶工具叫模型）。
 REPEAT_CALL_NOTE = ("（這個呼叫這一輪已經做過了：這次沒有再執行，也沒有再傳任何東西給使用者，上面是剛才的結果。"
                     "請直接用它回答；要別的資料就換參數或換工具。）")
+# 會改東西的呼叫（記帳、新增筆記…）這一輪已經成功做過、參數一模一樣（docs/adr/0058 修訂）：不再做第二次
+# （context 太小、AI 看不到第一次的結果時會再叫一次＝重複記帳）。使用者真的要兩筆：下一輪再說一次就會做（新的一輪不擋）。
+REPEAT_WRITE_NOTE = ("（這個動作這一輪已經做過了（上面是那一次的結果），所以這次沒有再做，避免重複記兩筆。"
+                     "請直接告訴使用者已經做好了；如果使用者真的要再一筆一樣的，請他再說一次。）")
 ANSWER_NOW = "（同一個呼叫已經連續重複 2 步：接下來不能再用工具，請直接用上面的結果回答使用者；做不到就照實說。）"
 # context 預算的提醒：同一個聊天、同樣的狀況多久提醒一次（docs/adr/0015 修訂）
 NOTE_EVERY_S = 12 * 3600
@@ -235,6 +239,7 @@ class TurnState:
     fail_count: int = 0
     # 重複的唯讀呼叫（docs/adr/0058）：這一輪成功過的（鍵 → 當時的結果）、連續幾步整步都是重複、下一步不給工具
     seen: dict = field(default_factory=dict)
+    done: dict = field(default_factory=dict)        # 這一輪成功過、不用卡的寫入（鍵 → 結果；docs/adr/0058 修訂）
     wasted: int = 0
     answer_only: bool = False
     # 工具呼叫之前寫的字（docs/adr/0054，agent.keep_text）：前幾步的、這一步的、已經先送出去的那一則
@@ -1942,7 +1947,7 @@ class AgentLoop:
                 self._sent(kernel.SENT_ANSWER)
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
-            again = False
+            again = write_again = False
             if call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
                 result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
                 executed += 1
@@ -1952,11 +1957,13 @@ class AgentLoop:
                 self._ctx.outcome = ""
                 began = time.monotonic()
                 memo = self._repeat_key(call)              # 唯讀的呼叫才有鍵（docs/adr/0058）；其他＝None，照常執行
-                again = memo is not None and memo in st.seen
-                if again:                                  # 這一輪已經成功過的同一個唯讀呼叫：不再執行、不再送東西給人
+                wkey = None if memo is not None else self._write_key(call)   # 不用卡的寫入（同一輪做過就不再做）
+                again = (memo is not None and memo in st.seen) or (wkey is not None and wkey in st.done)
+                if again:                                  # 這一輪已經成功過的同一個呼叫：不再執行、不再送東西給人
                     logging.info("[AGENT] chat %s step %d: %s repeats an earlier call of this turn; not run again",
                                  chat_id, st.step + 1, call.name)
-                    result, carded, ok = st.seen[memo], False, True
+                    result, carded, ok = (st.seen[memo] if memo is not None else st.done[wkey]), False, True
+                    write_again = memo is None
                     repeated += 1
                     if ctx is not None:                    # 沒有執行：不進證據帳本（第一次那一筆已經在裡面）
                         self._after_tool(ctx, st, call, ok, carded, result, [], began, outcome="repeat")
@@ -1981,6 +1988,8 @@ class AgentLoop:
                     executed += 1
                     if memo is None:                       # 可能改了東西的呼叫（寫入、要卡的、不認得的）：之前記的結果都不算數了
                         st.seen.clear()
+                        if wkey is not None and ok and not carded:
+                            st.done[wkey] = result         # 這一筆這一輪做過了：同樣的參數再叫＝不再做（寫入重複，ADR 0058）
                     elif ok and not carded:
                         st.seen[memo] = result
             if carded:
@@ -2012,7 +2021,7 @@ class AgentLoop:
             if st.fail_count == 2:                         # 第 2 次：結果後面附一行（在分隔符外面，是系統說的）
                 wrapped += "\n" + REPEAT_HINT
             if again:                                      # 重複的呼叫沒有再執行（docs/adr/0058）：同樣是系統說的一行
-                wrapped += "\n" + REPEAT_CALL_NOTE
+                wrapped += "\n" + (REPEAT_WRITE_NOTE if write_again else REPEAT_CALL_NOTE)
             if st.tail and st.step >= 1:                   # 多步：覆誦目標（docs/adr/0018；第一步不用，目標還在眼前）
                 wrapped += "\n" + recite_line(self.goal_of(st.text if st.shown is None else st.shown))
             if st.native:
@@ -2046,6 +2055,22 @@ class AgentLoop:
                 return None
             argv = [] if gate4.schema_of(self.app, node) is not None else tools_mod.to_argv(node, call.args)
             if node.effect_of(argv) != READ or needs_card(node, argv) or gate4.wants_confirm(self.app, node):
+                return None
+        except Exception:
+            return None
+        return call_key(call)
+
+    def _write_key(self, call: ToolCall) -> Optional[tuple]:
+        """會改東西、但不用核准卡就會執行的節點（例如記帳、新增筆記）才有鍵：同一輪同樣的參數成功過一次，第二次不再做。
+        要卡的、危險的、不認得的、派工、看不懂參數的＝None（照常：卡有自己的確認）。"""
+        if call.name in (skills_mod.SKILL_READ, tools_mod.DELEGATE):
+            return None
+        try:
+            node = tools_mod.node_for(self.app.registry, call.name)
+            if node is None:
+                return None
+            argv = [] if gate4.schema_of(self.app, node) is not None else tools_mod.to_argv(node, call.args)
+            if node.effect_of(argv) in (READ, DANGER) or needs_card(node, argv) or gate4.wants_confirm(self.app, node):
                 return None
         except Exception:
             return None
