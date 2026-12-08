@@ -1254,4 +1254,6 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
         agent_index.build(app, config, packs)
     except Exception:
         logging.exception("[PACKS] agent index not built (ignored)")
+    from synox import runtime
+    runtime.sync_automations(app)              # pack.json 的 schedule／on 重排（ADR 0061；第一次載入時還沒有 runtime＝什麼都不做）
     return report
