@@ -89,5 +89,6 @@
 | [0057](0057-official-pack-trust-is-core.md) | 官方簽章驗過的工具信任直接用 core：安裝報告不給選（`trust_fixed`），沒明確選就裝成 core；不是官方的照舊預設 third-party | 已實作（分支 `claude/exciting-hawking-d1ik9u`） |
 | [0058](0058-turn-results-room-and-repeat-calls.md) | 這一輪的工具結果有保底的空間（context 預算到不了時不再把剛查到的結果全部省略）、同一個唯讀呼叫這一輪成功過就不再執行也不再送卡（本地來源連續兩步都重複＝下一步不給工具）、追蹤檔多 `context.fit` 一行與 `outcome: repeat`；修訂 0012、0015、0048 | 提案（有程式；本地模型的真機行為待實測） |
 | [0059](0059-ask-user-buttons.md) | AI 問使用者時選項畫成按鈕、最後一定有〔我自己輸入〕（內部工具 `system__ask_user`、出口 `asked`）；按鈕的答案是一則人話（同一條路、同一個人、跟著問題過期、不能核准任何東西）；〔我自己輸入〕送「我正在聽」，只有回覆那一則才接上問題（Telegram force reply、Discord 回覆、網頁接好回覆）；`agent.ask_buttons` | 已實作（真機待測） |
+| [0061](0061-agenda-and-pack-automation.md) | 排程與自動化的總表：`GET /api/agenda`（`{"agenda": 1, "items"}`，提醒、排程指令、AI 重跑、心跳、背景任務、連動、工具的排程，每人只看到自己的、runtime 的只有擁有者）、`POST /api/agenda/<id>/<action>` 轉交本來的 API（同一套權限與解鎖）；pack.json 的 `schedule`（loop 的任務）與 `on`（連動規則），到點以擁有者經 `policy.decide`＋第 4 關、要確認卡的變成「等你處理」；`data/runtime/automation.json`；SDK 0.2.6；修訂 0001、0004 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；畫面暫時的、真機待測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

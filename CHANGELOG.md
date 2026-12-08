@@ -2,6 +2,15 @@
 
 ## 未發佈（branch claude/exciting-hawking-d1ik9u）
 
+- **主控頁最上面多一塊「排程與自動化」**（ADR 0061）：鬧鐘、`/schedule_add` 的排程、AI 恢復後要重跑的那句、心跳、背景任務、
+  連動規則、工具的排程，還有在等你按的，全部在一張表：分成「等你處理」「即將發生」「規則與週期任務」，每一列有下一次幾點、上一次怎樣，
+  按鈕照它本來能做的給（現在執行、暫停、恢復、刪掉、略過、重設）。這塊畫面是暫時的，之後會重新設計。
+- **工具可以宣告「每天幾點跑」「某件事做完就跑」**（pack.json 的 `schedule`、`on`；SDK 0.2.6）：只能跑工具自己的、不危險的指令，以你的身分、
+  經同一套權限檢查；要確認卡的指令不會自己跑，會排進「等你處理」並通知你一次（通知分類「🗓 排程與自動化」，可以在 🔔 設定關掉）。
+  停用或還沒核准的工具不會跑。最短間隔 15 分鐘；電腦關著時錯過的那幾次不補跑。
+- 開發者：`GET /api/agenda`（`{"agenda": 1, "items"}`）、`POST /api/agenda/<id>/<action>`（轉交原本的 API，同一套權限與解鎖；docs/runtime-api.md）；
+  `synox-sdk check` 列出排程、`synox-sdk init --schedule`、`schedule()`／`on_event()`、`init --from` 讀 tool.py 的 `SCHEDULE`／`ON`；
+  `RuntimeLoop.unregister`；新檔 `data/runtime/automation.json`（`schema_version: 1`）。
 - **AI 要你選的時候，選項變成按鈕，不再丟一大段字**（ADR 0059）：例如記錯帳時，AI 只問一句「記錯的那筆要怎麼處理？」，下面是
   〔先刪錯的再重記〕〔直接改那一筆〕這種按鈕，按一下就等於你回答了，AI 接著做。最後一定有一顆〔✏️ 我自己輸入〕：按了之後 SYNOX 回一則
   「我正在聽」，**回覆那一則**打你的答案就會接上問題（Telegram 會自動幫你按好「回覆」；網頁會把輸入框接好；Discord 請按那一則的「回覆」）。

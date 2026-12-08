@@ -38,7 +38,7 @@ notify.owner(app, "🆕 SYNOX 有新版：0.9.0 → 0.9.1", kind="update")
 notify.of(app).notify(uid, "⏰ 提醒：吃藥", kind="alarm", key="alarm:3:2026-11-14:08:00")
 ```
 
-- `kind`：分類（設定頁可以分類關掉）：`alarm`、`tool_idle`、`update`、`assistant`、`tools`、`safety`、`greeting`、`general`。
+- `kind`：分類（設定頁可以分類關掉）：`alarm`、`automation`（工具的排程等你處理，[adr/0061](adr/0061-agenda-and-pack-automation.md)）、`tool_idle`、`update`、`assistant`、`tools`、`safety`、`greeting`、`general`。
 - `key`：同一件事不重送（12 小時內同一個 key 只送一次）。
 - `actions`：網頁小卡上的按鈕；`ok`、`snooze`、`app_stop`、`app_keep` 也會變成 Telegram／Discord 的按鈕
   （`ntf:` 綁在 `remind.add`、`ntfa:` 綁在 `apps.app_close`，按的人一樣先過 authorize）。
