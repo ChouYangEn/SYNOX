@@ -607,3 +607,59 @@ def test_icon_of():
     from synox.web.toolbar import icon_of
     assert icon_of("✅ 待辦") == "✅" and icon_of("💰 記帳") == "💰"
     assert icon_of("記帳本") == "記" and icon_of("") == "•"
+
+
+# ── synox-sdk：init --glance、run 的預覽、check ─────────────────────
+
+def test_sdk_init_glance_cli_check_and_run_preview(tmp_path, capsys):
+    from synox import sdk
+    folder = str(tmp_path / "gl")
+    sdk.init_pack(folder, "cli", "gl", "✅ 試試", glance=True)
+    m = read(folder)
+    assert m.web["glance"] == "today" and m.web["routes"]["today"] == "today"
+    assert sdk.main(["check", folder]) == 0
+    out = capsys.readouterr().out
+    assert "web.glance = today" in out and "▶" not in out                      # check 平常不執行任何程式
+    assert sdk.main(["check", folder, "--run-glance"]) == 0
+    out = capsys.readouterr().out
+    assert "✅ 摘要卡的格式沒問題" in out and "工具列：〔✅ 0〕" in out
+    assert sdk.main(["run", "today", "--pack", folder]) == 0
+    assert "┌ ✅ 試試" in capsys.readouterr().out
+
+
+def test_sdk_run_reports_a_bad_glance(tmp_path, capsys):
+    from synox import sdk
+    folder = str(tmp_path / "gl")
+    sdk.init_pack(folder, "cli", "gl", "✅ 試試", glance=True)
+    with open(os.path.join(folder, "tool.py"), "w", encoding="utf-8") as f:
+        f.write('import json\nprint(json.dumps({"glance": "1", "items": []}))\n')
+    assert sdk.main(["run", "today", "--pack", folder]) == 1
+    assert '"glance" 要是整數 1' in capsys.readouterr().out
+    assert sdk.main(["check", folder, "--run-glance"]) == 1
+
+
+def test_sdk_init_glance_python_pack_loads_and_shows_a_card(make_bot, tmp_path, owner):
+    from synox import sdk
+    root = str(tmp_path / "packs")
+    sdk.init_pack(os.path.join(root, "glp"), "python", "glp", "💰 試", glance=True)
+    assert sdk.main(["check", os.path.join(root, "glp")]) == 0
+    bot = make_bot(pack_dirs=(root,))
+    c = Client(ui_of(bot))
+    c.login(owner)
+    c.say("tools", "/glp 一筆")
+    card = card_of(c, "glp")
+    assert card["state"] == "ok" and card["badge"] == "1" and card["items"][0]["text"] == "一筆"
+
+
+def test_problems_for_authors():
+    assert pack_glance.problems({"glance": 1, "items": []}) == []
+    found = pack_glance.problems({"glance": 1, "title": "t" * 50, "badge": "b" * 9, "extra": 1,
+                                  "items": [{"sub": "x"}, {"text": "a", "actions": [
+                                      {"label": "完成", "command": "money.add"},
+                                      {"label": "看", "command": "nope", "args": {"k": "-x"}}]}] + [{"text": "x"}] * 9},
+                                 commands=["done"])
+    text = "\n".join(found)
+    for needle in ("title 超過 40 字", "badge（工具列上的字）超過 8 字", "不認得的鍵 'extra'", "items[0] 沒有 text",
+                   "只會顯示前 8 項", "money.add", "不是這個工具的指令", "不能以 / 或 - 開頭"):
+        assert needle in text, needle
+    assert pack_glance.problems({"x": 1})[0].startswith('沒有 "glance" 鍵')
