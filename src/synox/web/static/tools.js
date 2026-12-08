@@ -380,6 +380,9 @@
     if (t.description && t.description !== t.summary) { about.appendChild(el("p", "sub", "什麼時候用：" + t.description)); }
     panel.appendChild(about);
 
+    if (t.glance_hint && t.name && window.SynoxGlance) {   // 有摘要卡、還沒問過：「可以放到工具列」（ADR 0060；按了就不再出）
+      window.SynoxGlance.hint(panel, t.name, { api: api, toast: toast });
+    }
     if (t.app && window.SynoxApps) { window.SynoxApps.card(panel, t); }   // 工具服務：「完整畫面」卡片（static/apps.js）
     if (t.connect) { panel.appendChild(connectBlock(t, badge)); }
     else if (t.missing && t.missing.length) {

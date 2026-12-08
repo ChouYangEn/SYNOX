@@ -2,7 +2,7 @@
 工具摘要卡（`web.glance`，ADR 0060）的規則：pack.json 的宣告、工具回的格式（`glance: 1`）與截斷、動作的檢查。純函式，不碰網頁。
 
     pack.json   "web": {"glance": "today"}          ← 一個 route 名字（＝也宣告了 GET /today）
-    工具回       {"glance": 1, "title": "…", "items": [{"text", "sub", "badge", "actions": [{"label", "command", "args"}]}],
+    工具回       {"glance": 1, "title": "…", "badge": "3", "items": [{"text", "sub", "badge", "actions": [{"label", "command", "args"}]}],
                  "empty": "…", "more": "…"}       ← 可以直接印，也可以包在 SDK 信封的 "data" 裡
 
 - SYNOX 自己畫（textContent），作者只給資料；每段字照 LIMITS 截斷、拿掉看不見的字元（packwarn.clean_text）。
@@ -24,7 +24,8 @@ COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")           # 動作的指令�
 ARG_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 KINDS = ("cli", "python")                     # 有 route 的 kind 才能寫 glance
 
-LIMITS = {"title": 40, "text": 80, "sub": 120, "badge": 12, "empty": 80, "more": 80, "label": 12}
+LIMITS = {"title": 40, "text": 80, "sub": 120, "badge": 12, "empty": 80, "more": 80, "label": 12,
+          "chip": 8}                  # chip＝最上層的 badge：工具列小標籤上的字（「3」「今天 420」）
 MAX_ITEMS = 8
 MAX_ACTIONS = 2                               # 每一項
 MAX_ARGS = 4                                  # 每個動作
@@ -125,7 +126,7 @@ def normalize(data: Any) -> dict:
     more = _text(g.get("more"), "more")
     if dropped and not more:
         more = f"還有 {dropped} 項"
-    return {"state": OK, "title": _text(g.get("title"), "title"), "items": items,
+    return {"state": OK, "title": _text(g.get("title"), "title"), "badge": _text(g.get("badge"), "chip"), "items": items,
             "empty": _text(g.get("empty"), "empty"), "more": more}
 
 

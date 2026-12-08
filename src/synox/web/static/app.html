@@ -1349,6 +1349,7 @@
 <script nonce="{{NONCE}}">/*{{INCLUDE:report.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:security.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:apps.js}}*/</script>
+<script nonce="{{NONCE}}">/*{{INCLUDE:glance.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:notify.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:usermenu.js}}*/</script>
 <!-- include: tools.js -->
@@ -3726,6 +3727,9 @@
     again.addEventListener("click", function () { closeReview(); $("pack-file").value = ""; $("pack-file").focus(); });
     row.appendChild(go); row.appendChild(again);
     box.appendChild(row);
+    if (d.glance_hint && window.SynoxGlance) {           // 有摘要卡：「這個工具可以放到工具列」（不會自己釘；ADR 0060）
+      window.SynoxGlance.hint(box, d.name, { api: api, toast: toast });
+    }
     selectedToken = "";
     setStep("done", "ok", info);
     loadStaged();
@@ -4351,7 +4355,7 @@
     if (window.SynoxApps) {                                                             // 工具服務（static/apps.js）
       window.SynoxApps.init({ api: api, toast: toast, csrf: function () { return me ? me.csrf : ""; } });
     }
-    if (window.SynoxNotify) { window.SynoxNotify.init({ api: api, toast: toast, me: d }); }   // 🔔 通知與 ⏰ 鬧鐘（static/notify.js）
+    if (window.SynoxNotify) { window.SynoxNotify.init({ api: api, toast: toast, me: d, renderMessage: renderMessage }); }   // 🔔 通知與 ⏰ 鬧鐘（static/notify.js）
     if (window.SynoxUserMenu) { window.SynoxUserMenu.init({ api: api, toast: toast, me: d, logout: logout }); }   // 使用者選單（static/usermenu.js）
     route();
     function fillInput(text) {               // 範例、教學的「幫我填好」：只把字放進輸入框，不送出

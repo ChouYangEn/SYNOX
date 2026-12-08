@@ -71,12 +71,23 @@ class Glances:
 
     # ── 讀 ───────────────────────────────────────────────────────────
 
-    def cards(self, user) -> List[dict]:
+    def capable(self, user) -> List[dict]:
+        """這個人看得到、有宣告 web.glance 的工具（工具列的〔＋〕清單）：[{"pack", "tool", "icon"}]。不叫任何工具。"""
+        from synox.web.toolbar import icon_of
+        return [{"pack": p.name, "tool": p.manifest.title or p.name, "icon": icon_of(p.manifest.title or p.name)}
+                for p in self._packs() if self._visible(user, p)]
+
+    def cards(self, user, only=None) -> List[dict]:
+        """only：只讀這幾個工具（工具列的釘選、點某一個標籤）；None＝全部。"""
+        from synox.web.toolbar import icon_of
         jobs, cards = [], []
         for pack in self._packs():
+            if only is not None and pack.name not in only:
+                continue
             if not self._visible(user, pack):
                 continue
             card = {"pack": pack.name, "tool": pack.manifest.title or pack.name,     # 工具名稱：SYNOX 的，作者的 title 蓋不掉
+                    "icon": icon_of(pack.manifest.title or pack.name),
                     "warning_badge": packwarn.badge(pack.manifest.warnings), "state": pack_glance.UNAVAILABLE}
             cards.append(card)
             fn = pack.web_routes.get(pack.manifest.web["glance"])

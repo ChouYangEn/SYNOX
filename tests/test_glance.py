@@ -511,3 +511,99 @@ def test_lock_blocks_when_a_new_glance_is_added_after_install(make_bot, tmp_path
     c = Client(ui_of(bot))
     c.login(owner)
     assert card_of(c) is None
+
+
+# ── 工具列（ADR 0060 §3）────────────────────────────────────────────
+
+def two_packs(make_bot, tmp_path, owner, **kw):
+    root = str(tmp_path / "packs")
+    todo_pack(root)
+    todo_pack(root, name="todo2")
+    bot = make_bot(pack_dirs=(root,), **kw)
+    c = Client(ui_of(bot))
+    c.login(owner)
+    return bot, c
+
+
+def test_badge_is_clamped_to_8():
+    assert pack_glance.normalize({"glance": 1, "badge": "今天 4200000 元"})["badge"] == "今天 4200…"
+    assert len(pack_glance.normalize({"glance": 1, "badge": "x" * 30})["badge"]) == 8
+
+
+def test_toolbar_is_empty_by_default_and_offers_a_one_time_hint(make_bot, tmp_path, owner):
+    bot, c = two_packs(make_bot, tmp_path, owner)
+    status, t = c.get("/api/toolbar")
+    assert status == 200 and t["pins"] == [] and t["max_chips"] == 6       # 不會自己釘
+    assert [p["pack"] for p in t["packs"]] == ["todo", "todo2"] and t["packs"][0]["icon"] == "✅"
+    assert t["hints"] == ["todo", "todo2"]
+    tools = {p["name"]: p for p in c.get("/api/tools")[1]["packs"]}
+    assert tools["todo"]["glance"] is True and tools["todo"]["glance_hint"] is True
+    status, t = c.post("/api/toolbar/hint", {"pack": "todo", "pin": True})
+    assert status == 200 and t["pins"] == ["todo"] and t["hints"] == ["todo2"]
+    status, t = c.post("/api/toolbar/hint", {"pack": "todo2", "pin": False})
+    assert t["pins"] == ["todo"] and t["hints"] == []                     # 按了「不用」：不釘、也不再問
+    assert {p["name"]: p for p in c.get("/api/tools")[1]["packs"]}["todo2"]["glance_hint"] is False
+    assert c.post("/api/toolbar/hint", {"pack": "money", "pin": True})[0] == 404
+
+
+def test_toolbar_save_order_and_only_known_packs(make_bot, tmp_path, owner):
+    bot, c = two_packs(make_bot, tmp_path, owner)
+    status, t = c.post("/api/toolbar", {"pins": ["todo2", "money", "todo", "todo2", "nope"]})
+    assert status == 200 and t["pins"] == ["todo2", "todo"]
+    assert c.post("/api/toolbar", {"pins": "todo"})[0] == 400
+    assert c.post("/api/toolbar", {"pins": [1]})[0] == 400
+    assert c.get("/api/toolbar")[1]["pins"] == ["todo2", "todo"]
+
+
+def test_toolbar_reads_only_the_pinned_packs(make_bot, tmp_path, owner):
+    bot, c = two_packs(make_bot, tmp_path, owner)
+    assert c.get("/api/glances?only=pinned")[1]["cards"] == []            # 沒釘：一個都不叫
+    c.post("/api/toolbar", {"pins": ["todo2"]})
+    cards = c.get("/api/glances?only=pinned")[1]["cards"]
+    assert [x["pack"] for x in cards] == ["todo2"] and cards[0]["icon"] == "✅"
+    assert [x["pack"] for x in c.get("/api/glances?only=todo")[1]["cards"]] == ["todo"]
+    assert c.get("/api/glances?only=../x")[0] == 400
+
+
+def test_toolbar_is_per_user_and_stored_with_a_version(make_bot, tmp_path, owner):
+    root = str(tmp_path / "packs")
+    todo_pack(root)
+    from conftest import trust_core
+    trust_core(tmp_path / "data", os.path.join(root, "todo"))
+    bot = make_bot(raw={"mode": "server"}, pack_dirs=(root,))
+    bot.make(OTHER_ID, BasicRoles.MEMBER)
+    me, other = Client(ui_of(bot)), Client(ui_of(bot))
+    me.login(owner)
+    other.login(OTHER_ID)
+    me.post("/api/toolbar", {"pins": ["todo"]})
+    assert other.get("/api/toolbar")[1]["pins"] == []
+    stored = ui_of(bot).prefs.get(owner, "toolbar")
+    assert stored == {"schema_version": 1, "pins": ["todo"], "hinted": ["todo"]}
+
+
+def test_toolbar_old_format_is_migrated_and_newer_is_not_overwritten(make_bot, tmp_path, owner):
+    from synox.web import toolbar
+    bot, c = two_packs(make_bot, tmp_path, owner)
+    prefs = ui_of(bot).prefs
+    prefs.set(owner, "toolbar", {"pins": ["todo", 3, "todo2"], "hinted": "x"})          # 0 版（沒有版本號）
+    assert c.get("/api/toolbar")[1]["pins"] == ["todo", "todo2"]
+    data, writable = toolbar.read(prefs, owner)
+    assert writable and data == {"schema_version": 1, "pins": ["todo", "todo2"], "hinted": []}
+    newer = {"schema_version": 9, "pins": ["todo2"], "future": True}
+    prefs.set(owner, "toolbar", newer)
+    t = c.get("/api/toolbar")[1]
+    assert t["pins"] == ["todo2"] and t["writable"] is False
+    assert c.post("/api/toolbar", {"pins": ["todo"]})[0] == 409
+    assert c.post("/api/toolbar/hint", {"pack": "todo", "pin": True})[0] == 409
+    assert prefs.get(owner, "toolbar") == newer                                         # 沒有被舊格式蓋掉
+
+
+def test_toolbar_chain_has_no_gaps():
+    from synox.web import toolbar
+    assert toolbar.TOOLBAR.gaps() == []
+
+
+def test_icon_of():
+    from synox.web.toolbar import icon_of
+    assert icon_of("✅ 待辦") == "✅" and icon_of("💰 記帳") == "💰"
+    assert icon_of("記帳本") == "記" and icon_of("") == "•"
