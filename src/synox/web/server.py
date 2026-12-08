@@ -1212,6 +1212,8 @@ class WebUI:
             channel.attachments = files              # agent/__init__.py 的 AgentFallback 會拿去（只有網頁有這個欄位）
         if quote:
             channel.reply_quote = quote              # 同上：AgentFallback 交給 loop.run_turn(quote=…)
+        if target:
+            channel.reply_to_id = target["id"]       # 回覆的是哪一則（AI 問使用者的「我正在聽」，agent/ask.py，docs/adr/0059）
         said = text or "（使用者只傳了附件）"
         inbound = Inbound(WEB, user.tg_id, user.tg_id, said, username=user.username or "web", sent_at=time.time())
         route = self.app.dispatcher.handle(channel, inbound)
@@ -1254,10 +1256,14 @@ class WebUI:
         self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」")
         cb = CallbackInfo(chat_id=user.tg_id, message_id=message_id, cq_id="web", clicker_id=user.tg_id,
                           data=callback, text=msg.get("text", ""), message_date=float(msg.get("at") or time.time()))
-        route = self.app.dispatcher.handle(self.channel(user, chat_id),
-                                           Inbound(WEB, user.tg_id, user.tg_id, button=cb,
-                                                   username=user.username or "web"))
-        return _json(200, {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)})
+        channel = self.channel(user, chat_id)
+        route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
+                                                            username=user.username or "web"))
+        out = {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)}
+        listen = getattr(channel, "listen_reply", None)   # 按了〔我自己輸入〕：畫面把輸入框接成回覆那一則（docs/adr/0059）
+        if isinstance(listen, dict) and isinstance(listen.get("id"), int):
+            out["listen"] = {"id": listen["id"], "from": "bot", "text": str(listen.get("text") or "")}
+        return _json(200, out)
 
     # ── 新手教學（synox/tour；畫面是 static/tour.js）──────────────────
 

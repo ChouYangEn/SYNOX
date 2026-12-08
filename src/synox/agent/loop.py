@@ -44,6 +44,8 @@ AI 助理的一輪（spec §5、§7）：
   finally 收（_close_turn）；_turn_body 拆成幾步（_prepare、_step_model、_parse_reply、_answer、_run_calls），
   在固定的位置叫掛點（on_turn_start、before_model、after_model、before_tool、after_tool、on_turn_end）。
   每個出口在原地照舊送、照舊寫記憶，然後 ctx.finish(出口代號)。追蹤檔（agent/trace.py）是第一個掛上來的 hook。
+- 問使用者（docs/adr/0059，agent/ask.py）：agent.ask_buttons 開著、私訊的主輪才給 system__ask_user；呼叫＝一則「問題＋選項按鈕
+  ＋〔我自己輸入〕」、出口 asked。答案是下一則人話（按鈕或回覆「我正在聽」），走打字的同一條路，問題原文用引用帶給 AI。
 """
 
 from __future__ import annotations
@@ -839,6 +841,8 @@ class AgentLoop:
             tools.append(skills_mod.read_tool_spec(skills))
         if any(t.name != skills_mod.SKILL_READ for t in tools):
             tools.append(tools_mod.cannot_do_spec())
+            if self._ask_offered(user, chat_id):
+                tools.append(tools_mod.ask_spec())
         text = prompt_mod.join(self.system_prompt(skills, tools, native, user, "0" * 16),
                                self.turn_layer(tools, "0" * 16))
         specs = json.dumps([{"name": t.name, "description": t.description, "parameters": t.parameters}
@@ -1682,6 +1686,8 @@ class AgentLoop:
             tools.append(tools_mod.cannot_do_spec())
         if commands and delegate_mod.offer(self, self._turn_ctx(), 0):   # 子 agent 派工（docs/adr/0052；關著＝不加）
             tools.append(tools_mod.delegate_spec(delegate_mod.offerable(self, tools)))
+        if commands and self._ask_offered(user, chat_id):   # 問使用者＋按鈕（docs/adr/0059；關著＝不加）
+            tools.append(tools_mod.ask_spec())
         native = bool(self.adapter.supports_tools)
         nonce = delimit.new_nonce()                 # 這一輪的分隔符（第 5 關）
         if callable(asked):                          # 〔▶ 接著做〕（docs/adr/0053）：做過的要包在這一輪的分隔符裡
@@ -1948,7 +1954,12 @@ class AgentLoop:
                 self._finish(kernel.EXIT_CANNOT_DO)
                 return _STOP
             again = write_again = False
-            if call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
+            if call.name == tools_mod.ASK_USER and sub is None and self._ask_offered(user, chat_id):
+                problem = self._ask_user(api, chat_id, user, st, call, keep)   # 問使用者＋按鈕（docs/adr/0059）
+                if not problem:
+                    return _STOP
+                result, carded, ok = problem, False, False   # 參數不對：一句話交回 AI，這一輪照常
+            elif call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
                 result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
                 executed += 1
                 st.seen.clear()                            # 小幫手可能改了東西：之前記的結果都不算數了
@@ -2243,6 +2254,40 @@ class AgentLoop:
         logging.info("[AGENT] chat %s: AI said it cannot do this (reason %d chars)", chat_id, len(reason))
         answer = self.say(api, chat_id, said_mod.merge([lead] if lead else [], f"做不到：{reason or '（AI 沒有說原因）'}"))
         self.remember(chat_id, text, answer, user)
+
+    def _ask_offered(self, user, chat_id) -> bool:
+        """這一輪給不給 system__ask_user（docs/adr/0059）：agent.ask_buttons 開著（頻道 AI 一律關）、私訊（聊天就是這個人）、
+        不是子輪。關著＝工具清單與提示一字不變。"""
+        if not self.opt("ask_buttons"):
+            return False
+        ctx = self._turn_ctx()
+        if ctx is not None and ctx.parent is not None:
+            return False
+        try:
+            return int(chat_id) == int(getattr(user, "tg_id", 0) or 0) != 0
+        except (TypeError, ValueError):
+            return False
+
+    def _ask_user(self, api, chat_id: int, user, st: TurnState, call: ToolCall, keep: bool) -> str:
+        """AI 呼叫 system__ask_user（docs/adr/0059）：選項當資料清乾淨（ask.clean）→ 問題過完成宣稱檢查 → 記進 AskDesk →
+        送一則「問題＋按鈕」（送出匣開著＝排成答案）→ 記憶記問題與選項 → 出口 asked。回 ""＝這一輪結束；
+        回一句話＝參數不對（交回 AI、這一輪照常）。答案之後是一則人話（ask.start_answer／AgentFallback.handle）。"""
+        from synox.agent import ask as ask_mod
+        asked = ask_mod.clean(call.args, mask=lambda t: self._masked(t, user))
+        if asked.problem:
+            return asked.problem
+        if self.claim_verdict(asked.question, st.ledger, st.guard, False).kind == claims_mod.REJECT:   # 問句不查承諾（「要提醒你嗎？」）
+            return ask_mod.CLAIM_IN_QUESTION
+        token = ask_mod.desk_of(self.app).open(int(getattr(user, "tg_id", 0) or 0), int(chat_id),
+                                               ask_mod.surface_of(api), asked.question, asked.options)
+        text = self._with_lead(chat_id, st, st.ledger, asked.question) if keep else asked.question
+        logging.info("[AGENT] chat %s: AI asked the user (%d option(s), %d left out)", chat_id, len(asked.options),
+                     asked.dropped)
+        self._emit(api, chat_id, outbox_mod.ANSWER, text, ask_mod.markup(token, asked.options))
+        self.remember(chat_id, st.text, ask_mod.memory_text(text, asked.options), user)
+        self._sent(kernel.SENT_ANSWER)
+        self._finish(kernel.EXIT_ASKED)
+        return ""
 
     def _cannot_do_reason(self, call: ToolCall, user) -> str:
         """system__cannot_do 的原因：壓成一行、遮掉 secret 與 token 樣式、最多 CANNOT_DO_MAX 字（子輪交回父輪也用這一份）。"""

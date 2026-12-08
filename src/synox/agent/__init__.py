@@ -56,10 +56,14 @@ class AgentFallback:
         bot = policy.current_bot()                   # 收訊的 bot：AI 那一輪在別的執行緒，要帶過去（工具清單照它過濾）
         attached = getattr(api, "attachments", None)   # 網頁對話的附件（web/uploads.py；只有網頁的 channel 有）
         quote = getattr(api, "reply_quote", None)      # 在回覆哪一則（agent/quote.py；目前只有網頁的 channel 有）
+        from synox.agent import ask
+        question = ask.desk_of(self.app).claim_reply(api, inbound.chat_id, user)
+        if question is not None:                     # 回覆的是「我正在聽」那一則（docs/adr/0059）：這一句就是那個問題的答案
+            quote = ask.quote_of(question)
         qkw = {"quote": quote} if quote else {}
         from synox.agent import media, steer
         # 輪中插話與中斷（docs/adr/0051）：驗證碼已經在最前面攔過了；AI 在跑時這一句接進那一輪（或叫停），不另開一輪。
-        # 有附件、圖、引用的不插（排進佇列，下一輪才看）。agent.steering 關＝START，下面照舊。
+        # 有附件、圖、引用的不插（排進佇列，下一輪才看；問題的答案也是引用）。agent.steering 關＝START，下面照舊。
         has_media = bool(attached) or bool(quote) or str(text or "").startswith(media.MEDIA_PREFIX)
         if steer.offer(self.loop, api, inbound.chat_id, user, text, has_media=has_media) in (steer.STOPPED,
                                                                                             steer.INJECTED):
@@ -243,6 +247,10 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
         g.leaf("ai_budget", cmd_budget, "設某個人每月的 AI 額度（美元）", usage="<id> <美元|default>",
                effect=WRITE, role=app.users.top_role, ai=False)
     registry.bind_callback(PREFIX, "agent.ai_approve", desk.on_button)
+    from synox.agent import ask as ask_mod
+    ask_desk = ask_mod.AskDesk(app)                  # AI 問使用者的按鈕（docs/adr/0059）：綁 agent.ai＝跟打字給 AI 同一個權限
+    app.extras["synox_ask_desk"] = ask_desk
+    registry.bind_callback(ask_mod.PREFIX, "agent.ai", ask_desk.on_button)
     from synox.agent.fallback_card import PREFIX as FALLBACK_PREFIX, FallbackDesk
     fallback = FallbackDesk(app)                     # 備援的「先問我」卡（llm.waterfall.mode=ask，docs/adr/0046）
     app.extras["synox_fallback_desk"] = fallback

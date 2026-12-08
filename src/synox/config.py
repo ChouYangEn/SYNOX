@@ -203,7 +203,8 @@ AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (
                          "deferred_claude_retries": (0, 10)}
 # 一輪的幾個小改（docs/adr/0054）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝用的地方（AgentLoop.opt）套這些值。
 AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": True, "answer_rules": True,
-                       "note_expired": True}
+                       "note_expired": True,
+                       "ask_buttons": True}       # AI 問使用者：選項畫成按鈕＋我自己輸入（docs/adr/0059）
 # 子 agent 派工（docs/adr/0052 §7）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/delegate.py 套這些值（預設關）。
 AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                            "subagent_seconds": 180}

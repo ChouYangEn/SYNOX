@@ -87,6 +87,7 @@ docs/adr/0055-context-window-auto.md
 docs/adr/0056-one-synox-per-computer.md
 docs/adr/0057-official-pack-trust-is-core.md
 docs/adr/0058-turn-results-room-and-repeat-calls.md
+docs/adr/0059-ask-user-buttons.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -264,6 +265,7 @@ src/synox/__main__.py
 src/synox/agent/__init__.py
 src/synox/agent/aicall.py
 src/synox/agent/approve.py
+src/synox/agent/ask.py
 src/synox/agent/auto.py
 src/synox/agent/budget.py
 src/synox/agent/capture.py

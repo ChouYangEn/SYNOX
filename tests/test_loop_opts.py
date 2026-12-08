@@ -8,7 +8,7 @@ from synox.config import AGENT_LOOP_DEFAULTS, DEFAULT_AGENT, parse_agent
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
-KEYS = ("keep_text", "forged_marks", "plain_errors", "answer_rules", "note_expired")
+KEYS = ("keep_text", "forged_marks", "plain_errors", "answer_rules", "note_expired", "ask_buttons")   # ask_buttons：docs/adr/0059
 
 
 def test_the_keys_and_defaults():

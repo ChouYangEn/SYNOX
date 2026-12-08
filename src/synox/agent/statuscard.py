@@ -56,7 +56,8 @@ LINE_CARDED = "⏸ 等你按確認卡"
 LINE_STOPPED = "⏹ 停了 · {s} 秒"
 LINE_FAILED = "⚠️ 沒做完 · {s} 秒"
 DONE_EXITS = (kernel.EXIT_VISION_NONE, kernel.EXIT_CLAIM_BLOCKED, kernel.EXIT_CLAIM_NUDGED, kernel.EXIT_ANSWERED,
-              kernel.EXIT_CANNOT_DO, kernel.EXIT_OUT_OF_STEPS, kernel.EXIT_WAKE_QUIET)
+              kernel.EXIT_CANNOT_DO, kernel.EXIT_OUT_OF_STEPS, kernel.EXIT_WAKE_QUIET,
+              kernel.EXIT_ASKED)                       # 問了使用者（docs/adr/0059）：這一輪做完了，等他回答
 STOP_EXITS = (kernel.EXIT_CANCELLED, kernel.EXIT_FORCED)
 
 

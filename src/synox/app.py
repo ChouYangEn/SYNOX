@@ -98,6 +98,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     from synox.agent import steer as _steer
     if _steer.enabled(agent.agent_settings(config)):
         _steer.install_entry(app)            # 輪中插話（docs/adr/0051）：包在最外層，拿那則訊息的 id 按 👀（vendor 不改）
+    from synox.agent import ask as _ask
+    _ask.install_entry(app)                  # AI 問使用者（docs/adr/0059）：記下「回覆哪一則」，認「我正在聽」的回覆（vendor 不改）
     runtime.install(app, config, vault, config_path=config_path or "")   # 要在 agent 之後（拿 adapter）、schedule 之前
     from synox.agent import deferred as _deferred
     _deferred.install(app, config, vault)    # AI 叫不動時的延後工作（docs/adr/0053）：佇列、runtime 任務、/ai_retry_list

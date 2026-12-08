@@ -713,7 +713,7 @@ class DeferredHook(TurnHook):
     name = "deferred"
     order = 50
     SUCCESS = (kernel.EXIT_CLAIM_BLOCKED, kernel.EXIT_CLAIM_NUDGED, kernel.EXIT_ANSWERED, kernel.EXIT_CANNOT_DO,
-               kernel.EXIT_CARDED, kernel.EXIT_OUT_OF_STEPS)
+               kernel.EXIT_CARDED, kernel.EXIT_OUT_OF_STEPS, kernel.EXIT_ASKED)
 
     def __init__(self, app):
         self.app = app

@@ -43,12 +43,13 @@ EXIT_REPEAT_FAIL = "repeat_fail"            # E16：同一個呼叫連續失敗 
 EXIT_OUT_OF_STEPS = "out_of_steps"          # E17：步數用完（detail：summary｜fallback｜blocked）
 EXIT_CRASH = "crash"                        # E18：沒接住的例外（_close_turn 時 exit 還是空的）
 EXIT_FORGED_INPUT = "forged_input"          # E21：使用者原話裡有偽造的分隔符，不叫模型（docs/adr/0054）
+EXIT_ASKED = "asked"                        # E22：system__ask_user，問題＋按鈕送出、等使用者回答（docs/adr/0059）
 # E19／E20：使用者叫停／強制停（docs/adr/0051）；sub_limit：子輪的步數、秒數或 token 到上限（docs/adr/0052，只有子輪會用）
 EXIT_CANCELLED, EXIT_FORCED, EXIT_SUB_LIMIT = "cancelled", "forced", "sub_limit"
 EXITS = (EXIT_BUDGET_BEFORE, EXIT_VISION_NONE, EXIT_VISION_NO_PARTS, EXIT_VISION_FAILED, EXIT_BUDGET_MID,
          EXIT_FALLBACK_ASK, EXIT_LLM_ERROR, EXIT_ADAPTER_CRASH, EXIT_WAKE_QUIET, EXIT_CLAIM_BLOCKED, EXIT_CLAIM_NUDGED,
          EXIT_ANSWERED, EXIT_CANNOT_DO, EXIT_CARDED, EXIT_REPEAT_FAIL, EXIT_OUT_OF_STEPS, EXIT_CRASH,
-         EXIT_CANCELLED, EXIT_FORCED, EXIT_FORGED_INPUT)
+         EXIT_CANCELLED, EXIT_FORCED, EXIT_FORGED_INPUT, EXIT_ASKED)
 
 # ctx.sent 的種類（給追蹤看「這一輪送了哪幾種東西」）
 SENT_ANSWER, SENT_ERROR, SENT_NOTE, SENT_CARD = "answer", "error", "note", "card"

@@ -1802,7 +1802,13 @@
   function press(chat, messageId, data, btn) {
     if (btn) { btn.disabled = true; }
     return api("POST", "/api/chat/" + encodeURIComponent(chat) + "/press", { message_id: messageId, data: data })
-      .then(function () { poll(); setTimeout(poll, 700); })
+      .then(function (r) {
+        poll(); setTimeout(poll, 700);
+        // AI 問的問題按了〔我自己輸入〕（docs/adr/0059）：輸入框接成「回覆『我正在聽』那一則」並 focus；回覆它才會接上問題
+        if (r && r.listen && typeof r.listen.id === "number" && chat === current && window.SynoxReply) {
+          startReply({ id: r.listen.id, from: "bot", text: String(r.listen.text || "") });
+        }
+      })
       .catch(function (e) { toast(e.message); if (btn) { btn.disabled = false; } });
   }
   $("new-chat").addEventListener("click", newChat);
