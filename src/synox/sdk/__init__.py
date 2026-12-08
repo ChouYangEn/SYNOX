@@ -835,7 +835,7 @@ def run_command(folder: str, command: str, args: List[str], *, data_dir: Optiona
         return 1
     glance_route = (m.web or {}).get("glance") or ""
     if (glance_route and (m.web.get("routes") or {}).get(glance_route) == command) or pack_glance.unwrap(reply):
-        return glance_report(m, reply, say)          # 摘要卡（ADR 0060）：照 glance: 1 檢查，印工具列與卡片長怎樣
+        return glance_report(m, reply, say)          # 摘要卡（ADR 0060）：照 glance: 1 檢查，印分頁與卡片長怎樣
     from synox.agent import structured
     say("SYNOX 會回：" + (render.render(structured.for_people(reply)) or "（沒有輸出）"))
     has, payload = structured.payload_of(reply)
@@ -845,7 +845,7 @@ def run_command(folder: str, command: str, args: List[str], *, data_dir: Optiona
 
 
 def glance_report(m, reply, say) -> int:
-    """摘要卡的試跑結果：格式的問題（會被截斷的也列）＋工具列的小標籤與 🔔「工具」分頁那張卡的文字預覽。
+    """摘要卡的試跑結果：格式的問題（會被截斷的也列）＋🔔 面板那個分頁、側欄小標籤的文字預覽。
     回 0＝SYNOX 畫得出來、1＝畫不出來（卡片會寫「暫時讀不到」）。"""
     from synox.web.toolbar import icon_of
     found = pack_glance.problems(reply, [c["name"] for c in m.commands] if m.kind == "cli" else None,
@@ -895,7 +895,7 @@ def glance_check_lines(m) -> List[str]:
         lines.append(f"   看輸出的格式與長相：synox-sdk run {target or route} --pack <資料夾>"
                      "（或 synox-sdk check <資料夾> --run-glance）")
     else:
-        lines.append("   kind=python 的摘要在 SYNOX 裡跑：裝起來之後看 🔔「工具」分頁；"
+        lines.append("   kind=python 的摘要在 SYNOX 裡跑：裝起來之後〔放到面板〕、看 🔔 面板的那一頁；"
                      "格式可以先用 synox.packs.glance.problems(...) 檢查。")
     return lines
 
@@ -1010,7 +1010,7 @@ def main(argv=None) -> int:
     p.add_argument("--title", default="")
     p.add_argument("--app", action="store_true", help="多一個完整的網頁畫面（工具服務；只給 --kind python）")
     p.add_argument("--panel", action="store_true", help="多一個工具頁的小面板 panel.html（預設不產生）")
-    p.add_argument("--glance", action="store_true", help="多一個摘要卡（工具列的小標籤＋🔔「工具」分頁；web.glance）")
+    p.add_argument("--glance", action="store_true", help="多一個摘要卡（🔔 面板的工具分頁＋一顆帶輸入格的按鈕；web.glance）")
     p = sub.add_parser("run", help="本機試跑一個指令（照 SYNOX 的代換與參數檢查，不用開 SYNOX）")
     p.add_argument("command")
     p.add_argument("args", nargs="*", help="跟在 Telegram 打的一樣：照位置填，或 key=value")

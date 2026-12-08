@@ -30,7 +30,7 @@ FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 KINDS = ("cli", "python")                     # 有 route 的 kind 才能寫 glance
 
 LIMITS = {"title": 40, "text": 80, "sub": 120, "badge": 12, "empty": 80, "more": 80, "label": 12,
-          "chip": 8,                          # 最上層的 badge：工具列標籤、分頁上的字（「3」「今天 420」）
+          "chip": 8,                          # 最上層的 badge：分頁與側欄小標籤上的字（「3」「今天 420」）
           "placeholder": 40, "option": 20}
 MAX_ITEMS = 8
 MAX_CARD_ACTIONS = 3                          # 卡片上的（打卡、記一筆、加一行）
@@ -355,7 +355,7 @@ def problems(data: Any, commands=None, declared=None) -> List[str]:
         if k not in TOP_KEYS and k not in ("ok", "message", "data"):
             out.append(f"不認得的鍵 {k!r}（SYNOX 不看）")
     long("title", g.get("title"), "title")
-    long("badge（工具列上的字）", g.get("badge"), "chip")
+    long("badge（分頁上的字）", g.get("badge"), "chip")
     long("empty", g.get("empty"), "empty")
     long("more", g.get("more"), "more")
     check_actions("actions", g.get("actions"), MAX_CARD_ACTIONS)
@@ -388,7 +388,7 @@ def _preview_action(a: dict) -> str:
 
 
 def preview_lines(card: dict, tool: str, icon: str) -> List[str]:
-    """normalize 之後的卡片 → 文字預覽（synox-sdk run）：分頁與工具列的字＋那一頁長怎樣。"""
+    """normalize 之後的卡片 → 文字預覽（synox-sdk run）：分頁與側欄小標籤的字＋那一頁長怎樣。"""
     lines = []
     badge = card.get("badge") if card.get("state") == OK else ""
     tail = " " + badge if badge else ""

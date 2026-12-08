@@ -317,14 +317,188 @@ def sync():
   `pack.on_event(on, rule_id, do, state="ok", tag=…, emits=[…])`（見 adr/0004 §2）。kind=mcp（`--mcp`）這一版不送狀態。
 - 設計與規則：[adr/0001](adr/0001-runtime-loop-heartbeat-mother-session.md) §2、[adr/0004](adr/0004-activator-event-driven-rules.md)。
 
+## 摘要卡（`web.glance`）：讓你的工具出現在 🔔 面板
+
+使用者把你的工具「放到面板」之後，SYNOX 網頁的 🔔 面板在「通知」「鬧鐘」後面多一個分頁，就是你的工具：
+看得到今天的東西、按得到你的按鈕（打卡、記一筆、加一行），不用打開你的工具。側欄 ⏰ 旁邊也會多一個小標籤（圖示＋你給的 `badge`）。
+
+- **你只給資料**（一個 JSON 物件，格式 `glance: 1`），SYNOX 自己畫（純文字、沒有連結、照下面的上限截斷）。你的 HTML／JS 不會進主頁。
+- **按鈕＝使用者自己下你這個工具的指令**：只能是你自己的、**而且列在 pack.json `web.glance.actions` 的**指令。SYNOX 驗過權限、欄位、第 4 關才送，
+  結果跟在工具頁打指令一模一樣（`needs_confirm` 也照樣出確認卡）。
+- **不會自己釘**：裝好後使用者會看到一次「這個工具可以放到 🔔 面板」。內容只有那個人自己的（`pack.store.of(user)`），不給 AI。
+- 規則與為什麼：[adr/0060](adr/0060-pack-glance-cards.md)。最快的開始：`synox-sdk init <資料夾> --kind python --name x --glance`。
+
+### 1. 在 pack.json 宣告
+
+```json
+"web": {"glance": {"route": "today", "actions": ["checkin", "spend"]}}
+```
+
+| 鍵 | 規則 |
+|---|---|
+| `web.glance` | 字串（只有 route，沒有按鈕）或物件 `{"route", "actions"}`；只有 kind=cli、kind=python 能寫 |
+| `route` | 小寫英數字、`-`、`_`，32 字內。寫了等於也宣告了 `GET /<route>`。kind=cli：由**同名**（或 `web.routes` 指定）、**`READ`、沒有必填欄位**的 command 回答；kind=python：`install` 裡 `pack.web_route("<route>", fn)`，`fn(user)` 回下面的物件 |
+| `actions` | 卡片上可以按的指令（白名單）：你自己的指令名（`^[a-z][a-z0-9_]{0,31}$`），不重複，最多 8 個；kind=cli 要每個都在 `cli.commands` 裡。沒寫＝沒有按鈕 |
+
+寫錯：安裝時拒（訊息講清楚）；已經裝好的舊版載入時只當作沒寫。pack.json 在鎖裡：裝好之後才多列一個指令＝要重新核准。
+
+### 2. 工具回的東西：`glance: 1`
+
+可以直接印這個物件，也可以 `return` 它（`@tool` 會包成信封 `{"ok": true, "data": …}`，SYNOX 兩種都認）。
+
+| 鍵 | 型別 | 上限 | 說明 |
+|---|---|---|---|
+| `glance` | 整數 | 一定是 `1` | 比 1 大＝SYNOX 顯示「要較新的 SYNOX」；沒有或不是整數＝「暫時讀不到」 |
+| `title` | 字串 | 40 字 | 分頁最上面那一行（沒寫＝工具名稱） |
+| `badge` | 字串 | **8 字** | 分頁標籤與側欄小標籤上的字，例如 `"3"`、`"今天 420"` |
+| `actions` | 清單 | **3 個** | 卡片上的按鈕（第一顆是主要的顏色）；格式見下面「動作」 |
+| `items` | 清單 | **8 項** | 多的丟掉，`more` 沒寫就補「還有 N 項」 |
+| `items[].text` | 字串 | 80 字 | 一定要有（沒有的那一項丟掉） |
+| `items[].sub` | 字串 | 120 字 | 下面那行小字 |
+| `items[].badge` | 字串 | 12 字 | 右邊的小標籤 |
+| `items[].actions` | 清單 | **每項 2 個** | 這一項的按鈕（例如「完成」「刪掉」） |
+| `empty` | 字串 | 80 字 | 沒有項目時那一行 |
+| `more` | 字串 | 80 字 | 最後一行（例如「還有 3 件」） |
+
+- 超過上限的 SYNOX 截斷（最後一個字換成「…」）；換行換成空白；控制字元、雙向文字控制、零寬字元拿掉。不認得的鍵不看。
+- **沒有連結**：網址只是字。唯一的連結是 SYNOX 畫的「打開工具」。
+- 整個 route 要在 **4 秒**內回（所有工具共用這 4 秒）；太慢、丟例外、格式不對＝你那一頁寫「暫時讀不到」，別人的照常。錯誤訊息不會給使用者看。
+
+### 3. 動作（按鈕）
+
+```json
+{"label": "記一筆", "command": "spend", "args": {"cat": "餐"},
+ "input": [{"field": "amount", "kind": "number", "label": "金額", "min": 0, "max": 100000, "step": 1},
+           {"field": "note", "kind": "text", "label": "備註", "placeholder": "午餐", "maxlen": 40}]}
+```
+
+| 鍵 | 上限 | 說明 |
+|---|---|---|
+| `label` | 12 字 | 按鈕上的字（一定要有） |
+| `command` | — | 你自己的指令名（沒有點、斜線），**而且列在 `web.glance.actions`** |
+| `args` | 4 個鍵，值 100 字 | 固定的欄位值。鍵要是那個指令的欄位；值不能空、不能有換行、不能以 `/` 或 `-` 開頭、不能含「欄位名=」，還要過那個欄位自己的檢查。**SYNOX 記在伺服器，網頁改不了** |
+| `input` | **2 格** | 要使用者填的格子：一個物件或兩個的清單（下表）。同一個欄位不能又在 `args`、又要人填 |
+
+**那個指令的必填欄位都要有**（`args` 或 `input`）。
+
+| `input` 的鍵 | 說明 |
+|---|---|
+| `field` | 那個指令的欄位名（一定要有） |
+| `kind` | `text`（預設）、`number`、`choice`、`date`、`time` |
+| `label` | 12 字；格子上面那個字（沒寫＝欄位名） |
+| `placeholder` | 40 字；格子裡的灰字 |
+| `maxlen` | `text` 才有：1–200（預設 200） |
+| `min`、`max`、`step` | `number` 才有：不能是負的，`step` 要大於 0；值不收負號、不收科學記號 |
+| `options` | `choice` 才有：1–6 個、不重複、每個 20 字內、前後沒有空白 |
+
+| `kind` | 網頁畫成 | 送給你的值 | 那個欄位（pack.json `fields[].kind`）要是 |
+|---|---|---|---|
+| `text` | 一行字 | 前後空白拿掉 | `text` |
+| `number` | 數字（手機是數字鍵盤） | `120`、`12.5` | `int`、`number`、`text` |
+| `choice` | 下拉選單 | 選到的那個字 | `choice`（每個選項都要在欄位的 `choices` 裡）、`text`、`bool` |
+| `date` | 日期 | `2026-12-08` | `text` |
+| `time` | 時間 | `08:30` | `text` |
+
+不合（指令沒列、對不到欄位、種類合不來、必填沒有、這個人沒權限）＝**那一顆按鈕不出現**，其他照畫。`synox-sdk run` 會告訴你為什麼。
+
+**按下去會發生什麼**（全部在伺服器）：每人每分鐘最多 20 次 → 找回你那一顆的固定值 → 照**現在的** pack.json 與指令再驗一次 →
+每個值照上表、`arg_problem`、欄位自己的檢查、第 4 關驗 → DANGER 或 `confirm: true` 的指令先跳 SYNOX 的確認框 →
+`/<指令> 欄位=值 …` 送進「🧰 工具頁」（跟使用者自己打的一樣）→ 你的第一句回覆變成一個小提示、卡片重新讀。
+你回 `needs_confirm`（[確認來回](#確認來回看了資料才知道危險)）就出同一張確認卡，按 ✅ 才真的做。
+
+### 4. 三個例子
+
+**打卡**（一下就好；kind=python）：
+
+```python
+import time
+from isdtelekit.core.registry import WRITE
+from synox.packs import kit
+from synox.sdk.author import glance, glance_action, glance_item
+
+
+def install(app, pack):
+    def checkin(api, chat_id, user, values):
+        pack.store.of(user).update(lambda d: d.setdefault("days", []).append(time.strftime("%m/%d %H:%M")), {"days": []})
+        api.send_message(chat_id, "打卡了 ✅")
+
+    def today(user):
+        days = pack.store.of(user).load({"days": []})["days"]
+        return glance([glance_item(d) for d in days[-5:][::-1]], title=f"連續 {len(days)} 天", badge=str(len(days)),
+                      actions=[glance_action("打卡", "checkin")], empty="今天還沒打卡")
+
+    kit.command(pack.group, "checkin", checkin, "打卡", effect=WRITE)
+    pack.web_route("today", today)
+```
+
+```json
+"web": {"glance": {"route": "today", "actions": ["checkin"]}}
+```
+
+**記一筆**（金額＋備註；kind=cli，任何語言）——pack.json：
+
+```json
+"cli": {"commands": [
+  {"name": "today", "effect": "READ", "argv": ["today"], "ai": false, "summary": "今天的摘要"},
+  {"name": "spend", "effect": "WRITE", "argv": ["spend", "--amount={amount}", "--note={note}"], "summary": "記一筆",
+   "fields": [{"name": "amount", "ask": "金額", "required": true, "kind": "number"},
+              {"name": "note", "ask": "備註"}]}]},
+"web": {"glance": {"route": "today", "actions": ["spend"]}}
+```
+
+`today` 印：
+
+```json
+{"glance": 1, "title": "今天花了 205 元", "badge": "今天 205",
+ "actions": [{"label": "記一筆", "command": "spend", "input": [
+   {"field": "amount", "kind": "number", "label": "金額", "placeholder": "120", "min": 0, "max": 100000, "step": 1},
+   {"field": "note", "kind": "text", "label": "備註", "placeholder": "午餐", "maxlen": 40}]}],
+ "items": [{"text": "120 元", "sub": "午餐"}, {"text": "85 元", "sub": "早餐"}],
+ "empty": "今天還沒記帳"}
+```
+
+**加一行筆記**（一格字）：
+
+```python
+glance([glance_item(t) for t in lines[-8:]], title="隨手記", badge=str(len(lines)),
+       actions=[glance_action("加一行", "add",
+                              input=glance_input("line", "text", label="內容", placeholder="想到什麼", maxlen=200))],
+       empty="還沒有筆記")
+```
+
+`glance`、`glance_item`、`glance_action`、`glance_input` 在 `synox.sdk.author`（單檔版 `synox_sdk.py` 也有）：照同一份上限先檢查，
+超過的直接丟 `ValueError`，你在自己的電腦就知道。
+
+### 5. 試
+
+- `synox-sdk check <資料夾>`：看宣告（route 由誰回答、可以按哪些指令）。**不執行任何程式**。
+- `synox-sdk check <資料夾> --run-glance`：kind=cli 跑一次 `today`，照上面的規則檢查（有問題結束碼 1）。
+- `synox-sdk run today --pack <資料夾>`：列出格式問題（會被截斷的、按鈕的指令沒列在 `actions` 的、輸入格不對的），再印文字預覽：
+
+```
+✅ 摘要卡的格式沒問題（glance: 1）
+SYNOX 會畫成（…）：
+  分頁：〔💰 記帳 今天 205〕　側欄小標籤：〔💰 今天 205〕
+  ┌ 💰 記帳
+  │ 今天花了 205 元
+  │ [金額：number（120）] [備註：text（午餐）] 〔記一筆〕→ spend
+  │ • 120 元
+  │   午餐
+  └ 〔打開工具〕
+```
+
+- kind=python 的 `today` 在 SYNOX 裡跑：裝起來、〔放到面板〕、打開 🔔 看那一頁；格式可以先用 `synox.packs.glance.problems(物件, 指令名, actions)` 檢查。
+
 ## synox-sdk 指令
 
 ```
 synox-sdk init --from tool.py --name x --title "…" [資料夾]   從 @tool 函式產生 pack.json＋SKILL.md（資料夾預設＝tool.py 旁邊）
 synox-sdk run <指令> [參數…] [--pack 資料夾] [--data 資料夾]   本機試跑：跟在 Telegram 打的一樣（照位置填、key=value）
 synox-sdk check <資料夾>                                       SYNOX 安裝時的宣告檢查（第 1 關）＋靜態掃描（第 2 關）
+synox-sdk check <資料夾> --run-glance                          再跑一次摘要卡（kind=cli）照 glance: 1 檢查（平常 check 不執行程式）
 synox-sdk zip <資料夾>                                         → dist/<name>-<version>.synoxpack（算好 integrity.sha256）
 synox-sdk init <資料夾> --kind cli|python --name x [--panel]   不用 @tool 的範本（任何語言的命令列工具、python pack）；--panel 才多一個面板
+                                                               --glance 多一個摘要卡（🔔 面板的分頁＋一顆帶輸入格的按鈕）
 synox-sdk keygen --out <路徑>.pem                              產生你自己的簽章鑰匙（下面「簽章」）
 synox-sdk sign <檔>.synoxpack --key <私鑰>.pem [--out <檔>]     在 .synoxpack 裡加上簽章（先 zip 再 sign）
 synox-sdk verify <檔>.synoxpack                                 看安裝時會顯示什麼標章

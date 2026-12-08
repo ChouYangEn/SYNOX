@@ -161,6 +161,18 @@ SYNOX 沒開的時候，它照同一份提醒資料到點就跳視窗、送 Tele
 設定存在 `data/remind/settings.json`。伺服器版、不是 Windows 的電腦沒有電腦視窗、也不跑哨兵（只有聊天與網頁）。
 試看看視窗長什麼樣子：`python -m synox remind-window --demo`（放一張試跳的卡，不碰 SYNOX 的資料）。
 
+## 工具的分頁（ADR 0060）
+
+裝的工具宣告了摘要卡（pack.json `web.glance`）、而且你按了〔放到面板〕，🔔 面板在「通知」「鬧鐘」後面就多一個那個工具的分頁（最多 4 個；其他的、還有放上去／拿掉／排順序在最後一個「⋯」分頁）。樣子跟「鬧鐘」分頁一樣：一行標題、可以按的按鈕（打卡、記一筆＋金額與備註、加一行），一列一列的項目，最下面一行小字說內容是工具給的。
+
+- **打開那一頁才讀**、按 ⟳ 再讀、按了按鈕之後再讀；不輪詢。每個工具最多等 4 秒，壞掉、太慢的只有那一頁寫「暫時讀不到」。
+- 按鈕＝你自己下那個工具的指令（跟工具頁一樣，結果也在「🧰 工具頁」對話裡）；危險的先問；第一句回覆用小提示顯示。
+- 側欄 ⏰ 旁邊的小標籤（圖示＋數字，例如「✅ 3」）是同一份釘選：點了打開那一頁；〔＋〕打開「⋯」。
+- 不會自己釘：新裝的工具在安裝完成頁、工具頁出一次「這個工具可以放到 🔔 面板」。釘選每人一份（網頁偏好的 `toolbar`，有版本）。
+- 這些內容不進通知中心、不送 Telegram／Discord、不給 AI。
+
+作者怎麼寫：[sdk.md「摘要卡」](sdk.md#摘要卡webglance讓你的工具出現在--面板)。
+
 ## 網頁 API（`synox/notify/web_api.py`）
 
 | 方法與路徑 | 做什麼 |
@@ -173,6 +185,8 @@ SYNOX 沒開的時候，它照同一份提醒資料到點就跳視窗、送 Tele
 | `POST /api/notifications/desk` `{"window", "sentinel"}` | 電腦提醒視窗開／關、登入時啟動提醒哨兵（擁有者、Windows 個人版） |
 | `GET /api/alarms` | 接下來的鬧鐘、會在哪裡響、可能漏掉的原因 |
 | `POST /api/alarms/<id>/delete`、`POST /api/alarms/test` | 刪掉、試響一下 |
+| `GET /api/glances?only=<工具>\|pinned`、`POST /api/glances/<工具>/do` | 工具的分頁：摘要卡、按按鈕（`synox/web/glance.py`，ADR 0060） |
+| `GET/POST /api/toolbar`、`POST /api/toolbar/hint` | 釘了哪些工具、順序、「可以放到面板」的提示（`synox/web/toolbar.py`） |
 
 工具完整畫面的「現在關掉」「再給我 30 分鐘」直接用 `/api/apps/<名>/stop`、`/keep`（擁有者、手機驗證規則照舊）。
 

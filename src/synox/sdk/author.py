@@ -351,7 +351,7 @@ def glance_item(text: str, *, sub: str = "", badge: str = "", actions: Sequence[
 
 def glance(items: Sequence[dict] = (), *, title: str = "", badge: str = "", actions: Sequence[dict] = (),
            empty: str = "", more: str = "") -> dict:
-    """摘要卡的內容（格式 glance: 1）。badge＝分頁與工具列上的短字（8 字內，例如「3」「今天 420」）；
+    """摘要卡的內容（格式 glance: 1）。badge＝分頁與側欄小標籤上的短字（8 字內，例如「3」「今天 420」）；
     actions＝卡片上的按鈕（最多 3 顆，例如打卡、記一筆）。超過 8 項只留前 8 項，more 沒寫就補「還有 N 項」。
     直接 return 它（@tool 會包成信封，SYNOX 兩種都認），或 print(json.dumps(...))。"""
     items = list(items)

@@ -33,10 +33,10 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/pack-secrets/<name>   工具頁「連接」：auth.fields 的狀態（有填、最後 4 碼；secret 的值永遠不回）
     POST /api/pack-secrets/<name>   {"values": {欄位: 值}, "clear": [...]}：存進保管箱（空字串＝沿用原值）
                                     個人版只有擁有者、伺服器版每人設自己的
-    GET  /api/glances               🔔「工具」分頁：這個人看得到、有宣告 web.glance 的工具的摘要卡（web/glance.py、ADR 0060；
+    GET  /api/glances               🔔 面板的工具分頁：這個人看得到、有宣告 web.glance 的工具的摘要卡（web/glance.py、ADR 0060；
                                     每張卡各自逾時、壞的只顯示「暫時讀不到」；不輪詢、不存、不給 AI）
-    GET  /api/glances?only=pinned|<name>   只讀工具列上的／某一個工具的
-    GET  /api/toolbar               工具列：釘了哪些、可以釘哪些、哪些要出「可以放到工具列」的提示（web/toolbar.py）
+    GET  /api/glances?only=pinned|<name>   只讀釘上去的／某一個工具的
+    GET  /api/toolbar               釘選（🔔 面板的工具分頁、側欄小標籤）：釘了哪些、可以釘哪些、哪些要出「可以放到 🔔 面板」的提示（web/toolbar.py）
     POST /api/toolbar               {"pins": [...]}：整份換掉（順序）；POST /api/toolbar/hint {"pack", "pin"}：提示按了放或不用
     POST /api/glances/<name>/do     {"action", "command", "values", "confirm"}：摘要卡上的動作＝這個工具自己的、pack.json 列出的指令，
                                     伺服器用代號找回固定的值、重新驗過（輸入欄、policy.decide、第 4 關、每人每分鐘上限）再送進「🧰 工具頁」
@@ -356,7 +356,7 @@ class WebUI:
         self.sessions = Sessions(os.path.join(data, "web_sessions.json"), clock=clock)
         self.panel_tickets = PanelTickets(clock=clock)    # 面板的票（只在記憶體；ADR 0028 §5）
         from synox.web.glance import Glances
-        self.glances = Glances(self)                      # 🔔「工具」分頁的摘要卡（ADR 0060；不存任何東西）
+        self.glances = Glances(self)                      # 🔔 面板的工具分頁（ADR 0060；動作代號只在記憶體）
         self.chats = ChatStore(os.path.join(data, "web_chats"), vault, clock=clock)
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
@@ -940,9 +940,9 @@ class WebUI:
                 return self.chat_image(user, m.group(1), m.group(2))
             if path == "/api/tools":
                 return _json(200, self.tools(user))
-            if path == "/api/glances":              # 🔔「工具」分頁、工具列：摘要卡（web/glance.py、ADR 0060）
+            if path == "/api/glances":              # 🔔 面板的工具分頁、側欄小標籤：摘要卡（web/glance.py、ADR 0060）
                 return self.glance_cards(user, (query.get("only") or [""])[0])
-            if path == "/api/toolbar":              # 工具列：釘了哪些、可以釘哪些（web/toolbar.py）
+            if path == "/api/toolbar":              # 釘選：釘了哪些、可以釘哪些（web/toolbar.py）
                 return self.toolbar_get(user)
             m = re.match(r"^/api/pack-staged/([A-Za-z0-9_-]{8,64})$", path)
             if m:
@@ -1371,7 +1371,7 @@ class WebUI:
                 "warning_badge": packwarn.badge(pack.manifest.warnings),
                 "app": bool(pack.manifest.web.get("app")),          # 工具服務：有完整畫面（卡片在 static/apps.js）
                 "glance": bool(pack.manifest.web.get("glance")),    # 有摘要卡（ADR 0060）
-                "glance_hint": self.glance_hint(user, pack.name),   # 出「可以放到工具列」的提示（按了放或不用就不再出）
+                "glance_hint": self.glance_hint(user, pack.name),   # 出「可以放到 🔔 面板」的提示（按了放或不用就不再出）
                 "commands": [self._leaf_info(n) for n in leaves]}
             self._health_marks(row, user)
             fields = getattr(pack, "secret_fields", None) or []
@@ -1478,7 +1478,7 @@ class WebUI:
         return _json(200, fn(user))
 
     def glance_cards(self, user, only: str) -> Resp:
-        """only＝""：全部；"pinned"：這個人工具列上的；其他＝那一個工具的名字（點了工具列的某個標籤）。"""
+        """only＝""：全部；"pinned"：這個人釘上去的；其他＝那一個工具的名字（打開那一個分頁）。"""
         from synox.web import toolbar
         if not only:
             names = None
@@ -1508,7 +1508,7 @@ class WebUI:
         from synox.web import toolbar
         bar, writable = toolbar.read(self.prefs, user.tg_id)
         if not writable:
-            return _err(409, "工具列是比較新版的 SYNOX 存的，這一版不改它。")
+            return _err(409, "面板上的工具是比較新版的 SYNOX 存的，這一版不改它。")
         pins = toolbar.clean_pins(data.get("pins"), [p["pack"] for p in self.glances.capable(user)])
         if pins is None:
             return _err(400, "pins 要是工具名字的清單。")
@@ -1517,14 +1517,14 @@ class WebUI:
         return _json(200, self._toolbar_view(user, saved, True))
 
     def toolbar_hint(self, user, data: dict) -> Resp:
-        """「這個工具可以放到工具列」：pin＝true 放上去（排最後），false＝不用；兩種都不再提示。"""
+        """「這個工具可以放到 🔔 面板」：pin＝true 放上去（排最後），false＝不用；兩種都不再提示。"""
         from synox.web import toolbar
         bar, writable = toolbar.read(self.prefs, user.tg_id)
         if not writable:
-            return _err(409, "工具列是比較新版的 SYNOX 存的，這一版不改它。")
+            return _err(409, "面板上的工具是比較新版的 SYNOX 存的，這一版不改它。")
         name = data.get("pack")
         if name not in [p["pack"] for p in self.glances.capable(user)]:
-            return _err(404, "這個工具沒有摘要可以放到工具列。")
+            return _err(404, "這個工具沒有摘要可以放到面板。")
         pins = list(bar["pins"])
         if data.get("pin") is True and name not in pins:
             pins.append(name)
@@ -1533,7 +1533,7 @@ class WebUI:
         return _json(200, self._toolbar_view(user, saved, True))
 
     def glance_hint(self, user, name: str) -> bool:
-        """這個工具要不要出「可以放到工具列」的提示（工具頁的卡、安裝完成頁）。"""
+        """這個工具要不要出「可以放到 🔔 面板」的提示（工具頁的卡、安裝完成頁）。"""
         from synox.web import toolbar
         pack = self._pack(name)
         if pack is None or not (pack.manifest.web or {}).get("glance"):
@@ -2648,7 +2648,7 @@ class WebUI:
         return _json(200, {"ok": True, "name": name, "status": status.status if status else "",
                            "detail": status.detail if status else "", "env": env,
                            "kind": status.kind if status else "",
-                           "glance_hint": self.glance_hint(user, name)})     # 「這個工具可以放到工具列」（ADR 0060）
+                           "glance_hint": self.glance_hint(user, name)})     # 「這個工具可以放到 🔔 面板」（ADR 0060）
 
     @staticmethod
     def _accepted_warnings(data: dict) -> list:

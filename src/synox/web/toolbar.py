@@ -5,7 +5,7 @@
     GET  /api/toolbar            {"pins": [名字…], "packs": [{"pack", "tool", "icon"}], "hints": [名字…],
                                   "max_tabs": 4, "max_chips": 6, "writable": bool}
     POST /api/toolbar            {"pins": [名字…]}：整份換掉（順序就是畫面上的順序；只收看得到、有 web.glance 的工具）
-    POST /api/toolbar/hint       {"pack", "pin": true|false}：安裝完成頁、工具頁的「這個工具可以放到工具列」按了〔放到工具列〕或〔不用〕
+    POST /api/toolbar/hint       {"pack", "pin": true|false}：安裝完成頁、工具頁的「這個工具可以放到 🔔 面板」按了〔放到面板〕或〔不用〕
 
 - **不會自己釘**：新裝的工具只出一次提示（按了放或不用就不再出）。
 - 每個人一份，存在網頁偏好（`web/toolpage.UserPrefs`，有保管箱＝那個人的金鑰）的 `toolbar` 鍵：
@@ -28,7 +28,7 @@ MAX_TABS = 4                  # 🔔 面板最多幾個工具分頁（其他收�
 MAX_CHIPS = 6                 # 側欄的小標籤最多幾個（其他收進「⋯」）
 MAX_HINTED = 200
 
-TOOLBAR = Chain("web_toolbar", current=1, title="工具列 web_prefs.toolbar")
+TOOLBAR = Chain("web_toolbar", current=1, title="🔔 面板的工具分頁 web_prefs.toolbar")
 
 
 @TOOLBAR.step(0)
@@ -45,7 +45,7 @@ def empty() -> dict:
 
 
 def read(prefs, tg_id: int) -> Tuple[dict, bool]:
-    """(這個人的工具列, 寫不寫得回去)。比這版新＝(看得懂的部分, False)；壞掉＝(空的, True)。"""
+    """(這個人的釘選, 寫不寫得回去)。比這版新＝(看得懂的部分, False)；壞掉＝(空的, True)。"""
     raw = prefs.get(tg_id, PREF_KEY)
     if raw is None:
         return empty(), True

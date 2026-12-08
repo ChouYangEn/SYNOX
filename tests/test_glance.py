@@ -989,7 +989,7 @@ def test_problems_for_authors():
                                       {"label": "看", "command": "nope", "args": {"k": "-x"}}]}] + [{"text": "x"}] * 9},
                                  commands=["done"], declared=[])
     text = "\n".join(found)
-    for needle in ("title 超過 40 字", "badge（工具列上的字）超過 8 字", "不認得的鍵 'extra'", "items[0] 沒有 text",
+    for needle in ("title 超過 40 字", "badge（分頁上的字）超過 8 字", "不認得的鍵 'extra'", "items[0] 沒有 text",
                    "只會顯示前 8 項", "money.add", "不是這個工具的指令", "不能以 / 或 - 開頭",
                    "actions 有 4 個，只會顯示前 3 個", "actions[0].input[0] 不對", "沒有列在 pack.json 的 web.glance.actions"):
         assert needle in text, needle

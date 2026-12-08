@@ -110,7 +110,7 @@ class Glances:
     # ── 讀 ───────────────────────────────────────────────────────────
 
     def capable(self, user) -> List[dict]:
-        """這個人看得到、有宣告 web.glance 的工具（分頁、工具列的〔＋〕清單）：[{"pack", "tool", "icon"}]。不叫任何工具。"""
+        """這個人看得到、有宣告 web.glance 的工具（分頁、「⋯」的清單）：[{"pack", "tool", "icon"}]。不叫任何工具。"""
         from synox.web.toolbar import icon_of
         return [{"pack": p.name, "tool": p.manifest.title or p.name, "icon": icon_of(p.manifest.title or p.name)}
                 for p in self._packs() if self._visible(user, p)]

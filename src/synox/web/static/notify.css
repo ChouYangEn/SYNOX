@@ -97,7 +97,7 @@
   .ntf-chip { min-height: 40px; }
   .ntf-panel { top: 60px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 150px); }
   .ntf-stack { top: auto; bottom: 84px; left: 8px; right: 8px; width: auto; }
-  /* 手機：工具列一行，放不下就左右滑（不換行，不把上方列撐高） */
+  /* 手機：側欄小標籤一行，放不下就左右滑（不換行，不把上方列撐高） */
   .gl-bar { flex-wrap: nowrap; overflow-x: auto; padding: 0; scrollbar-width: none; }
   .gl-chip { min-height: 36px; flex: 0 0 auto; }
   body.ntf-open .ntf-stack { display: none; }          /* 清單開著時小卡先收起來（清單裡同一則也按得到） */
