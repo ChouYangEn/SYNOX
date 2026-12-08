@@ -1548,6 +1548,8 @@ class WebUI:
         回 since：網頁拿 /api/chat/tools/events?since=<since> 取結果（短訊息、確認卡）。"""
         got = self.glances.prepare(user, name, data)
         if "error" in got:
+            if got["status"] == 409:                     # 代號過期、檔案被改過：網頁重新讀那張卡
+                return _json(409, {"error": got["error"], "stale": True})
             return _err(got["status"], got["error"])
         if "confirm" in got:
             return _json(200, {"ok": False, "confirm": got["confirm"], "text": got["command"]})

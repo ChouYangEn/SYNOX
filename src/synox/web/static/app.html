@@ -3727,7 +3727,7 @@
     again.addEventListener("click", function () { closeReview(); $("pack-file").value = ""; $("pack-file").focus(); });
     row.appendChild(go); row.appendChild(again);
     box.appendChild(row);
-    if (d.glance_hint && window.SynoxGlance) {           // 有摘要卡：「這個工具可以放到工具列」（不會自己釘；ADR 0060）
+    if (d.glance_hint && window.SynoxGlance) {           // 有摘要卡：「這個工具可以放到 🔔 面板」（不會自己釘；ADR 0060）
       window.SynoxGlance.hint(box, d.name, { api: api, toast: toast });
     }
     selectedToken = "";
