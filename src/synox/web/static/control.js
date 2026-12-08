@@ -516,6 +516,10 @@
     });
     page.appendChild(roles);
 
+    // 排程與自動化（agenda.js；docs/adr/0061）：放在最上面，自己讀 /api/agenda
+    var agendaSlot = el("div", "ctl-agenda");
+    page.appendChild(agendaSlot);
+
     var banner = el("div", "ctl-banner hidden");
     banner.setAttribute("role", "alert");
     var bannerText = el("span", "", "");
@@ -709,7 +713,7 @@
 
     container.appendChild(page);
     return {
-      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body,
+      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body, agenda: agendaSlot,
       mLine: mLine, mHint: mHint, mActive: mActive.value, mSoul: mSoul.value, mTasks: mTasks.value,
       swInput: swInput, swText: swText, interval: interval, saveInterval: saveInterval,
       hbNext: hbNext.value, hbLast: hbLast.value, hbResult: hbResult.value, runNow: runNow, hbMsg: hbMsg,
@@ -1237,6 +1241,7 @@
     refresh();
     loadSoul();
     loadNotes();
+    if (root.SynoxAgenda) { root.SynoxAgenda.open(ui.dom.agenda, ctx); }
     if (ui.timer) { clearInterval(ui.timer); }
     ui.timer = setInterval(function () {
       if (!root.document || !root.document.hidden) { refresh(); }
@@ -1244,6 +1249,7 @@
   }
   function leave() {
     if (ui && ui.timer) { clearInterval(ui.timer); ui.timer = null; }
+    if (root.SynoxAgenda) { root.SynoxAgenda.leave(); }
   }
 
   var api = {
