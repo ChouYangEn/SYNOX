@@ -103,6 +103,8 @@ STRINGS = {
     "note_autostart": "Start bei Anmeldung",
     "note_packs": ".synoxpack-Installation per Doppelklick",
     "note_web_later": "Die Weboberfläche öffnet sich in wenigen Sekunden (sende später /web in Telegram für einen neuen Anmeldelink)",
+    "port_taken_ask": "Auf diesem PC läuft eine andere SYNOX-Kopie ({where}) und belegt den Web-Port {port}. Solange beide offen sind, startet die Webseite dieser Kopie nicht und ihre Anmeldelinks funktionieren nicht.\n\nDie andere Kopie schließen und diese öffnen?",
+    "port_taken_kept": "Eine andere SYNOX-Kopie läuft noch ({where}): Die Webseite dieser Kopie kann nicht starten. Schließen Sie die andere Kopie und doppelklicken Sie dann Open-SYNOX.bat in diesem Ordner",
     "note_web_auto": "Die Weboberfläche (der Hauptbildschirm von SYNOX) öffnet sich in wenigen Sekunden automatisch",
     "close": "Schließen",
     "finish_go": "Fertig und starten",

@@ -103,6 +103,8 @@ STRINGS = {
     "note_autostart": "로그인 시 시작",
     "note_packs": ".synoxpack 더블클릭 설치",
     "note_web_later": "몇 초 후 웹 화면이 열립니다(나중에 Telegram에서 /web을 보내면 새 로그인 링크를 받을 수 있습니다)",
+    "port_taken_ask": "이 PC에서 다른 SYNOX가 실행 중입니다({where}). 웹 포트 {port}를 사용 중이라 이 SYNOX의 웹 화면이 열리지 않고 로그인 링크도 작동하지 않습니다.\n\n그쪽을 닫고 이쪽을 열까요?",
+    "port_taken_kept": "다른 SYNOX가 아직 실행 중입니다({where}): 이 SYNOX의 웹 화면이 열리지 않습니다. 그쪽을 닫은 뒤 이 폴더의 Open-SYNOX.bat을 더블클릭하세요",
     "note_web_auto": "몇 초 후 웹 화면(SYNOX 메인 화면)이 자동으로 열립니다",
     "close": "닫기",
     "finish_go": "완료 후 시작",

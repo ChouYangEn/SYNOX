@@ -17,6 +17,14 @@
 # 3. 照第 0 步的選擇做（Invoke-SetupPlan），再打開安裝精靈（pythonw，沒有黑色視窗）；這個 Python 沒有 tkinter
 #    就在這個視窗跑文字版 `synox init`
 # 重跑是安全的：已經有 .venv 就直接更新套件、打開精靈（要換 Python：Uninstall.bat env，再跑 Setup.bat）。
+#    這個資料夾的 SYNOX 正在跑：先關掉（換套件時檔案不會被占著；精靈最後會再開）。
+# 一台電腦一份 SYNOX（Find-OtherSynox／Invoke-OtherSynox）：語言選完、還沒動任何東西之前，先找這台電腦上**別的資料夾**
+#    裝好的 SYNOX（使用者資料夾的登記檔、正在跑的 SYNOX、桌面捷徑、開機自動啟動、.synoxpack 的點兩下、桌面／下載／文件
+#    往下兩層）。找到了就問：Enter＝用這次下載的檔案更新原本那一份（setup\update.ps1 -Into：設定、資料、工具都在原本那裡，
+#    程式檔走 Update.bat 同一條換檔）；N＝在這裡另外裝（先關掉原本那一份，捷徑改指這裡）；Q＝結束。
+#    以前沒有這一步：桌面一份在跑、下載又裝一份，兩份搶同一個埠，新那一份的登入連結送到舊那一份 →「登入連結不能用」。
+#    交棒之後這個下載的資料夾就用不到了：還沒裝過（沒有 config.json）＝問要不要刪（Enter＝刪）；裝過＝要輸入 DELETE 才刪。
+# 裝好之後跑 `synox install-here`：清掉舊版留下的程式檔（setup\files.txt）、捷徑指回這一份、登記這一份。
 # -Update（setup\update.ps1 換完新版、套件需求變了時叫）：只建／更新 .venv 的套件，不問問題、不登記檔案關聯、不開精靈。
 # 這個程序（和它開的精靈）先清掉 Conda／PYTHONHOME／PYTHONPATH 這類變數（Clear-PythonEnv），只影響這一次，不改 Windows 的設定。
 param([string]$Lang = '', [switch]$UseSystemPython, [switch]$Custom, [switch]$Update)
@@ -187,6 +195,136 @@ function Invoke-SetupPlan($Plan) {
     }
     # TODO(教學包)：建議和自訂都要在設定完之後打開入門教學（另一個工作正在做教學包）。做好之後在這裡，或在精靈的
     # 完成頁打開它（src/synox/tutorials.py：tutorials.open_local(<名字>)）。現在還沒有，所以什麼都不做、也不說。
+}
+
+# ── 一台電腦一份 SYNOX ─────────────────────────────────────────────
+
+function Test-SynoxSetUp([string]$Dir) {
+    # 裝好、用過的 SYNOX：有 Start.bat、程式、config.json、.venv（_previous\ 與更新的暫存都沒有 config.json）
+    if (-not $Dir) { return $false }
+    foreach ($rel in @('Start.bat', 'src\synox\__init__.py', 'config.json', '.venv\Scripts\python.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $rel))) { return $false }
+    }
+    return $true
+}
+
+function Get-SameFolder([string]$A, [string]$B) {
+    if (-not $A -or -not $B) { return $false }
+    try {
+        $a1 = [IO.Path]::GetFullPath($A).TrimEnd('\')
+        $b1 = [IO.Path]::GetFullPath($B).TrimEnd('\')
+        return [string]::Equals($a1, $b1, [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Find-OtherSynox {
+    # 這台電腦上別的資料夾裡裝好的 SYNOX（只看、不動）。src/synox/instances.py 的 find_installs 是 Python 版
+    $cands = New-Object System.Collections.ArrayList
+    try {
+        # 正在跑的 SYNOX 排最前面（「原本那一份」多半就是開著的那一份）：python …\.venv\Scripts\python.exe -m synox run（或它開的 runtime\python\python.exe）往上找
+        Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction Stop |
+            Where-Object { "$($_.CommandLine)" -match '-m\s+synox' -and $_.ExecutablePath } | ForEach-Object {
+                $d = Split-Path -Parent $_.ExecutablePath
+                for ($i = 0; $i -lt 4 -and $d; $i++) { [void]$cands.Add($d); $d = Split-Path -Parent $d }
+            }
+    } catch { }
+    if ($env:LOCALAPPDATA) {
+        try {
+            $reg = Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'SYNOX\installs.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($reg.current) { [void]$cands.Add("$($reg.current)") }
+            foreach ($k in @($reg.known)) { if ($k) { [void]$cands.Add("$k") } }
+        } catch { }
+    }
+    $startup = [Environment]::GetFolderPath('Startup')
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($lnk in @((Join-Path $desktop 'SYNOX.lnk'), (Join-Path $startup 'SYNOX.lnk'))) {
+            if (Test-Path -LiteralPath $lnk) { [void]$cands.Add((Split-Path -Parent $shell.CreateShortcut($lnk).TargetPath)) }
+        }
+    } catch { }
+    $cmd = Join-Path $startup 'SYNOX.cmd'
+    if (Test-Path -LiteralPath $cmd) {
+        $m = Select-String -LiteralPath $cmd -Pattern 'cd /d "([^"]+)"' | Select-Object -First 1
+        if ($m) { [void]$cands.Add($m.Matches[0].Groups[1].Value) }
+    }
+    try {
+        $v = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\SYNOX.Pack\shell\open\command' -ErrorAction Stop).'(default)'
+        if ("$v" -match '^"(.+)\\Install-Pack\.bat"') { [void]$cands.Add($Matches[1]) }
+    } catch { }
+    $bases = @($desktop, [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE)
+    if ($env:USERPROFILE) { $bases += (Join-Path $env:USERPROFILE 'Downloads') }
+    if ($env:LOCALAPPDATA) { $bases += (Join-Path $env:LOCALAPPDATA 'Programs') }
+    foreach ($base in $bases) {
+        if (-not $base -or -not (Test-Path -LiteralPath $base)) { continue }
+        foreach ($d1 in @(Get-ChildItem -LiteralPath $base -Directory -Force -ErrorAction SilentlyContinue)) {
+            [void]$cands.Add($d1.FullName)
+            foreach ($d2 in @(Get-ChildItem -LiteralPath $d1.FullName -Directory -Force -ErrorAction SilentlyContinue)) {
+                [void]$cands.Add($d2.FullName)
+            }
+        }
+    }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($c in $cands) {
+        if (Get-SameFolder $c $Root) { continue }
+        if (-not (Test-SynoxSetUp $c)) { continue }
+        $dup = $false
+        foreach ($o in $out) { if (Get-SameFolder $o $c) { $dup = $true; break } }
+        if (-not $dup) { [void]$out.Add([IO.Path]::GetFullPath($c).TrimEnd('\')) }
+    }
+    return @($out)
+}
+
+function Stop-SynoxIn([string]$Dir) {
+    # 那個資料夾自己的 `synox stop`（停它 data\host.lock 記的那一支；沒在跑就什麼都不做）
+    $py = Join-Path $Dir '.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $py)) { return }
+    Push-Location -LiteralPath $Dir
+    try { & $py -m synox -q stop | Out-Host } catch { } finally { Pop-Location }
+}
+
+function Remove-ThisFolderLater {
+    # 這個視窗（Setup.bat）關掉之後才刪得掉自己在的資料夾：另開一個看不見的 cmd，重試一分鐘
+    $target = $Root.TrimEnd('\')
+    Set-Location -LiteralPath $env:TEMP
+    $loop = "for /l %i in (1,1,60) do @(if exist `"$target`" (rmdir /s /q `"$target`" 2>nul & ping -n 2 127.0.0.1 >nul))"
+    Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/d /c $loop" -WindowStyle Hidden -WorkingDirectory $env:TEMP
+}
+
+function Invoke-OtherSynox {
+    # 回傳：'continue'（照常在這裡裝）｜'done'（交棒完成或使用者選結束：不要再往下）
+    $others = @(Find-OtherSynox)
+    if (-not $others.Count) { return 'continue' }
+    $other = $others[0]
+    Write-Host ''
+    Say (Tr 'other_found' $other)
+    foreach ($more in @($others | Select-Object -Skip 1)) { Say (Tr 'other_also' $more) }
+    Say (Tr 'other_explain')
+    if (-not (Test-Interactive)) { Say (Tr 'other_auto'); return 'continue' }
+    Write-Host "  Enter = $(Tr 'other_update')"
+    Write-Host "  N     = $(Tr 'other_separate')"
+    Write-Host "  Q     = $(Tr 'other_quit')"
+    $answer = "$(Read-Host (Tr 'other_question'))".Trim()
+    if ($answer -match '^[qQ]') { return 'done' }
+    if ($answer -match '^[nN]') {
+        Say (Tr 'other_stopping' $other)
+        Stop-SynoxIn $other
+        return 'continue'
+    }
+    $setUpHere = Test-Path -LiteralPath (Join-Path $Root 'config.json')
+    if ($setUpHere) { Stop-SynoxIn $Root }                      # 這裡也裝過、也許正開著：先關掉，免得兩份互搶
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'update.ps1') -Into $other -Yes | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw (Tr 'other_handoff_failed') }
+    Write-Host ''
+    Say (Tr 'other_done' $other)
+    if ($setUpHere) {
+        $answer = "$(Read-Host (Tr 'other_delete_setup' $Root))".Trim()
+        if ($answer -ceq 'DELETE') { Remove-ThisFolderLater; Say (Tr 'other_deleting') } else { Say (Tr 'other_kept' $Root) }
+    } else {
+        $answer = "$(Read-Host (Tr 'other_delete_fresh' $Root))".Trim()
+        if ($answer -notmatch '^[nN]') { Remove-ThisFolderLater; Say (Tr 'other_deleting') } else { Say (Tr 'other_kept' $Root) }
+    }
+    return 'done'
 }
 
 # ── Python ─────────────────────────────────────────────────────────
@@ -368,6 +506,7 @@ try {
     Clear-PythonEnv
     if ($Update) { Update-PackagesOnly; exit 0 }
     $FromExe = Test-FromExeInstaller
+    if (-not $FromExe -and (Invoke-OtherSynox) -eq 'done') { exit 0 }
     if (-not $UseSystemPython -and -not $FromExe) {
         Show-SetupIntro
         if ($others.Count) { Say (Tr 'env_note' ($others -join ', ')) }
@@ -387,11 +526,14 @@ try {
         Say (Tr 'creating_venv' ("$($py.Exe) $($py.Pre -join ' ')".Trim()))   # 括號：參數模式不會叫 .Trim()
         & $py.Exe @($py.Pre) -m venv $Venv | Out-Host
         if (-not (Test-Path -LiteralPath $VenvPy)) { throw (Tr 'venv_failed') }
-    } elseif (-not $UseSystemPython) {
-        Test-VenvHome
+    } else {
+        if (-not $UseSystemPython) { Test-VenvHome }
+        Stop-SynoxIn $Root                                      # 重跑 Setup.bat 時這一份可能正開著：先關掉再換套件
     }
     Say (Tr 'installing')
     Install-Packages
+    # 清掉舊版留下的檔（新 ZIP 直接解在舊的上面時）、捷徑指回這一份、登記這一份（src/synox/instances.py）
+    try { & $VenvPy -m synox -q install-here | Out-Host } catch { }
     # .synoxpack 檔案關聯（圖示＋點兩下＝Install-Pack.bat）：只寫 HKCU，重跑一樣；每一行印動了哪個機碼。失敗不擋安裝
     Say (Tr 'assoc_register')
     & $VenvPy -m synox filetype register | Out-Host

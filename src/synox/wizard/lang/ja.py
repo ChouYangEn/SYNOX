@@ -103,6 +103,8 @@ STRINGS = {
     "note_autostart": "サインイン時に起動",
     "note_packs": ".synoxpack をダブルクリックでインストール",
     "note_web_later": "数秒後に Web 画面が開きます（あとで Telegram で /web を送ると新しいログインリンクを取得できます）",
+    "port_taken_ask": "この PC で別の SYNOX が動いています（{where}）。Web のポート {port} を使っているため、こちらの Web 画面が開けず、ログインリンクも使えません。\n\nそちらを閉じて、こちらを開きますか？",
+    "port_taken_kept": "別の SYNOX がまだ動いています（{where}）：こちらの Web 画面は開けません。そちらを閉じてから、このフォルダの Open-SYNOX.bat をダブルクリックしてください",
     "note_web_auto": "数秒後に Web 画面（SYNOX のメイン画面）が自動で開きます",
     "close": "閉じる",
     "finish_go": "完了して開始",

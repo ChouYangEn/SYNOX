@@ -178,7 +178,8 @@ def _web_only_started(app, config, failed: list, open_browser: bool = True) -> N
         failed.append(True)
         print(f"❌ {getattr(ui, 'error', '') or '網頁介面沒有開起來'}")
         print("   還沒接 Telegram／Discord 時網頁介面就是 SYNOX 的主畫面，所以先停下來。"
-              "（可能已經有另一支 SYNOX 開著：雙擊 Open-SYNOX.bat 打開它；或改 config.json 的 web.port。）")
+              "（多半是另一個資料夾的 SYNOX 已經開著、占著同一個埠：雙擊**這個**資料夾的 Open-SYNOX.bat，"
+              "它會說出是哪一份、問你要不要關掉它改開這一份；或改 config.json 的 web.port。）")
         app.stop()
         return
     if open_browser:
@@ -601,11 +602,54 @@ def _start_synox_quietly(root: str) -> None:
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _ask_yes(question: str) -> bool:
+    """問一次，直接按 Enter＝好。沒有人在看（輸入被導向、pythonw）＝不要。"""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        return input(question).strip().lower() in ("", "y", "yes", "好", "是")
+    except (EOFError, OSError):
+        return False
+
+
+def _free_port_for_us(config, port: int, *, holder=None, ask=None, stop=None, wait_free=None) -> bool:
+    """埠上是**別的**資料夾的 SYNOX（或別的程式）：說清楚是誰，問一次要不要關掉它。關掉了回 True。
+    這就是「桌面一份、下載又一份」時登入連結打不開的原因：連結寫在這一份，回答的是另一份。"""
+    from synox import instances
+    from synox.config import ROOT
+    here = os.path.abspath(getattr(config, "root", "") or ROOT)
+    who = (holder or instances.holder)(port, here)
+    ask = ask or _ask_yes
+    stop = stop or instances.stop_pid
+    wait_free = wait_free or instances.wait_port_free
+    where = who.get("root") or ""
+    print(f"⚠️ 網頁的埠 {port} 被另一個程式占著" + (f"：另一份 SYNOX（{where}）。" if where else
+                                                     (f"（pid {who['pid']}）。" if who.get("pid") else "。")))
+    print(f"   這一份 SYNOX 在 {here}；它的登入連結送到那邊一定打不開（那邊不認得），所以先不開瀏覽器。")
+    if not who.get("pid"):
+        print("   請先關掉那一個（它的 SYNOX 視窗，或在那個資料夾點兩下 Stop.bat），再點一次這個捷徑。")
+        return False
+    if not ask("   要關掉那一個、改開這一個嗎？直接按 Enter＝好；輸入 N 再按 Enter＝不要："):
+        print("   沒有動。要用那一份的話，請點那個資料夾裡的 Open-SYNOX.bat。")
+        return False
+    stop(int(who["pid"]))
+    if not wait_free(port):
+        print(f"❌ 關不掉 pid {who['pid']}（埠 {port} 還是被占著）。重新開機之後再試。")
+        return False
+    print("✅ 已經關掉那一個。")
+    if where:
+        print(f"   提醒：{where} 是另一份 SYNOX（它的設定和資料不會搬過來）。用不到的話可以刪掉那個資料夾，"
+              "免得開機時兩份互搶；之後下載新版，請在原本那份的資料夾點 Update.bat，或照 Setup.bat 的提示更新原本那一份。")
+    return True
+
+
 def cmd_web_login(args, *, is_up=web_is_up, running=_synox_running, start=_start_synox_quietly,
-                  open_url=None, sleep=None) -> int:
+                  open_url=None, sleep=None, state=None, free_port=None) -> int:
     """Open-SYNOX.bat／桌面捷徑：在「這台電腦上」拿一個擁有者的一次性登入連結並打開（沒在跑就先開 SYNOX）。
-    不經網頁、不經聊天：能跑這個指令的人本來就讀得到 data/（＝這台的擁有者），網頁的登入規則一條都沒有放寬。"""
+    不經網頁、不經聊天：能跑這個指令的人本來就讀得到 data/（＝這台的擁有者），網頁的登入規則一條都沒有放寬。
+    連結只送給**這個資料夾**的 SYNOX：埠上是別的 SYNOX（state＝other，synox/instances.py）就先說清楚、問要不要關掉它。"""
     import time
+    from synox import instances
     sleep = sleep or time.sleep
     open_url = open_url or _open_browser
     path = args.config or CONFIG_PATH
@@ -618,6 +662,15 @@ def cmd_web_login(args, *, is_up=web_is_up, running=_synox_running, start=_start
         print("❌ 網頁介面沒有開（config.json 的 web.enabled 是 false）。")
         return 2
     port = int(config.web.get("port") or 8830)
+    state = state or (lambda: instances.port_state(config.data_dir, port))
+    free_port = free_port or (lambda: _free_port_for_us(config, port))
+    if state() == "other":
+        if not free_port():
+            return 2
+        if running(config):
+            # 這一份其實開著，只是開的時候埠被占了（網頁沒開起來）：重開它，網頁才會開
+            print("重開這一份 SYNOX（剛才它的網頁開不起來）…")
+            cmd_stop(argparse.Namespace(config=path))
     wait = 10
     if not running(config):
         if os.path.abspath(path) != os.path.abspath(CONFIG_PATH):
@@ -627,19 +680,39 @@ def cmd_web_login(args, *, is_up=web_is_up, running=_synox_running, start=_start
         from synox.config import ROOT
         start(ROOT)
         wait = 60
+    seen = "free"
     for _ in range(wait * 2):
         if running(config) and is_up(port):
-            break
+            seen = state()
+            if seen != "other":
+                break
         sleep(0.5)
     else:
-        print(f"❌ 等不到網頁介面（127.0.0.1:{port}）。看一下 SYNOX 視窗裡的訊息（例如埠被占用），"
-              "或雙擊 Start.bat 看錯誤。")
+        if seen == "other":
+            print(f"❌ 埠 {port} 上回答的不是這一份 SYNOX（{os.path.dirname(os.path.abspath(path))}）。"
+                  "再點一次這個捷徑，照提示關掉另一份。")
+        else:
+            print(f"❌ 等不到網頁介面（127.0.0.1:{port}）。看一下 SYNOX 視窗裡的訊息（例如埠被占用），"
+                  "或雙擊 Start.bat 看錯誤。")
         return 2
     from synox.web import issue_owner_link
     link = issue_owner_link(config)
     print("🌐 打開網頁介面（一次性登入連結，按頁面上的「登入」；不要轉給別人）：")
     print(link)
     open_url(link)
+    return 0
+
+
+def cmd_install_here(args) -> int:
+    """Setup.bat、Update.bat 換好檔之後叫（不是給人直接打的，打了也無害）：這一份就是這台電腦現在用的 SYNOX。
+    清掉舊版留下、新版沒有的程式檔；桌面捷徑、開機自動啟動、.synoxpack 指著別的 SYNOX 資料夾的改指這一份；
+    登記在使用者資料夾（下次 Setup.bat 認得出「這台已經有 SYNOX」）。說明在 synox/instances.py。"""
+    from synox import instances
+    from synox.config import ROOT
+    config = _config_quiet(args.config or CONFIG_PATH)
+    root = os.path.abspath(getattr(config, "root", "") or ROOT) if config is not None else ROOT
+    for line in instances.install_here(root, _data_dir(config)):
+        print(f"[SYNOX] {line}")
     return 0
 
 
@@ -1303,6 +1376,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("run", help="開 bot、收 Telegram")
     p.add_argument("--no-browser", action="store_true",
                    help="只跑網頁時也不要自動打開瀏覽器（開機自動啟動用；也可以設環境變數 SYNOX_NO_BROWSER=1）")
+    sub.add_parser("install-here", help="（Setup.bat、Update.bat 用）這一份是這台電腦現在用的 SYNOX：清舊檔、捷徑指回這裡")
     sub.add_parser("web-login", help="在這台電腦上打開網頁介面（發一個擁有者的一次性登入連結；沒在跑就先開 SYNOX）")
     p = sub.add_parser("console", help="在終端機試（不連 Telegram）")
     p.add_argument("--as", dest="as_user", type=int, default=None, help="用這個使用者 id 講話（預設擁有者）")
@@ -1439,7 +1513,7 @@ def main(argv=None) -> int:
     handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data,
                 "stop": cmd_stop,
                 "restart": cmd_restart,
-                "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login,
+                "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,
                 "stepup": cmd_stepup,
                 "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,

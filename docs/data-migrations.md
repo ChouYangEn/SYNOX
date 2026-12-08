@@ -151,7 +151,9 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/.synox.key` | 文字 | 魔術字 `SYNOXKEY1` | – | vault/keyring | 金鑰 | 不接（自己有格式版本） |
 | `R/lang.txt` | 文字 | 無 | – | wizard/i18n | 設定 | 待接（旁檔） |
 | `D/agent_index.json`、`D/mcp/<pack>.tools.json`、`D/envs/<pack>/env.json` | JSON | 有／無 | 物件 | 每次重建 | 快取 | 不需要（重建） |
-| `D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
+| `D/install_files.json`（2026-12-08，[adr/0056](adr/0056-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
+| 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0056） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
+| `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
 沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內
 （`agent_trace` 每一行自己帶 `"v": 1`，讀的程式照它分辨，[adr/0048](adr/0048-turn-kernel.md) §6）。

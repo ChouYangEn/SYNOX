@@ -417,6 +417,53 @@ def web_login_link(config_path: str) -> str:
         return ""
 
 
+def port_conflict(config_path: str) -> dict:
+    """完成頁開 SYNOX 之前：網頁的埠是不是被**別的**資料夾的 SYNOX（或別的程式）占著。
+    沒有＝{}；有＝{"port", "pid"（找得到才有）, "root"（認得出是哪一份 SYNOX 才有）}。"""
+    try:
+        from synox import instances
+        from synox.config import SynoxConfig
+        config = SynoxConfig.load(config_path, require_token=False)
+        if not config.web.get("enabled", True):
+            return {}
+        port = int(config.web.get("port") or 8830)
+        if instances.port_state(config.data_dir, port) != "other":
+            return {}
+        who = instances.holder(port, os.path.abspath(config.root))
+        return {"port": port, "pid": who.get("pid"), "root": who.get("root") or ""}
+    except Exception:
+        return {}
+
+
+def stop_other(other: dict) -> bool:
+    from synox import instances
+    if not other.get("pid"):
+        return False
+    instances.stop_pid(int(other["pid"]))
+    return instances.wait_port_free(int(other["port"]))
+
+
+def web_login_link_when_ready(config_path: str, timeout: float = 60.0, sleep=None, state=None) -> str:
+    """等到網頁的埠上回答的是**這個資料夾**的 SYNOX，才發登入連結（等不到回 ""，不開一個打不開的連結）。"""
+    import time
+    sleep = sleep or time.sleep
+    try:
+        from synox import instances
+        from synox.config import SynoxConfig
+        config = SynoxConfig.load(config_path, require_token=False)
+        if not config.web.get("enabled", True) or not config.owner_id:
+            return ""
+        port = int(config.web.get("port") or 8830)
+        state = state or (lambda: instances.port_state(config.data_dir, port))
+        for _ in range(int(timeout * 2)):
+            if state() == "ours":
+                return web_login_link(config_path)
+            sleep(0.5)
+    except Exception:
+        return ""
+    return ""
+
+
 # ── 從 .exe 安裝程式來的人（setup/installer/synox.iss 寫的 installer-choices.json）──────────────
 
 # 安裝程式複製完檔案後，在 SYNOX 資料夾寫這個檔：語言、建議／自訂、桌面與開始功能表捷徑、.synoxpack、開機啟動、

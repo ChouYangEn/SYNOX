@@ -103,6 +103,8 @@ STRINGS = {
     "note_autostart": "Start at sign-in",
     "note_packs": ".synoxpack double-click install",
     "note_web_later": "The web interface opens in a few seconds (send /web in Telegram later for a new login link)",
+    "port_taken_ask": "Another copy of SYNOX is running on this PC ({where}) and holds the web port {port}. With both open, this copy's web page cannot start and its login links will not work.\n\nClose that copy and open this one instead?",
+    "port_taken_kept": "Another copy of SYNOX is still running ({where}): this copy's web page cannot start. Close that copy, then double-click Open-SYNOX.bat in this folder",
     "note_web_auto": "The web interface (SYNOX's main screen) opens automatically in a few seconds",
     "close": "Close",
     "finish_go": "Finish and start",

@@ -1,7 +1,10 @@
 ﻿# uninstall.ps1 - called by Uninstall.bat (UTF-8 with BOM: PowerShell 5.1 reads a BOM-less file as cp950).
 #   check      only report what is installed (changes nothing)
-#   shortcuts  stop SYNOX; remove desktop shortcut, startup entry, .synoxpack association
+#   shortcuts  stop SYNOX; remove desktop shortcut, startup entry, .synoxpack association -- only the ones that point
+#              to THIS folder (another SYNOX folder's shortcuts are left alone; docs/adr/0056)
 #   env        shortcuts + delete .venv and runtime\  (keeps config.json and data\; Setup.bat restores it)
+#              + leftovers: _previous\ (old versions kept by Update.bat), data\update\ (update staging), every
+#              __pycache__\, src\*.egg-info; and this folder's line in %LOCALAPPDATA%\SYNOX\installs.json
 #              runtime\ = SYNOX's own private Python (runtime\python: shipped by the installer or downloaded by
 #              Setup.bat), plus anything an older build left there (runtime\uv, runtime\python-uv, runtime\uv-cache
 #              from the short-lived uv version). Nothing outside the SYNOX folder.
@@ -50,6 +53,72 @@ function Pack-Registered {
     $k = 'HKCU:\Software\Classes\.synoxpack'
     if (-not (Test-Path -LiteralPath $k)) { return $false }
     return ((Get-ItemProperty -LiteralPath $k).'(default)' -eq 'SYNOX.Pack')
+}
+
+function Get-LnkFolder([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    try { return (Split-Path -Parent (New-Object -ComObject WScript.Shell).CreateShortcut($Path).TargetPath) } catch { return '' }
+}
+
+function Test-Mine([string]$Folder) {
+    # 捷徑指著的資料夾是不是這一份（指著別的 SYNOX 資料夾的不動；讀不出來＝舊的捷徑，當作是這一份的）
+    if (-not $Folder) { return $true }
+    try {
+        return [string]::Equals([IO.Path]::GetFullPath($Folder).TrimEnd('\'), [IO.Path]::GetFullPath($Root).TrimEnd('\'),
+                                [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $true }
+}
+
+function Get-StartupFolder([string]$Path) {
+    if ($Path -like '*.lnk') { return (Get-LnkFolder $Path) }
+    $m = Select-String -LiteralPath $Path -Pattern 'cd /d "([^"]+)"' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value }
+    return ''
+}
+
+function Pack-Mine {
+    try {
+        $cmd = "$((Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\SYNOX.Pack\shell\open\command' -ErrorAction Stop).'(default)')"
+        if ($cmd -match '^"(.+)\\Install-Pack\.bat"') { return (Test-Mine $Matches[1]) }
+    } catch { }
+    return $true
+}
+
+function Remove-Leftovers {
+    # 執行時產生、不是程式也不是使用者資料的東西（.venv／runtime 之外）：舊版備份、更新暫存、Python 快取、pip -e 的 egg-info
+    Remove-Path (Join-Path $Root '_previous')
+    Remove-Path (Join-Path $Data 'update')
+    foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Recurse -Force -Filter '__pycache__' -ErrorAction SilentlyContinue)) {
+        if ($d.FullName -like (Join-Path $Data '*')) { continue }
+        Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Directory -Force -Filter '*.egg-info' -ErrorAction SilentlyContinue)) {
+        Remove-Path $d.FullName
+    }
+    Remove-Path (Join-Path $Root 'build')
+}
+
+function Forget-ThisFolder {
+    # 使用者資料夾的登記檔（src/synox/instances.py、bootstrap.ps1 讀）拿掉這一份；登記檔空了就整個刪掉
+    if ($env:SYNOX_UNINSTALL_SANDBOX -or -not $env:LOCALAPPDATA) { return }
+    $reg = Join-Path $env:LOCALAPPDATA 'SYNOX\installs.json'
+    if (-not (Test-Path -LiteralPath $reg)) { return }
+    try {
+        $d = Get-Content -LiteralPath $reg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($d.schema_version -ne 1) { return }
+        $known = @(@($d.known) | Where-Object { $_ -and -not (Test-Mine $_) -and (Test-Path -LiteralPath (Join-Path $_ 'Start.bat')) })
+        $current = if ($d.current -and -not (Test-Mine $d.current)) { "$($d.current)" } else { '' }
+        if (-not $current -and $known.Count) { $current = "$($known[0])" }
+        if (-not $current -and -not $known.Count) {
+            Remove-Path $reg
+            $dir = Split-Path -Parent $reg
+            if (-not @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count) { Remove-Path $dir }
+            return
+        }
+        $json = [pscustomobject]@{ schema_version = 1; current = $current; known = @($known) } | ConvertTo-Json
+        [IO.File]::WriteAllText($reg, $json, (New-Object Text.UTF8Encoding $false))
+        Say (Tr 'removed' "$reg ($Root)")
+    } catch { }
 }
 
 function Show-State {
@@ -115,9 +184,11 @@ function Stop-Synox {
 }
 
 function Remove-Shortcuts {
-    Remove-Path $Lnk
-    foreach ($f in $StartupFiles) { Remove-Path $f }
-    if (Pack-Registered) {
+    if (Test-Mine (Get-LnkFolder $Lnk)) { Remove-Path $Lnk }
+    foreach ($f in $StartupFiles) {
+        if ((Test-Path -LiteralPath $f) -and (Test-Mine (Get-StartupFolder $f))) { Remove-Path $f }
+    }
+    if ((Pack-Registered) -and (Pack-Mine)) {
         foreach ($k in $ClassKeys) {
             if (Test-Path -LiteralPath $k) {
                 Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction SilentlyContinue
@@ -153,6 +224,8 @@ Remove-Shortcuts
 if ($Mode -in @('env', 'all')) {
     Remove-Path $Venv
     Remove-Runtime
+    Remove-Leftovers
+    Forget-ThisFolder
 }
 if ($Mode -eq 'all') {
     Remove-Path $Config

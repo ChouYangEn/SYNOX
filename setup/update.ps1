@@ -18,6 +18,10 @@
 #                               ready.json 不在、不對、沒有簽章＝什麼都不動
 #   Update.bat -Rollback -FromWeb  網頁的「回到上一版」
 #   -FromWeb                    網頁已經確認過：不再問、開回來時不另外打開瀏覽器（網頁自己會接回來）、成功時不等按 Enter
+#   -Into <原本的 SYNOX 資料夾>  新下載的 SYNOX（這支檔案所在的資料夾）交棒給這台電腦上原本那一份：Setup.bat 發現這台已經有
+#                               SYNOX 時叫（bootstrap.ps1）。原本那一份的設定、資料、工具、.venv 不動，程式檔走同一個
+#                               Invoke-Swap（舊的留 _previous\、出事自動退回）。兩份不會同時存在、不會互搶埠。
+#                               下載的這一份比原本的舊＝先問（預設不要）。之後跑 `synox install-here`（清舊檔、捷徑指回原本那一份）
 #
 # 分工：下載、SHA256、Ed25519 簽章、安全解壓都在 Python（`synox update --prepare`，src/synox/update/prepare.py；
 # PowerShell 5.1 沒有 Ed25519），用的是**現在裝著、已經信任的**那份程式碼；全部過了才寫 data\update\ready.json。
@@ -26,9 +30,15 @@
 # installer-choices.json、.git。舊的程式檔整份搬到 _previous\<舊版本>-<時間>\，只留最近 2 份（決定 U8）。
 # git clone 的不換檔：請 git pull；安裝程式（.exe）裝的：下載新的安裝程式。
 param([switch]$Rollback, [switch]$AllowUnsigned, [switch]$Yes, [string]$FromZip = '', [switch]$IncludePrerelease,
-      [switch]$Apply, [switch]$FromWeb)
+      [switch]$Apply, [switch]$FromWeb, [string]$Into = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+$Source = ''
+if ($Into) {
+    # 交棒：$Source＝這次下載的（這支檔案在的資料夾），$Root＝原本那一份（要被更新的）
+    $Source = $Root
+    $Root = (Resolve-Path -LiteralPath $Into).ProviderPath.TrimEnd('\')
+}
 Set-Location -LiteralPath $Root
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
@@ -76,6 +86,10 @@ $Messages = @{
         apply = '網頁的「更新」：換成已經下載、驗過的 {0} …'
         apply_missing = '找不到網頁準備好的新版（data\update\ready.json）：什麼都沒有換。請回網頁重新按「檢查更新」。'
         apply_unsigned = '網頁準備好的這一版沒有簽章：網頁的「更新」只換有簽章的版本，什麼都沒有換。'
+        into = '用 {0} 的檔案更新原本那一份 SYNOX（{1}）：{2} → {3}'
+        into_older = '⚠️ 這次下載的（{0}）比原本那一份（{1}）舊。真的要換回舊版嗎？輸入 Y 再按 Enter（直接按 Enter＝不要）'
+        into_bad = '{0} 不是 SYNOX 的資料夾（找不到 src\synox\__init__.py），什麼都沒有換。'
+        into_copy = '把新的程式檔複製到暫存資料夾（原本的檔案還沒動）…'
     }
     'en' = @{
         title = 'SYNOX update'
@@ -110,6 +124,10 @@ $Messages = @{
         apply = 'Update from the web page: switching to {0} (already downloaded and checked)...'
         apply_missing = 'The version prepared by the web page (data\update\ready.json) is not there: nothing was changed. Press "Check for updates" on the web page again.'
         apply_unsigned = 'The version prepared by the web page is not signed: the web page only installs signed versions. Nothing was changed.'
+        into = 'Updating the SYNOX already on this PC ({1}) with the files from {0}: {2} -> {3}'
+        into_older = 'The download ({0}) is OLDER than the SYNOX already installed ({1}). Really go back to the older version? Type Y and press Enter (just Enter = no)'
+        into_bad = '{0} is not a SYNOX folder (no src\synox\__init__.py). Nothing was changed.'
+        into_copy = 'Copying the new program files to a temporary folder (your current files are not touched yet)...'
     }
 }
 $LangFile = Join-Path $Root 'lang.txt'
@@ -327,6 +345,60 @@ function Invoke-Apply {
     return (Invoke-Swap $ready)
 }
 
+function Get-FolderVersion([string]$Dir) {
+    # src\synox\__init__.py 的 __version__（不用執行任何程式）
+    $init = Join-Path $Dir 'src\synox\__init__.py'
+    if (-not (Test-Path -LiteralPath $init)) { return '' }
+    $m = Select-String -LiteralPath $init -Pattern '^__version__\s*=\s*"([^"]*)"' | Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value }
+    return ''
+}
+
+function Get-VersionOrder([string]$Old, [string]$New) {
+    # newer｜current｜ahead｜invalid：用**新下載的**程式碼的 compare（synox.update.check），跑在原本那份的 Python 上
+    try {
+        $out = & $VenvPy -I -c "import sys; sys.path.insert(0, sys.argv[1]); from synox.update.check import compare; print(compare(sys.argv[2], sys.argv[3]))" (Join-Path $Source 'src') $Old $New 2>$null
+        return "$out".Trim()
+    } catch { return 'invalid' }
+}
+
+function Invoke-Into {
+    # Setup.bat 發現這台已經有 SYNOX（bootstrap.ps1）：這次下載的程式檔交給原本那一份。設定、資料、工具、.venv 都在原本那裡、不動。
+    $to = Get-FolderVersion $Source
+    if (-not $to) { Say (T 'into_bad' $Source); return 1 }
+    $from = Get-InstalledVersion
+    if (-not $from) { $from = Get-FolderVersion $Root }
+    Say (T 'into' $Source $Root $from $to)
+    if ((Get-VersionOrder $from $to) -eq 'ahead') {
+        if ($Yes -or -not (Test-Interactive)) { Say (T 'into_older' $to $from); Say (T 'cancelled'); return 1 }
+        $answer = "$(Read-Host (T 'into_older' $to $from))".Trim()
+        if ($answer -notmatch '^[yY]') { Say (T 'cancelled'); return 0 }
+    }
+    Say (T 'into_copy')
+    $work = Join-Path $UpdateDir ('folder-' + (Get-Stamp))
+    $stage = Join-Path $work 'stage\SYNOX'
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    try {
+        foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force)) {
+            if ($Keep -contains $item.Name) { continue }               # 下載的那一份的 .venv、data… 不帶過去
+            # tools\、wheelhouse\（發佈 ZIP 附的工具庫、離線套件）也是程式檔：跟著換（Invoke-Swap 會把舊的一起搬進 _previous）
+            Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $stage $item.Name) -Recurse -Force
+        }
+    } catch {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        Say (T 'failed' $_.Exception.Message)
+        Say (T 'prepare_failed')
+        return 1
+    }
+    $ready = [pscustomobject]@{ version = $to; from = $from; stage = $stage; signed = $false; rebuild_venv = $true }
+    return (Invoke-Swap $ready)
+}
+
+function Invoke-InstallHere {
+    # 換好檔之後：清掉舊版留下的檔、桌面捷徑／開機自動啟動／.synoxpack 指回這一份、登記（synox install-here；失敗不擋）
+    try { & $VenvPy -m synox -q install-here | Out-Host } catch { }
+}
+
 function Invoke-Swap($ready) {
     # 驗過的新版（$ready）換上去：停 SYNOX → 舊的程式檔搬到 _previous\ → 新的搬進來 →（相依變了才）重裝套件 → 檢查版本 →
     # 不對就自動退回 → 開 SYNOX。正式更新與 -FromZip 共用這一段。
@@ -376,6 +448,7 @@ function Invoke-Swap($ready) {
         return 1
     }
     Remove-Prepared $ready
+    Invoke-InstallHere
     Save-Result @{ action = 'update'; from = "$($ready.from)"; to = "$($ready.version)"; ok = $true; signed = [bool]$ready.signed }
     Say (T 'updated' $ready.version $prev)
     Start-Synox
@@ -395,7 +468,8 @@ try {
     if (-not (Test-Path -LiteralPath $VenvPy)) { Say (T 'no_venv'); exit 1 }
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
     try { Start-Transcript -LiteralPath (Join-Path $LogDir 'update.log') -Append | Out-Null; $logging = $true } catch { }
-    if ($Rollback) { $code = Invoke-Rollback } elseif ($Apply) { $code = Invoke-Apply }
+    if ($Into) { $code = Invoke-Into }
+    elseif ($Rollback) { $code = Invoke-Rollback } elseif ($Apply) { $code = Invoke-Apply }
     elseif ($FromZip) { $code = Invoke-FromZip } else { $code = Invoke-Update }
 } catch {
     Write-Host "[SYNOX] $(T 'failed' $_.Exception.Message)" -ForegroundColor Red

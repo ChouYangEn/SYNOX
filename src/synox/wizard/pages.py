@@ -648,16 +648,31 @@ class Wizard:
             except (OSError, subprocess.SubprocessError):
                 return False
 
+        def free_port(notes) -> None:
+            # 別的資料夾的 SYNOX 正占著網頁的埠（例如桌面一份、下載又裝一份）：這一份的網頁會開不起來，登入連結
+            # 也會送到那一份去（那邊不認得 →「登入連結不能用」）。問一次要不要關掉它（synox/instances.py）。
+            other = logic.port_conflict(self.config_path)
+            if not other:
+                return
+            where = other.get("root") or f"pid {other.get('pid') or '?'}"
+            from tkinter import messagebox
+            if other.get("pid") and messagebox.askyesno("SYNOX", t("port_taken_ask", where=where, port=other["port"]),
+                                                        parent=self.root):
+                logic.stop_other(other)
+            else:
+                notes.append(t("port_taken_kept", where=where))
+
         def open_synox(notes):
             if launch.get():                                  # 勾了才開；不管有沒有接聊天軟體
+                free_port(notes)
                 start = os.path.join(ROOT, "Start.bat")
                 subprocess.Popen(["cmd", "/c", start], cwd=ROOT,
                                  creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
                 if self.token:
-                    link = logic.web_login_link(self.config_path)
-                    if link:
-                        notes.append(t("note_web_later"))
-                        self.root.after(6000, lambda: webbrowser.open(link))
+                    notes.append(t("note_web_later"))
+                    # 等到埠上真的是「這一份」才打開（以前是固定等 6 秒就開：埠上是別人時連結一定打不開）
+                    self.background(lambda: logic.web_login_link_when_ready(self.config_path),
+                                    lambda link: webbrowser.open(link) if link else None)
                 else:
                     notes.append(t("note_web_auto"))
             status.configure(text=logic.finish_status(notes, launched=launch.get(), has_token=bool(self.token)))

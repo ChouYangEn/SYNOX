@@ -103,6 +103,8 @@ STRINGS = {
     "note_autostart": "Inicio al iniciar sesión",
     "note_packs": "Instalación de .synoxpack con doble clic",
     "note_web_later": "La interfaz web se abre en unos segundos (envía /web en Telegram más tarde para un nuevo enlace de acceso)",
+    "port_taken_ask": "Otra copia de SYNOX se está ejecutando en este PC ({where}) y ocupa el puerto web {port}. Con las dos abiertas, la página web de esta copia no arranca y sus enlaces de inicio de sesión no funcionan.\n\n¿Cerrar esa copia y abrir esta?",
+    "port_taken_kept": "Otra copia de SYNOX sigue abierta ({where}): la página web de esta copia no puede arrancar. Cierre esa copia y luego haga doble clic en Open-SYNOX.bat de esta carpeta",
     "note_web_auto": "La interfaz web (la pantalla principal de SYNOX) se abre automáticamente en unos segundos",
     "close": "Cerrar",
     "finish_go": "Finalizar e iniciar",

@@ -98,6 +98,8 @@ STRINGS = {
     "note_autostart": "登录时自动启动",
     "note_packs": ".synoxpack 双击安装",
     "note_web_later": "几秒后会打开网页界面（之后在 Telegram 发送 /web 可再次获取登录链接）",
+    "port_taken_ask": "这台电脑另一份 SYNOX 正在运行（{where}），占用了网页的端口 {port}。两份同时开，这一份的网页打不开、登录链接也会失效。\n\n要关掉那一份、改开这一份吗？",
+    "port_taken_kept": "另一份 SYNOX 还开着（{where}）：这一份的网页会打不开。先关掉那一份，再双击这个文件夹的 Open-SYNOX.bat",
     "note_web_auto": "几秒后会自动打开网页界面（SYNOX 的主界面）",
     "close": "关闭",
     "finish_go": "完成并开始",

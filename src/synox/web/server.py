@@ -405,6 +405,10 @@ class WebUI:
         self.port = server.server_address[1]
         self._server = server
         self.error = ""
+        # 記下「這個埠上是我（這次開機的代號）」：Open-SYNOX.bat、精靈拿 /alive 比對，不會把這個資料夾的登入連結
+        # 送到別的資料夾的 SYNOX（那邊不認得 → 「登入連結不能用」；synox/instances.py）
+        from synox import instances
+        instances.write_alive(self.config.data_dir, self.boot_id, self.port)
         self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="WebUI")
         self._thread.start()
         if host != HOST:
