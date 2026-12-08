@@ -253,3 +253,32 @@ def test_update_ps1_apply_reads_ready_and_uses_the_same_swap():
     start = _fn(text, "Start-Synox")
     assert "if ($FromWeb)" in start and "'--no-browser'" in start
     assert "-not $FromWeb -and (Test-Interactive)" in text.split("\n$code = 1", 1)[1]
+
+
+def test_install_button_adds_the_optional_group_then_installs(make_bot, tmp_path, monkeypatch, owner):
+    """AI 設定裡反灰的「LLOP：要先安裝 ntu_easy_llm[llop]」：不會寫程式的人按「安裝」就好，不用自己打 pip。"""
+    from synox.update import deps
+    _bot, ui, c, _key = _setup(make_bot, tmp_path, monkeypatch, owner)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "synox"\ndependencies = []\n'
+                                             '[project.optional-dependencies]\nllm = ["a"]\nllop = ["b"]\n')
+    seen = []
+
+    def fake_sync(root, data_dir, *, say, force):
+        seen.append(deps.load_state(data_dir).get("extras"))
+        return {"ok": False, "busy": True, "fixed": [], "lines": ["⚠️ 下次開 SYNOX 之前會先補"]}
+    ui.deps_sync = fake_sync
+    assert c.post("/api/settings/update/deps", {"add": ["../../evil"]})[0] == 400        # 只收 pyproject 列的組名
+    assert c.post("/api/settings/update/deps", {"add": "llop"})[0] == 400
+    assert seen == []
+    d = c.post("/api/settings/update/deps", {"add": ["llop"]})[1]
+    assert seen == [["llop"]]                                                           # 先記下，再補（重開也會補）
+    assert d["deps_job"]["state"] == "done" and d["deps_job"]["busy"] is True
+    status, cat = c.get("/api/settings/llm/catalog")
+    assert status == 200 and cat["installable"] == ["llm", "llop"]
+
+
+def test_ai_settings_page_offers_an_install_button():
+    html = open(os.path.join(ROOT, "src", "synox", "web", "static", "app.html"), encoding="utf-8").read()
+    assert 'api("POST", "/api/settings/update/deps", { add: [group] })' in html
+    assert "function drawSvcWhy" in html and "SynoxUserMenu.restart()" in html
+    assert '$("llm-svc-why").textContent = grey.length' not in html                     # 不再只丟一句「要先安裝 x」

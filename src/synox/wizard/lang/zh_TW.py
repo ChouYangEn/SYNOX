@@ -81,7 +81,7 @@ STRINGS = {
     "llm_none": "先不用 AI（只用指令和按鈕）",
     "llm_testing": "⏳ 真的打一句給 AI…",
     "llm_ok": "✅ 通了！AI 有回話。",
-    "provider_compat": "相容端點（公司閘道、Ollama）",
+    "provider_compat": "遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）",
     "err_unknown_choice": "不認得的選項 {choice}。",
     "err_unknown_provider": "不認得的服務 {provider}。",
     "err_url": "網址要以 http:// 或 https:// 開頭（例如 http://localhost:11434/v1）。",

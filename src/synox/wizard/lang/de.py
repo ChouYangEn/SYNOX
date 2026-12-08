@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "Vorerst keine KI (nur Befehle und Schaltflächen)",
     "llm_testing": "⏳ Sende der KI eine echte Nachricht…",
     "llm_ok": "✅ Es funktioniert! Die KI hat geantwortet.",
-    "provider_compat": "Kompatibler Endpunkt (Firmen-Gateway, Ollama)",
+    "provider_compat": "Entfernter KI-Server (URL + Schlüssel: LLOP-Link, Firmen-Gateway)",
     "err_unknown_choice": "Unbekannte Option {choice}.",
     "err_unknown_provider": "Unbekannter Anbieter {provider}.",
     "err_url": "Die URL muss mit http:// oder https:// beginnen (z. B. http://localhost:11434/v1).",

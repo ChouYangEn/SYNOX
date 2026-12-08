@@ -65,14 +65,14 @@ KEY_PROVIDERS = OrderedDict([
     ("openai", ("OpenAI", "openai", "gpt-4.1-mini", False)),
     ("anthropic", ("Anthropic API", "anthropic", "claude-sonnet-4-5", False)),
     ("gemini", ("Gemini", "gemini", "gemini-2.5-flash", False)),
-    ("openai_compat", ("相容端點（公司閘道、Ollama）", "openai_compat", "llama3.1", True)),
+    ("openai_compat", ("遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）", "openai_compat", "llama3.1", True)),
 ])
 PROVIDERS = KEY_PROVIDERS                       # 舊名
 CHOICES = ("claude_code", "keys", "local", "none")
 
 # 本地模型（llm.kind = "local"，docs/adr/0007）：SYNOX 內建，沒有金鑰。伺服器代號 → 下拉選單上的字
 LOCAL_SERVERS = OrderedDict([("ollama", "Ollama"), ("vllm", "vLLM"), ("lmstudio", "LM Studio"),
-                             ("other", "其他 OpenAI 相容伺服器")])
+                             ("other", "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）")])
 LOCAL_TITLE = "本地模型（Ollama 等，在這台或家裡網路的電腦上跑）"
 
 

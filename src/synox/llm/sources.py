@@ -40,7 +40,7 @@ SUBSCRIPTION_NOTE = "只給本人使用（你個人的訂閱帳號；不建議�
 MORE_HINT = "裝 ntu_easy_llm 0.6 以上，這裡會多出 LLOP、訂閱登入等更多來源。"
 
 # 內建的兩個（SYNOX 自己的 adapter），在目錄上的位置與名字
-BUILTIN_LOCAL = {"id": "synox/local", "label": "SYNOX 內建（Ollama、vLLM、LM Studio、其他相容伺服器）",
+BUILTIN_LOCAL = {"id": "synox/local", "label": "SYNOX 內建（Ollama、vLLM、LM Studio、其他 AI 伺服器）",
                  "kind": "local", "note": "有 context 建議、列出模型、載入／卸載（ADR 0007）"}
 BUILTIN_CLAUDE = {"id": "synox/claude_code", "label": "Claude Code（SYNOX 內建：這台登入的 claude）",
                   "kind": "claude_code", "note": ""}
@@ -48,8 +48,11 @@ BUILTIN_CLAUDE = {"id": "synox/claude_code", "label": "Claude Code（SYNOX 內�
 LEGACY_BY_SOURCE = {"remote/api_key/openai": "openai", "remote/api_key/anthropic": "anthropic",
                     "remote/api_key/gemini": "gemini", "remote/api_key/openai_compatible": "openai_compat"}
 LEGACY_LABELS = {"openai": "OpenAI", "anthropic": "Anthropic（Claude API）", "gemini": "Google Gemini",
-                 "openai_compat": "其他 OpenAI 相容服務（公司閘道等）"}
-FAMILY_LABELS = {"local": "本地（這台或家裡網路的電腦）", "remote": "遠端服務", "none": "先不用 AI"}
+                 "openai_compat": "遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）"}
+# 目錄上這幾個服務用 SYNOX 自己的名字（ntu_easy_llm 的名字寫「OpenAI 相容」，使用者看不懂它其實就是「貼網址」那一種）
+SERVICE_LABELS = {"local/openai_compatible": "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）",
+                  "remote/api_key/openai_compatible": LEGACY_LABELS["openai_compat"]}
+FAMILY_LABELS = {"local": "本地或自架（這台、家裡網路的電腦，或一個網址）", "remote": "遠端服務", "none": "先不用 AI"}
 AUTH_LABELS = {"api_key": "API 金鑰", "subscription": "訂閱登入（這台已登入的官方程式）"}
 
 
@@ -210,7 +213,7 @@ def _service(node, auth: str, legacy_ok: bool) -> dict:
     details = [_field(f) for f in node.detail_fields]
     if not legacy:
         details = [_thinking_default(path, f) for f in details]
-    out = {"id": path, "source": path, "label": node.label or path, "available": available, "reason": reason,
+    out = {"id": path, "source": path, "label": SERVICE_LABELS.get(path) or node.label or path, "available": available, "reason": reason,
            "kind": legacy or KIND, "fields": fields, "detail_fields": details,
            "builtin": False, "note": SUBSCRIPTION_NOTE if auth == "subscription" else "",
            "extra": getattr(node, "extra", "") or ""}

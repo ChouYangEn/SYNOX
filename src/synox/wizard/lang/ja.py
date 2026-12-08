@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "今は AI を使わない（コマンドとボタンのみ）",
     "llm_testing": "⏳ AI に実際にメッセージを送っています…",
     "llm_ok": "✅ 成功！AI から返事がありました。",
-    "provider_compat": "互換エンドポイント（社内ゲートウェイ、Ollama）",
+    "provider_compat": "リモート AI サーバー（URL＋キー：LLOP リンク、社内ゲートウェイ）",
     "err_unknown_choice": "不明な選択肢 {choice} です。",
     "err_unknown_provider": "不明なプロバイダー {provider} です。",
     "err_url": "URL は http:// または https:// で始めてください（例：http://localhost:11434/v1）。",

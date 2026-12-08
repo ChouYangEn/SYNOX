@@ -2638,9 +2638,77 @@
     });
     if (pick !== undefined && rows.some(function (r) { return r.value === pick; })) { sel.value = pick; }
   }
+  // 反灰的服務：說原因，能自己裝的就給一個「安裝」按鈕（不要叫人去打 pip；update/web_api.py deps_retry 的 add）
+  var llmInstallable = [], llmInstalling = "";
+  function groupFor(x) {
+    if (x.extra && llmInstallable.indexOf(x.extra) >= 0) { return x.extra; }
+    if (!x.extra && /ntu_easy_llm/.test(x.reason || "") && llmInstallable.indexOf("llm") >= 0) { return "llm"; }
+    return "";
+  }
+  function drawSvcWhy(grey) {
+    var box = $("llm-svc-why");
+    clear(box);
+    box.classList.toggle("hidden", !grey.length);
+    if (!grey.length) { return; }
+    box.appendChild(document.createTextNode("反灰的（這台還不能用）："));
+    var seen = {};
+    grey.forEach(function (x) {
+      var group = groupFor(x);
+      var line = el("div", "", group ? (x.label || x.id) + "：要先裝它需要的套件。" : x.reason);
+      if (group && !seen[group]) {
+        seen[group] = true;
+        var b = el("button", "sm primary", llmInstalling === group ? "安裝中…" : "安裝（SYNOX 自己下載、裝好）");
+        b.type = "button";
+        b.disabled = !!llmInstalling;
+        b.addEventListener("click", function () { installGroup(group); });
+        line.appendChild(document.createTextNode(" "));
+        line.appendChild(b);
+      }
+      box.appendChild(line);
+    });
+    var msg = el("div", "muted", "");
+    msg.id = "llm-install-msg";
+    box.appendChild(msg);
+  }
+  function installMsg(text, restart) {
+    var m = $("llm-install-msg");
+    if (!m) { return; }
+    clear(m);
+    m.appendChild(document.createTextNode(text));
+    if (restart && window.SynoxUserMenu) {
+      var b = el("button", "sm primary", "立即重新啟動 SYNOX");
+      b.type = "button";
+      b.addEventListener("click", function () { window.SynoxUserMenu.restart(); });
+      m.appendChild(document.createTextNode(" "));
+      m.appendChild(b);
+    }
+  }
+  function installGroup(group) {
+    llmInstalling = group;
+    onService();
+    installMsg("下載、安裝中（要網路，可能要幾分鐘；這一頁可以先不用管它）…");
+    api("POST", "/api/settings/update/deps", { add: [group] }).then(function () { pollInstall(group); })
+      .catch(function (e) { llmInstalling = ""; onService(); installMsg("❌ " + e.message); });
+  }
+  function pollInstall(group) {
+    api("GET", "/api/settings/update").then(function (d) {
+      var job = d.deps_job || {};
+      if (job.state === "running") { setTimeout(function () { pollInstall(group); }, 2000); return; }
+      llmInstalling = "";
+      if (job.busy) {
+        onService();
+        installMsg("已經記下要裝。SYNOX 正在用相關的套件，要重新啟動才換得上（重新啟動時會自動裝好，不用再做什麼）。", true);
+      } else if (job.ok) {
+        loadLlmTree().then(function () { installMsg("✅ 裝好了，現在可以選了。"); });
+      } else {
+        onService();
+        installMsg("❌ 沒裝成：" + (job.lines || []).join(" "));
+      }
+    }).catch(function () { setTimeout(function () { pollInstall(group); }, 3000); });
+  }
   function loadLlmTree() {
     return api("GET", "/api/settings/llm/catalog").then(function (d) {
-      llmTree = d.tree; llmCur = d.current || {}; wfState = d.waterfall;
+      llmTree = d.tree; llmCur = d.current || {}; wfState = d.waterfall; llmInstallable = d.installable || [];
       $("llm-tree-hint").textContent = llmTree.hint || "";
       $("llm-tree-hint").classList.toggle("hidden", !llmTree.hint);
       var at = whereIs(llmCur);
@@ -2684,8 +2752,7 @@
     else { idx = choiceIndex(function (c) { return c.choice === "source"; }); }
     // 原因寫在服務下面：反灰的那幾個（下拉選單上點不到）也列出來，讓人知道怎麼讓它能用
     var grey = famId === "none" ? [] : servicesOf(famId, authId).filter(function (x) { return !x.available && x.reason; });
-    $("llm-svc-why").textContent = grey.length ? "反灰的：" + grey.map(function (x) { return x.reason; }).join("　") : "";
-    $("llm-svc-why").classList.toggle("hidden", !grey.length);
+    drawSvcWhy(grey);
     var note = s ? [s.note || "", s.builtin ? "" : (s.extra ? "（要 ntu_easy_llm[" + s.extra + "]）" : "")].join("") : "";
     $("llm-svc-note").textContent = note;
     $("llm-svc-note").classList.toggle("hidden", !note);
@@ -3810,6 +3877,10 @@
     }
     box.appendChild(el("p", "", "🧭 在哪裡用：" + (s.surfaces_text || "") + "　資料：" + (s.data_text || s.data || "") +
       (s.data_declared ? "" : "（工具沒寫，先照一般的算）")));
+    if (s.trust_fixed) {   // ADR 0057：官方簽章驗過＝核心，不讓人猜（沒送 trust，伺服器自己用 core）
+      box.appendChild(el("p", "", "🔑 信任：" + (s.trust_fixed_text || "核心（core）")));
+      return null;
+    }
     var lab = el("label", "", "🔑 信任：");
     var sel = el("select");
     var current = upg ? (upg.installed_trust || "") : "";

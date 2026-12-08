@@ -85,6 +85,7 @@ docs/adr/0053-deferred-ai-work.md
 docs/adr/0054-agent-loop-a-pack.md
 docs/adr/0055-context-window-auto.md
 docs/adr/0056-one-synox-per-computer.md
+docs/adr/0057-official-pack-trust-is-core.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md

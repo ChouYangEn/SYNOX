@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "지금은 AI 사용 안 함(명령과 버튼만)",
     "llm_testing": "⏳ AI에 실제 메시지를 보내는 중…",
     "llm_ok": "✅ 작동합니다! AI가 응답했습니다.",
-    "provider_compat": "호환 엔드포인트(회사 게이트웨이, Ollama)",
+    "provider_compat": "원격 AI 서버(URL + 키: LLOP 링크, 회사 게이트웨이)",
     "err_unknown_choice": "알 수 없는 옵션 {choice}입니다.",
     "err_unknown_provider": "알 수 없는 제공업체 {provider}입니다.",
     "err_url": "URL은 http:// 또는 https://로 시작해야 합니다(예: http://localhost:11434/v1).",

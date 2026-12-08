@@ -27,7 +27,7 @@ OPENAI_BASE = "https://api.openai.com/v1"
 TIMEOUT = 15.0
 MANUAL = "還是可以在下面自己輸入模型名稱。"
 UPDATE_HINT = "更新 SYNOX，或重裝選用套件（在 SYNOX 資料夾跑 `.venv\\Scripts\\python.exe -m pip install -e .[llm]`）"
-LABELS = {"openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini", "openai_compat": "OpenAI 相容服務"}
+LABELS = {"openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini", "openai_compat": "遠端 AI 伺服器"}
 # OpenAI 的 /models 什麼都列（語音、畫圖、embedding…）：明顯不能拿來聊天的不列
 _NOT_CHAT = ("embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "gpt-image", "sora")
 _SECRETISH = re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}|\bAIza[0-9A-Za-z_\-]{20,}|\bgh[pousr]_[A-Za-z0-9]{12,}|"

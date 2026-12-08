@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "अभी AI नहीं (सिर्फ़ कमांड और बटन)",
     "llm_testing": "⏳ AI को असली संदेश भेजा जा रहा है…",
     "llm_ok": "✅ काम कर रहा है! AI ने जवाब दिया।",
-    "provider_compat": "संगत endpoint (कंपनी गेटवे, Ollama)",
+    "provider_compat": "रिमोट AI सर्वर (URL + key: LLOP लिंक, कंपनी गेटवे)",
     "err_unknown_choice": "अज्ञात विकल्प {choice}।",
     "err_unknown_provider": "अज्ञात प्रदाता {provider}।",
     "err_url": "URL http:// या https:// से शुरू होना चाहिए (जैसे http://localhost:11434/v1)।",

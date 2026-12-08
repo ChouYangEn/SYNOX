@@ -154,7 +154,7 @@ SETTINGS = {
          "servers": [{"value": "ollama", "label": "Ollama", "base_url": "http://127.0.0.1:11434"},
                      {"value": "vllm", "label": "vLLM", "base_url": "http://127.0.0.1:8000"},
                      {"value": "lmstudio", "label": "LM Studio", "base_url": "http://127.0.0.1:1234"},
-                     {"value": "other", "label": "OpenAI 相容伺服器", "base_url": "http://127.0.0.1:8000"}],
+                     {"value": "other", "label": "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）", "base_url": "http://127.0.0.1:8000"}],
          "context_options": [4096, 8192, 16384, 32768, 65536, 131072]},
         {"label": "先不用 AI", "choice": "none"},
     ],

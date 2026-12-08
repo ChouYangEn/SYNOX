@@ -827,7 +827,7 @@ def _review_staged(token: str, summary: dict, args, config, data_dir: str, *, is
         from synox.packs import lock as pack_lock
         mode = pack_lock.runtime_mode(data_dir, name)
         runtime_text = {"container": "，用容器", "host": "，不用容器"}.get(mode or "", "")
-        print(f"✅ 裝好了：{name}（已寫進 packs.lock，信任 {trust or 'third-party'}{runtime_text}）。"
+        print(f"✅ 裝好了：{name}（已寫進 packs.lock，信任 {pack_lock.trust_of(data_dir, name) or trust or 'third-party'}{runtime_text}）。"
               "SYNOX 開著的話到網頁設定頁按「重新載入全部」，或重開 SYNOX。")
         _build_env_now(name, data_dir, args.packs_dir or PACK_DIRS[0], jobs)
         return 0

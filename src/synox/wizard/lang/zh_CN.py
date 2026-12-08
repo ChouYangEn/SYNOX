@@ -75,7 +75,7 @@ STRINGS = {
     "llm_none": "暂不使用 AI（只用指令和按钮）",
     "llm_testing": "⏳ 正在给 AI 发一条真实消息…",
     "llm_ok": "✅ 通了！AI 已回复。",
-    "provider_compat": "兼容端点（公司网关、Ollama）",
+    "provider_compat": "远程 AI 服务器（贴网址＋密钥：LLOP 链接、公司网关）",
     "err_unknown_choice": "无法识别的选项 {choice}。",
     "err_unknown_provider": "无法识别的服务商 {provider}。",
     "err_url": "网址必须以 http:// 或 https:// 开头（例如 http://localhost:11434/v1）。",

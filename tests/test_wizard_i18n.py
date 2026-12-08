@@ -96,8 +96,8 @@ def test_logic_texts_follow_language():
     assert "API key" in logic.llm_settings("keys", provider="anthropic")[1]
     assert logic.llm_settings("keys", provider="openai_compat", base_url="x", model="m")[1].startswith("The URL")
     label = logic.provider_labels()[-1]
-    assert label.startswith("Compatible endpoint") and logic.provider_by_label(label) == "openai_compat"
-    assert logic.provider_by_label("相容端點（公司閘道、Ollama）") == "openai_compat"
+    assert label.startswith("Remote AI server") and logic.provider_by_label(label) == "openai_compat"
+    assert logic.provider_by_label("遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）") == "openai_compat"
     assert logic.finish_status([], launched=False, has_token=False).endswith("You can close this window.")
     with pytest.raises(KeyError):
         logic.mode_lines("nope")

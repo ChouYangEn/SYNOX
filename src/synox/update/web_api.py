@@ -13,6 +13,9 @@
                                         換檔、套件有變才重裝、確認版本、出事自動退回、開回來）。進度看 GET 的 job
     POST /api/settings/update/rollback  {"confirm": true}：回到上一版（`Update.bat -Rollback -FromWeb`；_previous 裡要有舊版）
     POST /api/settings/update/deps      再試一次「補裝套件」（update/deps.py，跟啟動時同一個；背景跑，看 GET 的 deps_job）
+                                        {"add": ["llop"]}：先記下要裝這個選裝組（只收 pyproject 列的組名）再補——
+                                        AI 設定裡反灰的服務旁的「安裝」按鈕。這支 SYNOX 已經載入的套件不在這裡裝（Windows 會換到一半），
+                                        job 的 busy＝true：重新啟動 SYNOX 時（Start.bat → synox.envcheck）自動裝
 
 換檔不在 SYNOX 自己的程序裡做：SYNOX 正在跑時換不了自己（ADR 0023 決定 U4），所以一律交給 update.ps1（Update.bat）。
 POST 會經過門禁的手機驗證器（guard/stepup.py：/api/settings/ 底下預設就算敏感；check、dismiss 不改東西，列在例外）。
@@ -208,7 +211,7 @@ def route(web, user, method: str, path: str, body: bytes):
     if path == "/api/settings/update/rollback":
         return rollback(web, user, data)
     if path == "/api/settings/update/deps":
-        return deps_retry(web, user)
+        return deps_retry(web, user, data)
     return _err(404, "沒有這個 API。")
 
 
@@ -403,10 +406,19 @@ def rollback(web, user, data: dict):
     return _json(200, status(web))
 
 
-def deps_retry(web, user):
-    """卡片的「再試一次」：背景跑啟動時同一個套件補裝（不管上次失敗多久以前）。"""
+def deps_retry(web, user, data: Optional[dict] = None):
+    """卡片的「再試一次」：背景跑啟動時同一個套件補裝（不管上次失敗多久以前）。
+    data["add"]＝要多裝的選裝組（AI 設定的「安裝 LLOP」）：先記進 data/deps.json，之後每次啟動也會補齊。"""
     from synox.update import deps
     root, data_dir = _root(web), _data_dir(web)
+    add = (data or {}).get("add") or []
+    if add:
+        proj = deps.project(root) or {}
+        known = set((proj.get("extras") or {}).keys())
+        if not isinstance(add, list) or not all(isinstance(x, str) and x in known for x in add):
+            return _err(400, "沒有這個選裝組。")
+        deps.set_extras(data_dir, add=add)
+        logging.info("[WEB] %s asked to install the optional packages %s", user.tg_id, add)
     with _LOCK:
         if _busy(getattr(web, DEPS_KEY, None), ("running",)):
             return _err(409, WEB_TEXT["deps_busy"])
@@ -421,7 +433,7 @@ def deps_retry(web, user):
             logging.exception("[DEPS] retry failed")
             result = {"ok": False, "fixed": [], "lines": [f"⚠️ {type(e).__name__}"]}
         _set(job, state="done", ok=bool(result.get("ok")), fixed=len(result.get("fixed") or []),
-             lines=list(result.get("lines") or job["lines"]))
+             busy=bool(result.get("busy")), lines=list(result.get("lines") or job["lines"]))
     logging.info("[WEB] %s asked to reinstall SYNOX's packages", user.tg_id)
     _spawn(web, run)
     return _json(200, status(web))

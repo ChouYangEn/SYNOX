@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "بدون ذكاء اصطناعي الآن (أوامر وأزرار فقط)",
     "llm_testing": "⏳ جارٍ إرسال رسالة حقيقية إلى الذكاء الاصطناعي…",
     "llm_ok": "✅ يعمل! ردّ الذكاء الاصطناعي.",
-    "provider_compat": "نقطة نهاية متوافقة (بوابة الشركة، Ollama)",
+    "provider_compat": "خادم ذكاء اصطناعي بعيد (الرابط + المفتاح: رابط LLOP، بوابة الشركة)",
     "err_unknown_choice": "خيار غير معروف {choice}.",
     "err_unknown_provider": "مزوّد غير معروف {provider}.",
     "err_url": "يجب أن يبدأ URL بـ http:// أو https:// (مثلًا http://localhost:11434/v1).",

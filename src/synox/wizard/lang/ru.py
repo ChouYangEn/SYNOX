@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "Пока без ИИ (только команды и кнопки)",
     "llm_testing": "⏳ Отправка ИИ настоящего сообщения…",
     "llm_ok": "✅ Работает! ИИ ответил.",
-    "provider_compat": "Совместимый endpoint (шлюз компании, Ollama)",
+    "provider_compat": "Удалённый ИИ-сервер (адрес + ключ: ссылка LLOP, шлюз компании)",
     "err_unknown_choice": "Неизвестный вариант {choice}.",
     "err_unknown_provider": "Неизвестный провайдер {provider}.",
     "err_url": "URL должен начинаться с http:// или https:// (например, http://localhost:11434/v1).",

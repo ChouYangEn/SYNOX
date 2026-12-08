@@ -1664,8 +1664,12 @@ class WebUI:
                    "provider": llm.get("kind") if llm.get("kind") in ("openai", "anthropic", "gemini", "openai_compat")
                    else "", "options": dict(llm.get("source_options") or {}), "base_url": llm.get("base_url", ""),
                    "has_key": bool(llm.get("api_key"))}
+        from synox.update import deps as deps_mod
+        proj = deps_mod.project(os.path.abspath(getattr(self.config, "root", "."))) or {}
+        # 反灰的服務旁「安裝」按鈕能裝的選裝組（pyproject 的 optional-dependencies；llm＝ntu_easy_llm、llop＝LLOP）
+        installable = sorted((proj.get("extras") or {}).keys())
         return _json(200, {"tree": sources.tree(), "current": current, "waterfall": self._waterfall_view(llm),
-                           "router": llm_router.router_class() is not None})
+                           "router": llm_router.router_class() is not None, "installable": installable})
 
     def _waterfall_view(self, llm: dict) -> dict:
         from synox.llm import router as llm_router

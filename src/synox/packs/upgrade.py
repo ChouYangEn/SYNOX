@@ -516,8 +516,10 @@ def staged_upgrade(token: str, data_dir: str, packs_dir: str, trust: Optional[st
     except admin.PackAdminError:
         exec_bits = ()
     from synox.packs import signing
-    return report_for(old, old_folder, new, pack_lock.hash_files(folder), data_dir, trust=trust,
-                      report=scan(new, exec_bits), signature=signing.verify_folder(folder).lock_block())
+    sig = signing.verify_folder(folder)
+    return report_for(old, old_folder, new, pack_lock.hash_files(folder), data_dir,
+                      trust=admin.official_trust(trust, sig.status),
+                      report=scan(new, exec_bits), signature=sig.lock_block())
 
 
 def format_upgrade(upg: dict) -> str:
@@ -660,6 +662,7 @@ def upgrade_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, 
     if trust is not None:
         trust = admin._trust(trust)
     root, folder, m, report, hashes, sig = _verified_staged(token, data_dir)
+    trust = admin.official_trust(trust, sig.status)                    # 官方簽章＋沒選＝core（ADR 0057）
     found = installed_manifest(packs_dir, m.name)
     if found is None:
         raise admin.PackAdminError(f"還沒裝過 {m.name}，不是升級（用一般的「確認安裝」）")

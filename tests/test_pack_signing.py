@@ -467,3 +467,35 @@ def test_private_key_refused_inside_repo(tmp_path):
         signing.load_private_key(os.path.join(ROOT, "x.pem"))
     assert signing.key_path_problem(os.path.join(ROOT, "x.pem"))
     assert signing.key_path_problem(str(tmp_path / "k.pem")) == ""
+
+
+def test_official_pack_is_core_without_asking(tmp_path, monkeypatch):
+    """ADR 0057：官方簽章驗過＝報告不給選、沒選就裝成 core；明確選 third-party 照選的；不是官方的照舊預設 third-party。"""
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(signing, "OFFICIAL_PACK_PUBLIC_KEYS", (_pub(key),))
+    data, packs = str(tmp_path / "data"), str(tmp_path / "packs")
+    token, summary = _stage(_pack_zip(tmp_path, key=key), tmp_path)
+    assert summary["trust_fixed"] is True and summary["trust_default"] == "core"
+    assert "官方簽章驗過" in summary["trust_fixed_text"]
+    assert any("官方簽章驗過" in line for line in admin.format_scope(summary))
+    name = admin.install_staged(token, data, packs, approved_by=1)
+    assert lock.trust_of(data, name) == "core"
+
+    (tmp_path / "b").mkdir()
+    data2, packs2 = str(tmp_path / "b" / "data"), str(tmp_path / "b" / "packs")
+    token, _s = _stage(_pack_zip(tmp_path, tag="v2", key=key), tmp_path / "b")
+    name = admin.install_staged(token, data2, packs2, approved_by=1, trust="third-party")
+    assert lock.trust_of(data2, name) == "third-party"
+
+    (tmp_path / "c").mkdir()
+    data3, packs3 = str(tmp_path / "c" / "data"), str(tmp_path / "c" / "packs")
+    token, summary = _stage(_pack_zip(tmp_path, tag="v3", key=Ed25519PrivateKey.generate()), tmp_path / "c")
+    assert "trust_fixed" not in summary and summary["trust_default"] == "third-party"
+    name = admin.install_staged(token, data3, packs3, approved_by=1)
+    assert lock.trust_of(data3, name) == "third-party"
+
+
+def test_install_card_shows_official_trust_instead_of_a_choice():
+    html = open(os.path.join(ROOT, "src", "synox", "web", "static", "app.html"), encoding="utf-8").read()
+    i = html.index("if (s.trust_fixed)")
+    assert html.index('var sel = el("select");', i) > i and "return null;" in html[i:i + 300]

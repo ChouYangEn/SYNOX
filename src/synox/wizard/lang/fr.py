@@ -78,7 +78,7 @@ STRINGS = {
     "llm_none": "Pas d'IA pour l'instant (commandes et boutons uniquement)",
     "llm_testing": "⏳ Envoi d'un vrai message à l'IA…",
     "llm_ok": "✅ Ça marche ! L'IA a répondu.",
-    "provider_compat": "Endpoint compatible (passerelle d'entreprise, Ollama)",
+    "provider_compat": "Serveur d'IA distant (URL + clé : lien LLOP, passerelle d'entreprise)",
     "err_unknown_choice": "Option inconnue {choice}.",
     "err_unknown_provider": "Fournisseur inconnu {provider}.",
     "err_url": "L'URL doit commencer par http:// ou https:// (ex. http://localhost:11434/v1).",

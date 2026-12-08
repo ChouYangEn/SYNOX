@@ -51,7 +51,7 @@ from synox.llm.base import (ASSISTANT, TOOL, USER, ChatAdapter, LLMError, Messag
                             http_error, no_vision)
 
 SERVERS = ("ollama", "vllm", "lmstudio", "other")
-SERVER_LABELS = {"ollama": "Ollama", "vllm": "vLLM", "lmstudio": "LM Studio", "other": "OpenAI 相容伺服器"}
+SERVER_LABELS = {"ollama": "Ollama", "vllm": "vLLM", "lmstudio": "LM Studio", "other": "其他 AI 伺服器"}
 DEFAULT_URLS = {"ollama": "http://127.0.0.1:11434", "vllm": "http://127.0.0.1:8000",
                 "lmstudio": "http://127.0.0.1:1234", "other": "http://127.0.0.1:8000"}
 DEFAULT_TIMEOUT = 450.0               # 90 秒的 5 倍（擁有者 2026-11-13）；是「無進展」逾時，不是總時限

@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0055，下一份是 **0056**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0057，下一份是 **0058**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -86,5 +86,6 @@
 | [0054](0054-agent-loop-a-pack.md) | 一輪的幾個小改（前身專案 agent loop 的 A 包）：工具呼叫前寫的字不掉、停在核准卡那一輪先說話再出卡、使用者原話裡偽造的分隔符不交給 AI（E21）、未知例外只給固定一句、系統提示多答案的兩條要求、AI 發的卡過期記進 AI 記憶；loop 清理；`agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired` | 已實作（分支 `feat/agent-loop-a-pack`） |
 | [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 | [0056](0056-one-synox-per-computer.md) | 一台電腦一份 SYNOX：Setup.bat 找到別的資料夾裝好的 SYNOX 就交棒（`update.ps1 -Into`，同一條換檔）、`web-login`／精靈只把登入連結送給這個資料夾的 SYNOX（`/alive` 對 `data/web_alive.json`；埠上是別人就問要不要關掉）、`synox install-here` 清掉舊版留下的檔（`setup/files.txt`）並把捷徑指回這一份 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；沒在真的 Windows 上跑過） |
+| [0057](0057-official-pack-trust-is-core.md) | 官方簽章驗過的工具信任直接用 core：安裝報告不給選（`trust_fixed`），沒明確選就裝成 core；不是官方的照舊預設 third-party | 已實作（分支 `claude/exciting-hawking-d1ik9u`） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。
