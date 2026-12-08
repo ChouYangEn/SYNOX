@@ -78,6 +78,15 @@ def _no_real_pip(monkeypatch):
     monkeypatch.setenv("SYNOX_DEPS_SYNC", "off")
 
 
+@pytest.fixture(autouse=True)
+def _fresh_budget_notes():
+    """context 預算提醒的「12 小時內不重複」記在模組裡（agent/loop.py）：每個測試從空的開始。"""
+    from synox.agent import loop
+    loop._NOTE_SEEN.clear()
+    yield
+    loop._NOTE_SEEN.clear()
+
+
 @pytest.fixture
 def no_sockets(monkeypatch):
     """新的測試檔一律用（pytestmark = pytest.mark.usefixtures("no_sockets")）：測試不准開埠。"""

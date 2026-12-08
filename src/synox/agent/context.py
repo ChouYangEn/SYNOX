@@ -36,6 +36,7 @@ from synox.llm.base import TOOL, USER, Message
 SAFETY = 1.15
 MESSAGE_OVERHEAD = 4                   # 每則訊息的角色、模板標記（粗估）
 OMITTED = "（較早的工具結果，為了省空間省略了；這個呼叫已經執行過）"
+NOTE_TAIL = "（SYNOX 照常運作；同樣的提醒 12 小時內不會再跳。）"
 SOUL_OMITTED = "（使用者偏好 soul.md 這一輪太長、省略了）"
 CAP_NOTE = "（省略 {n} 字；工具的完整輸出已直接給使用者的部分不受影響）"
 DEFAULT_RESULT_CHARS = 3000

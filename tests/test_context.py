@@ -227,3 +227,17 @@ def test_local_truncation_warning_does_not_fire_after_fit(make_bot, owner):
     assert len(sent[0]["messages"]) < 14                               # 有裁
     texts = bot.texts()
     assert "好" in texts and not any("AI 來源的提醒" in t for t in texts) and not adapter.last_warning
+
+
+def test_budget_note_is_not_repeated_for_the_same_situation():
+    """擁有者回饋：同樣的預算提醒一直跳很吵（處理上沒問題）。同一個聊天、同樣狀況 12 小時內只送一次；狀況變了馬上再送。"""
+    from synox.agent import loop as loop_mod
+    from synox.agent.context import NOTE_TAIL
+    agent = loop_mod.AgentLoop.__new__(loop_mod.AgentLoop)
+    key = (8192, "server", True)
+    assert agent._note_due(1, key, now=1000.0)
+    assert not agent._note_due(1, key, now=1000.0 + 3600)
+    assert agent._note_due(2, key, now=1000.0 + 3600)                       # 別的聊天照樣提醒
+    assert agent._note_due(1, (16384, "server", True), now=1000.0 + 3600)    # 換了模型／context：馬上再提醒
+    assert agent._note_due(1, (16384, "server", True), now=1000.0 + 3600 + loop_mod.NOTE_EVERY_S)
+    assert "照常運作" in NOTE_TAIL and "12 小時" in NOTE_TAIL

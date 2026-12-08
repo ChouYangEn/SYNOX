@@ -113,6 +113,10 @@ SUMMARY_ASK = "步數用完。用一兩句告訴使用者做到哪裡、還差�
 REPEAT_CALL_NOTE = ("（這個呼叫這一輪已經做過了：這次沒有再執行，也沒有再傳任何東西給使用者，上面是剛才的結果。"
                     "請直接用它回答；要別的資料就換參數或換工具。）")
 ANSWER_NOW = "（同一個呼叫已經連續重複 2 步：接下來不能再用工具，請直接用上面的結果回答使用者；做不到就照實說。）"
+# context 預算的提醒：同一個聊天、同樣的狀況多久提醒一次（docs/adr/0015 修訂）
+NOTE_EVERY_S = 12 * 3600
+_NOTE_SEEN: Dict[int, tuple] = {}
+_NOTE_LOCK = threading.Lock()
 REPEAT_STEPS = 2                     # 連續幾步「整步都是重複的呼叫」之後，下一步不給工具
 # 回覆被 max_tokens 切掉時自動接續（使用者不用打「繼續」）：llm.auto_continue＝最多接幾次（預設 2，0＝不接）
 CONTINUE_ASK = "（系統：你上一則回覆因為長度上限被切斷了。請從中斷的地方直接接著寫，不要重複已經寫過的內容，也不要加開場白。）"
@@ -1585,14 +1589,30 @@ class AgentLoop:
         self._ctx.budget = None
         if not state or not state["stats"]:
             return
-        note = context_mod.note_text(limit=state["limit"] or context_mod.context_limit(self.llm),
-                                     source=state.get("source", "config"), **state["stats"])
+        limit = state["limit"] or context_mod.context_limit(self.llm)
+        note = context_mod.note_text(limit=limit, source=state.get("source", "config"), **state["stats"])
+        if note and not self._note_due(chat_id, (limit, state.get("source"), bool(state["stats"].get("over")))):
+            logging.info("[AGENT] chat %s: context-budget note held back (same as the last one, %s h)", chat_id,
+                         NOTE_EVERY_S // 3600)
+            note = ""
         if note:
+            note += context_mod.NOTE_TAIL
             try:
                 self._emit(api, chat_id, outbox_mod.NOTE, note)   # 另一則、不進對話記憶：截斷不靜默（送出匣：不響、排最後）
                 self._sent(kernel.SENT_NOTE)
             except Exception:
                 logging.exception("[AGENT] could not send the context-budget note")
+
+    def _note_due(self, chat_id: int, key: tuple, now: Optional[float] = None) -> bool:
+        """同一個聊天、同樣的狀況（上限、來源、是不是還超過）的預算提醒 NOTE_EVERY_S 內只送一次（擁有者回饋：一直跳很吵，
+        處理上卻沒問題）。狀況變了（例如換了模型、context 變大）馬上再送。只在記憶體裡記；重開 SYNOX 會再提醒一次。"""
+        now = time.time() if now is None else now
+        with _NOTE_LOCK:
+            last = _NOTE_SEEN.get(chat_id)
+            if last and last[0] == key and now - last[1] < NOTE_EVERY_S:
+                return False
+            _NOTE_SEEN[chat_id] = (key, now)
+            return True
 
     def last_ledger(self) -> List[claims_mod.Evidence]:
         """這個執行緒剛跑完的那一輪的工具證據（評測用；evals/replay.py）。"""
