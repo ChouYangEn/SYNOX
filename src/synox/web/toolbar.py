@@ -1,7 +1,9 @@
 """
-工具列（ADR 0060 §3）：側欄上方、⏰「下一個」旁邊的小標籤，一個釘上去的工具一個（圖示＋摘要的 badge，例如「✅ 3」）。
+釘選的工具（ADR 0060 §3）：🔔 面板「通知」「鬧鐘」後面多的分頁（前 MAX_TABS 個；其他收進「⋯」），
+側欄 ⏰「下一個」旁邊也有對應的小標籤（圖示＋摘要的 badge，例如「✅ 3」；點了打開面板的那一頁）。
 
-    GET  /api/toolbar            {"pins": [名字…], "packs": [{"pack", "tool", "icon"}], "hints": [名字…], "max_chips": 6}
+    GET  /api/toolbar            {"pins": [名字…], "packs": [{"pack", "tool", "icon"}], "hints": [名字…],
+                                  "max_tabs": 4, "max_chips": 6, "writable": bool}
     POST /api/toolbar            {"pins": [名字…]}：整份換掉（順序就是畫面上的順序；只收看得到、有 web.glance 的工具）
     POST /api/toolbar/hint       {"pack", "pin": true|false}：安裝完成頁、工具頁的「這個工具可以放到工具列」按了〔放到工具列〕或〔不用〕
 
@@ -21,8 +23,9 @@ from typing import List, Optional, Tuple
 from synox.datastore.migrate import Chain, TooNewError
 
 PREF_KEY = "toolbar"
-MAX_PINS = 24                 # 存的上限（畫面最多 MAX_CHIPS 個，其他收進「⋯」）
-MAX_CHIPS = 6
+MAX_PINS = 24                 # 存的上限
+MAX_TABS = 4                  # 🔔 面板最多幾個工具分頁（其他收進「⋯」）
+MAX_CHIPS = 6                 # 側欄的小標籤最多幾個（其他收進「⋯」）
 MAX_HINTED = 200
 
 TOOLBAR = Chain("web_toolbar", current=1, title="工具列 web_prefs.toolbar")

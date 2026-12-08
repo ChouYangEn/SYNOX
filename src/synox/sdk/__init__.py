@@ -302,10 +302,14 @@ def install(app, pack):
 '''
 
 GLANCE_PY = '''
-    # ── 摘要卡（pack.json "web": {"glance": "today"}）：工具列的小標籤＋🔔「工具」分頁，SYNOX 自己畫 ──
+    # ── 摘要卡（pack.json "web": {"glance": {"route": "today", "actions": ["add"]}}；docs/sdk.md「摘要卡」）──
+    # 🔔 面板裡這個工具的那一頁（釘了才有分頁）：SYNOX 自己畫；按鈕＝使用者自己下 add（要列在 web.glance.actions）
     def today(user):
         items = pack.store.of(user).load({"items": []})["items"]
         return {"glance": 1, "title": "最近記的", "badge": str(len(items)),
+                "actions": [{"label": "記一筆", "command": "add",
+                             "input": {"field": "text", "kind": "text", "label": "內容",
+                                       "placeholder": "例如：買牛奶", "maxlen": 200}}],
                 "items": [{"text": t} for t in items[-8:]], "empty": "還沒有記任何東西"}
 
     pack.web_route("today", today)
@@ -426,6 +430,9 @@ def main(argv):
         return reply_ok({{"text": args[1]}}, f"你說：{{args[1]}}")
     if args[:1] == ["today"]:                         # 摘要卡（pack.json web.glance；synox-sdk init --glance 才會用到）
         return reply_ok({{"glance": 1, "title": "今天", "badge": "0",
+                         "actions": [{{"label": "說一句", "command": "echo",
+                                      "input": {{"field": "text", "kind": "text", "label": "要說什麼",
+                                                "placeholder": "例如：早安", "maxlen": 100}}}}],
                          "items": [], "empty": "{title}：今天沒有東西"}})
     return reply_error("usage", "用法：summary｜echo <字>")
 
@@ -446,7 +453,8 @@ def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, 
     """產生一個新的 pack 資料夾（已存在的檔不蓋）。回寫了哪些檔。
     app=True（只給 kind=python）：多一個完整的網頁畫面（app/index.html、app.js、app.css、pack.json 的 web.app）。
     panel=True：多一個工具頁的小面板 panel.html（web.panel；隔開的，用相對網址 api/summary 讀資料）。預設不產生。
-    glance=True（--glance）：多一個摘要卡（web.glance＝today；工具列的小標籤＋🔔「工具」分頁，ADR 0060）。"""
+    glance=True（--glance）：多一個摘要卡（web.glance＝{"route": "today", "actions": [...]}；🔔 面板的工具分頁、
+    卡片上一顆帶輸入格的按鈕；ADR 0060、docs/sdk.md「摘要卡」）。"""
     if kind not in KINDS:
         raise ValueError(f"kind 只能是 {'、'.join(KINDS)}")
     if app and kind != "python":
@@ -463,8 +471,8 @@ def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, 
                 "publisher": "", "capabilities": [],
                 "agent": agent_skeleton(title),
                 "web": {"panel": "panel.html", "api": ["GET /summary"]} if panel else {"api": ["GET /summary"]}}
-    if glance:
-        manifest["web"]["glance"] = "today"
+    if glance:                                       # 卡片上的按鈕只能按這裡列的自己的指令（python：add；cli：echo）
+        manifest["web"]["glance"] = {"route": "today", "actions": ["add" if kind == "python" else "echo"]}
     files = {}
     if kind == "python":
         # data_schema（ADR 0044）：這一版寫出的資料版本；改資料格式＝version +1、migrations.py 加一個步驟
@@ -491,7 +499,7 @@ def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, 
         if glance:
             manifest["cli"]["commands"].append(
                 {"name": "today", "effect": "READ", "argv": ["today"], "ai": False,
-                 "summary": "今天的摘要（工具列的小標籤、🔔「工具」分頁）"})
+                 "summary": "今天的摘要（🔔 面板的工具分頁）"})
         files["tool.py"] = TOOL_PY.format(title=title)
     group = name.replace("-", "").replace("_", "")[:16]
     files["pack.json"] = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
@@ -840,13 +848,15 @@ def glance_report(m, reply, say) -> int:
     """摘要卡的試跑結果：格式的問題（會被截斷的也列）＋工具列的小標籤與 🔔「工具」分頁那張卡的文字預覽。
     回 0＝SYNOX 畫得出來、1＝畫不出來（卡片會寫「暫時讀不到」）。"""
     from synox.web.toolbar import icon_of
-    found = pack_glance.problems(reply, [c["name"] for c in m.commands] if m.kind == "cli" else None)
+    found = pack_glance.problems(reply, [c["name"] for c in m.commands] if m.kind == "cli" else None,
+                                 (m.web or {}).get("glance_actions") or [])
     card = pack_glance.normalize(reply)
     for line in found:
         say(f"⚠️ 摘要卡：{line}")
     if not found:
         say("✅ 摘要卡的格式沒問題（glance: 1）")
-    say("SYNOX 會畫成（網頁上是一般的字，不是這種框；按鈕要對到這個工具自己的指令才會出現）：")
+    say("SYNOX 會畫成（網頁上是一般的字，不是這種框；按鈕要列在 web.glance.actions、對到這個工具自己的指令、"
+        "欄位對得上才會出現）：")
     for line in pack_glance.preview_lines(card, m.title or m.name, icon_of(m.title or m.name)):
         say("  " + line)
     return 0 if card["state"] == pack_glance.OK else 1
@@ -878,6 +888,9 @@ def glance_check_lines(m) -> List[str]:
     target = (m.web.get("routes") or {}).get(route)
     how = f"由指令 {target} 回答（READ、沒有必填欄位）" if target else f'由 install 裡 pack.web_route("{route}", fn) 回答'
     lines = [f"🔔 摘要卡：web.glance = {route}，{how}。"]
+    actions = (m.web or {}).get("glance_actions") or []
+    lines.append(f"   卡片上可以按的指令：{'、'.join(actions)}" if actions else
+                 "   卡片上沒有按鈕（要按鈕：web.glance 寫成 {\"route\": ..., \"actions\": [\"指令名\"]}）")
     if m.kind == "cli":
         lines.append(f"   看輸出的格式與長相：synox-sdk run {target or route} --pack <資料夾>"
                      "（或 synox-sdk check <資料夾> --run-glance）")

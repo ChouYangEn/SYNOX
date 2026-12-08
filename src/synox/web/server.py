@@ -38,7 +38,8 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/glances?only=pinned|<name>   只讀工具列上的／某一個工具的
     GET  /api/toolbar               工具列：釘了哪些、可以釘哪些、哪些要出「可以放到工具列」的提示（web/toolbar.py）
     POST /api/toolbar               {"pins": [...]}：整份換掉（順序）；POST /api/toolbar/hint {"pack", "pin"}：提示按了放或不用
-    POST /api/glances/<name>/do     {"command", "args"}：摘要卡上的動作＝這個工具自己的指令，重新驗過再送進「🧰 工具頁」
+    POST /api/glances/<name>/do     {"action", "command", "values", "confirm"}：摘要卡上的動作＝這個工具自己的、pack.json 列出的指令，
+                                    伺服器用代號找回固定的值、重新驗過（輸入欄、policy.decide、第 4 關、每人每分鐘上限）再送進「🧰 工具頁」
                                     （跟工具頁同一條路：dispatcher、確認卡）→ {"since", "text"}
     GET  /api/tools                 工具頁：看得到的工具（說明、指令、參數表單）＋這個人的群組排版（layout）
     POST /api/tools/layout          {"groups": [{"id", "title", "tools": [...]}]}｜{"reset": true}：存這個人自己的排版
@@ -1495,7 +1496,7 @@ class WebUI:
         names = [p["pack"] for p in packs]
         return {"pins": [p for p in bar["pins"] if p in names], "packs": packs,
                 "hints": [n for n in names if n not in bar["pins"] and n not in bar["hinted"]],
-                "max_chips": toolbar.MAX_CHIPS, "writable": writable}
+                "max_tabs": toolbar.MAX_TABS, "max_chips": toolbar.MAX_CHIPS, "writable": writable}
 
     def toolbar_get(self, user) -> Resp:
         from synox.web import toolbar
@@ -1541,17 +1542,20 @@ class WebUI:
         return name not in bar["pins"] and name not in bar["hinted"] and self.glances._visible(user, pack)
 
     def glance_do(self, user, name: str, data: dict) -> Resp:
-        """摘要卡上的動作（ADR 0060 §5）：web/glance.py 重新驗過（這個工具自己的指令、欄位、policy.decide），
+        """摘要卡上的動作（ADR 0060 §5）：web/glance.py 用伺服器記的代號找回動作、重新驗過（現在的 web.glance.actions、
+        這個工具自己的指令、輸入欄、欄位檢查、policy.decide、第 4 關；每人每分鐘有上限），DANGER／要確認的先回 confirm；
         再跟工具頁一模一樣送進「🧰 工具頁」那段對話（dispatcher.handle：同一個 authorize、needs_confirm 照樣出確認卡）。
-        回 since：網頁拿 /api/chat/tools/events?since=<since> 把結果（含確認卡）畫在卡片下面。"""
-        text, status, problem = self.glances.prepare(user, name, data)
-        if not text:
-            return _err(status, problem)
+        回 since：網頁拿 /api/chat/tools/events?since=<since> 取結果（短訊息、確認卡）。"""
+        got = self.glances.prepare(user, name, data)
+        if "error" in got:
+            return _err(got["status"], got["error"])
+        if "confirm" in got:
+            return _json(200, {"ok": False, "confirm": got["confirm"], "text": got["command"]})
         since = self.chats.rev(user.tg_id)
-        resp = self.send(user, TOOLS_CHAT, {"text": text})
+        resp = self.send(user, TOOLS_CHAT, {"text": got["text"]})
         if resp[0] != 200:
             return resp
-        return _json(200, {"ok": True, "since": since, "text": text})
+        return _json(200, {"ok": True, "since": since, "text": got["text"]})
 
     # ── pack 的 secret（工具頁的「連接」） ────────────────────────────
     # 個人版：只有擁有者；伺服器版：每個人設自己的（看得到這個 pack 的人）。值永遠不回傳（只回有填、最後 4 碼）。
