@@ -364,3 +364,61 @@ def test_state_file_versioned_and_migrated(demo, tmp_path):
     broken = Automations(bot.app, rt.loop, rt.activator)
     assert broken._data["pending"] == []
     assert any(n.startswith("automation.json.corrupt-") for n in os.listdir(os.path.dirname(path)))
+
+
+# ── SDK：check、init --schedule、init --from 的 SCHEDULE／ON ───────────────────
+
+def test_sdk_init_schedule_and_check(tmp_path):
+    from synox import sdk
+    for kind in ("cli", "python"):
+        folder = tmp_path / kind
+        written = sdk.init_pack(str(folder), kind, f"demo{kind}", "示範", schedule=True)
+        assert "pack.json" in written
+        raw = json.loads((folder / "pack.json").read_text(encoding="utf-8"))
+        assert len(raw["schedule"]) == 1
+        check = sdk.Pack.load(str(folder))
+        assert check.manifest.automation["schedule"][0]["id"] in ("morning", "daily-note")
+        text = "\n".join(check.trust_lines())
+        assert "⏰ 排程與自動化" in text and ("平日（一到五）08:00" in text or "每天 08:00" in text)
+        assert not any("schedule" in b for b in check.blockers)
+    plain = tmp_path / "plain"
+    sdk.init_pack(str(plain), "cli", "plain", "示範")
+    assert "schedule" not in json.loads((plain / "pack.json").read_text(encoding="utf-8"))
+    assert not any("排程與自動化" in line for line in sdk.Pack.load(str(plain)).trust_lines())
+
+
+def test_sdk_check_rejects_bad_schedule(tmp_path):
+    from synox import sdk
+    folder = tmp_path / "bad"
+    sdk.init_pack(str(folder), "cli", "bad", "示範")
+    raw = json.loads((folder / "pack.json").read_text(encoding="utf-8"))
+    raw["schedule"] = [{"id": "x", "command": "summary", "every": "5 min"}]
+    (folder / "pack.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        sdk.Pack.load(str(folder))
+    assert "最短 15 分鐘" in str(e.value)
+
+
+def test_sdk_helpers_and_init_from(tmp_path):
+    from synox.sdk import author
+    entry = author.schedule("daily", "summary", every="day", at="08:00", args={"days": 1}, jitter_min=5)
+    assert entry == {"id": "daily", "command": "summary", "args": {"days": 1}, "every": "day", "at": "08:00",
+                     "jitter_min": 5}
+    on = author.on_event("ask", "checkin", task="pack.diary", tag="diary-image", mode="pending", emits=["asked"])
+    assert on["when"] == {"task": "pack.diary", "tag": "diary-image"} and on["mode"] == "pending"
+    for bad in (lambda: author.schedule("A", "x", every="day"), lambda: author.schedule("a", "x", every="day", at="8:00"),
+                lambda: author.on_event("a", "x", task="pack.a", emits=["Bad Tag"]),
+                lambda: author.schedule("a", "x", every="day", at="08:00", mode="later")):
+        with pytest.raises(author.SpecError):
+            bad()
+    tool = tmp_path / "tool.py"
+    tool.write_text('"""示範工具。"""\nfrom synox.sdk import tool, serve, schedule, on_event\n\n\n'
+                    '@tool("READ")\ndef summary(days: int = 1):\n    """看摘要。"""\n    return f"{days} 天"\n\n\n'
+                    'SCHEDULE = [schedule("daily", "summary", every="day", at="08:00", args={"days": 1})]\n'
+                    'ON = [on_event("after", "summary", task="pack.other", tag="done")]\n\n'
+                    'if __name__ == "__main__":\n    serve()\n', encoding="utf-8")
+    from synox import sdk
+    result = sdk.init_from(str(tool), "fromdemo")
+    raw = json.loads((tmp_path / "pack.json").read_text(encoding="utf-8"))
+    assert raw["schedule"][0]["id"] == "daily" and raw["on"][0]["when"]["tag"] == "done"
+    assert result.check is not None and result.check.manifest.automation["on"][0]["task"] == "pack.other"

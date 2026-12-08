@@ -53,7 +53,7 @@ from typing import Any, List, Optional
 from synox.sdk import author
 from synox.sdk.author import (Confirm, Context, Ok, SpecError, ToolError, ToolFailure, confirm_envelope,  # noqa: F401
                               confirmed, context, error_envelope, fail, ok_envelope, peer_status, report_status, secret,
-                              serve, tool)
+                              serve, tool, schedule, on_event)
 
 EXIT_OK, EXIT_ERROR = 0, 1
 
@@ -167,6 +167,7 @@ class PackCheck:
         else:
             lines.append("📝 說明齊了：SKILL.md 的 name／description、每個 command 的 summary、每個欄位的 ask")
         lines += self.data_lines()
+        lines += self.automation_lines()
         blockers = self.blockers
         if blockers:
             lines.append(f"❌ 安裝一定會被擋（{len(blockers)} 個問題）：")
@@ -175,6 +176,19 @@ class PackCheck:
             lines.append(f"✅ 可以裝（T2：安裝時要輸入 publisher「{publisher}」）")
         else:
             lines.append("✅ 可以裝")
+        return lines
+
+    def automation_lines(self) -> List[str]:
+        """排程與自動化（pack.json 的 schedule／on；ADR 0061、docs/sdk.md「排程與自動化」）：排了什麼、聽什麼事件。
+        寫壞的在第 1 關就擋（blockers 裡已經有）；沒寫＝不印。"""
+        from synox.packs import automation as pack_automation
+        spec = getattr(self.manifest, "automation", None) or {}
+        if not (spec.get("schedule") or spec.get("on")):
+            return []
+        lines = ["⏰ 排程與自動化（以擁有者的身分跑；要確認卡的指令一律變成「等你處理」，不會自己跑）："]
+        lines += pack_automation.summary_lines(spec)
+        if self.manifest.kind == "python":
+            lines.append("  （kind=python：指令寫在程式裡，載入後才對得到；對不到或是 DANGER 的那一條不排）")
         return lines
 
     def data_lines(self) -> List[str]:
@@ -426,10 +440,12 @@ def agent_skeleton(title: str) -> dict:
             "triggers": [], "load": "on_trigger"}
 
 
-def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, panel: bool = False) -> List[str]:
+def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, panel: bool = False,
+              schedule: bool = False) -> List[str]:
     """產生一個新的 pack 資料夾（已存在的檔不蓋）。回寫了哪些檔。
     app=True（只給 kind=python）：多一個完整的網頁畫面（app/index.html、app.js、app.css、pack.json 的 web.app）。
-    panel=True：多一個工具頁的小面板 panel.html（web.panel；隔開的，用相對網址 api/summary 讀資料）。預設不產生。"""
+    panel=True：多一個工具頁的小面板 panel.html（web.panel；隔開的，用相對網址 api/summary 讀資料）。預設不產生。
+    schedule=True：pack.json 多一條排程範例（"schedule"；docs/sdk.md「排程與自動化」）。"""
     if kind not in KINDS:
         raise ValueError(f"kind 只能是 {'、'.join(KINDS)}")
     if app and kind != "python":
@@ -468,6 +484,11 @@ def init_pack(folder: str, kind: str, name: str, title: str, app: bool = False, 
                                {"name": "echo", "effect": "READ", "argv": ["echo", "{text}"], "summary": "回聲",
                                 "fields": [{"name": "text", "ask": "要說什麼", "required": True}]}]}
         files["tool.py"] = TOOL_PY.format(title=title)
+    if schedule:                      # 排程範例（ADR 0061）：排這個工具自己的 READ／WRITE 指令；必填欄位要在 args 給
+        manifest["schedule"] = [author.schedule("morning", "summary", every="weekday", at="08:00",
+                                                title="平日早上看一次狀態")] if kind == "cli" else \
+            [author.schedule("daily-note", "add", every="day", at="08:00", args={"text": "早安，記一筆"},
+                             title="每天早上記一筆", jitter_min=5)]
     group = name.replace("-", "").replace("_", "")[:16]
     files["pack.json"] = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     files["SKILL.md"] = (f"---\nname: {name}\ndescription: 使用者想要……的時候使用（改成什麼時候該用這個 pack）。\n---\n\n"
@@ -625,6 +646,11 @@ def init_from(tool_path: str, name: str, title: str = "", folder: Optional[str] 
                "agent": agent_skeleton(title),
                "cli": {"argv": ["{python}", "./" + rel], "cwd": ".", "json_flag": "--json", "timeout": 60,
                        "commands": commands}}
+    for key, attr in (("schedule", "SCHEDULE"), ("on", "ON")):     # tool.py 的 SCHEDULE／ON（author.schedule／on_event）
+        value = getattr(module, attr, None)
+        if isinstance(value, (list, tuple)):
+            raw[key] = [dict(e) for e in value]
+            notes.append(f"{attr}：{len(value)} 條寫進 pack.json 的 \"{key}\"")
     with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
     written.append("pack.json")
@@ -918,6 +944,7 @@ def main(argv=None) -> int:
     p.add_argument("--title", default="")
     p.add_argument("--app", action="store_true", help="多一個完整的網頁畫面（工具服務；只給 --kind python）")
     p.add_argument("--panel", action="store_true", help="多一個工具頁的小面板 panel.html（預設不產生）")
+    p.add_argument("--schedule", action="store_true", help="pack.json 多一條排程範例（schedule；docs/sdk.md「排程與自動化」）")
     p = sub.add_parser("run", help="本機試跑一個指令（照 SYNOX 的代換與參數檢查，不用開 SYNOX）")
     p.add_argument("command")
     p.add_argument("args", nargs="*", help="跟在 Telegram 打的一樣：照位置填，或 key=value")
@@ -952,7 +979,7 @@ def main(argv=None) -> int:
                 print("❌ 要給資料夾（或用 --from tool.py）")
                 return 2
             written = init_pack(args.folder, args.kind, args.name, args.title or args.name, app=args.app,
-                                panel=args.panel)
+                                panel=args.panel, schedule=args.schedule)
             print(f"✅ 寫了 {len(written)} 個檔：{'、'.join(written) or '（都已經存在，沒動）'}")
             return 0
         if args.cmd == "check":
