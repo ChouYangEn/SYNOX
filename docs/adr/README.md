@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0058，下一份是 **0059**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0059，下一份是 **0060**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -88,5 +88,6 @@
 | [0056](0056-one-synox-per-computer.md) | 一台電腦一份 SYNOX：Setup.bat 找到別的資料夾裝好的 SYNOX 就交棒（`update.ps1 -Into`，同一條換檔）、`web-login`／精靈只把登入連結送給這個資料夾的 SYNOX（`/alive` 對 `data/web_alive.json`；埠上是別人就問要不要關掉）、`synox install-here` 清掉舊版留下的檔（`setup/files.txt`）並把捷徑指回這一份 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；沒在真的 Windows 上跑過） |
 | [0057](0057-official-pack-trust-is-core.md) | 官方簽章驗過的工具信任直接用 core：安裝報告不給選（`trust_fixed`），沒明確選就裝成 core；不是官方的照舊預設 third-party | 已實作（分支 `claude/exciting-hawking-d1ik9u`） |
 | [0058](0058-turn-results-room-and-repeat-calls.md) | 這一輪的工具結果有保底的空間（context 預算到不了時不再把剛查到的結果全部省略）、同一個唯讀呼叫這一輪成功過就不再執行也不再送卡（本地來源連續兩步都重複＝下一步不給工具）、追蹤檔多 `context.fit` 一行與 `outcome: repeat`；修訂 0012、0015、0048 | 提案（有程式；本地模型的真機行為待實測） |
+| [0059](0059-ask-user-buttons.md) | AI 問使用者時選項畫成按鈕、最後一定有〔我自己輸入〕（內部工具 `system__ask_user`、出口 `asked`）；按鈕的答案是一則人話（同一條路、同一個人、跟著問題過期、不能核准任何東西）；〔我自己輸入〕送「我正在聽」，只有回覆那一則才接上問題（Telegram force reply、Discord 回覆、網頁接好回覆）；`agent.ask_buttons` | 已實作（真機待測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。
