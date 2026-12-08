@@ -59,7 +59,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
-           "peer_status"]
+           "peer_status", "glance", "glance_item", "glance_action"]
 
 SDK_VERSION = "0.2.5"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
@@ -240,6 +240,67 @@ def error_envelope(code: str, message: str, failure: Optional[dict] = None) -> d
 def confirm_envelope(summary: str, token: str) -> dict:
     return {"ok": True, "needs_confirm": True, "summary": str(summary), "confirm_token": str(token),
             "message": f"{summary}\n（要確認才會做）"}
+
+
+# ── 摘要卡（pack.json "web": {"glance": "<route>"}；SYNOX 的 ADR 0060）────────────────
+# SYNOX 網頁 🔔 的「工具」分頁畫你的摘要：你只給資料，SYNOX 自己畫（純文字、沒有連結）、自己再截一次。
+# 上限跟 SYNOX 的 packs/glance.py 一樣；這裡先截，免得你以為放得下。
+
+GLANCE_V = 1
+GLANCE_LIMITS = {"title": 40, "text": 80, "sub": 120, "badge": 12, "empty": 80, "more": 80, "label": 12}
+GLANCE_MAX_ITEMS = 8
+GLANCE_MAX_ACTIONS = 2
+GLANCE_MAX_ARGS = 4
+
+
+def _glance_text(value: Any, key: str) -> str:
+    text = " ".join(str(value or "").split())
+    return _clip(text, GLANCE_LIMITS[key])
+
+
+def glance_action(label: str, command: str, **args: Any) -> dict:
+    """卡片上的一顆按鈕：按了＝使用者自己下你這個工具的 command（只能是你自己的指令名，不能指別的工具）。
+    args 是那個指令的欄位（key=value）。WRITE 的 SYNOX 會先問使用者；DANGER 的 SYNOX 不顯示。"""
+    if not NAME_RE.match(str(command)):
+        raise ValueError(f"glance_action: command 要是你這個工具自己的指令名（小寫英數字、_），不是 {command!r}")
+    if len(args) > GLANCE_MAX_ARGS:
+        raise ValueError(f"glance_action: args 最多 {GLANCE_MAX_ARGS} 個")
+    out_args = {}
+    for k, v in args.items():
+        out_args[k] = ("true" if v else "false") if isinstance(v, bool) else str(v)
+    return {"label": _glance_text(label, "label"), "command": str(command), "args": out_args}
+
+
+def glance_item(text: str, *, sub: str = "", badge: str = "", actions: Sequence[dict] = ()) -> dict:
+    """一項（一行字＋小字＋標籤＋最多 2 顆按鈕）。text 不能是空的。"""
+    shown = _glance_text(text, "text")
+    if not shown:
+        raise ValueError("glance_item: text 不能是空的")
+    item: Dict[str, Any] = {"text": shown}
+    if sub:
+        item["sub"] = _glance_text(sub, "sub")
+    if badge:
+        item["badge"] = _glance_text(badge, "badge")
+    if actions:
+        item["actions"] = list(actions)[:GLANCE_MAX_ACTIONS]
+    return item
+
+
+def glance(items: Sequence[dict] = (), *, title: str = "", empty: str = "", more: str = "") -> dict:
+    """摘要卡的內容（格式 glance: 1）。超過 8 項只留前 8 項，more 沒寫就補「還有 N 項」。
+    直接 return 它（@tool 會包成信封，SYNOX 兩種都認），或 print(json.dumps(...))。"""
+    items = list(items)
+    extra = len(items) - GLANCE_MAX_ITEMS
+    out: Dict[str, Any] = {"glance": GLANCE_V, "items": items[:GLANCE_MAX_ITEMS]}
+    if title:
+        out["title"] = _glance_text(title, "title")
+    if empty:
+        out["empty"] = _glance_text(empty, "empty")
+    if more:
+        out["more"] = _glance_text(more, "more")
+    elif extra > 0:
+        out["more"] = f"還有 {extra} 項"
+    return out
 
 
 # ── @tool ──────────────────────────────────────────────────────────────

@@ -33,6 +33,10 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/pack-secrets/<name>   工具頁「連接」：auth.fields 的狀態（有填、最後 4 碼；secret 的值永遠不回）
     POST /api/pack-secrets/<name>   {"values": {欄位: 值}, "clear": [...]}：存進保管箱（空字串＝沿用原值）
                                     個人版只有擁有者、伺服器版每人設自己的
+    GET  /api/glances               🔔「工具」分頁：這個人看得到、有宣告 web.glance 的工具的摘要卡（web/glance.py、ADR 0060；
+                                    每張卡各自逾時、壞的只顯示「暫時讀不到」；不輪詢、不存、不給 AI）
+    POST /api/glances/<name>/do     {"command", "args"}：摘要卡上的動作＝這個工具自己的指令，重新驗過再送進「🧰 工具頁」
+                                    （跟工具頁同一條路：dispatcher、確認卡）→ {"since", "text"}
     GET  /api/tools                 工具頁：看得到的工具（說明、指令、參數表單）＋這個人的群組排版（layout）
     POST /api/tools/layout          {"groups": [{"id", "title", "tools": [...]}]}｜{"reset": true}：存這個人自己的排版
                                     （web/toolpage.py；不寫進 pack 資料夾，擁有者與成員各自一份）
@@ -347,6 +351,8 @@ class WebUI:
         self.tokens = LoginTokens(os.path.join(data, "web_tokens.json"), clock=clock)
         self.sessions = Sessions(os.path.join(data, "web_sessions.json"), clock=clock)
         self.panel_tickets = PanelTickets(clock=clock)    # 面板的票（只在記憶體；ADR 0028 §5）
+        from synox.web.glance import Glances
+        self.glances = Glances(self)                      # 🔔「工具」分頁的摘要卡（ADR 0060；不存任何東西）
         self.chats = ChatStore(os.path.join(data, "web_chats"), vault, clock=clock)
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
@@ -930,6 +936,8 @@ class WebUI:
                 return self.chat_image(user, m.group(1), m.group(2))
             if path == "/api/tools":
                 return _json(200, self.tools(user))
+            if path == "/api/glances":              # 🔔「工具」分頁：摘要卡（web/glance.py、ADR 0060）
+                return _json(200, {"cards": self.glances.cards(user)})
             m = re.match(r"^/api/pack-staged/([A-Za-z0-9_-]{8,64})$", path)
             if m:
                 return self.pack_staged(user, m.group(1))
@@ -989,6 +997,9 @@ class WebUI:
             return self.save_layout(user, data)
         if path == "/api/tools/health":
             return self.tool_health(user, data)
+        m = re.match(r"^/api/glances/([a-z][a-z0-9_-]{0,31})/do$", path)
+        if m:
+            return self.glance_do(user, m.group(1), data)
         m = re.match(r"^/api/chat/([a-z0-9]+)/(send|press|archive|restore|delete)$", path)
         if m:
             if m.group(2) in ("archive", "restore", "delete"):
@@ -1453,6 +1464,19 @@ class WebUI:
         if route not in pack.manifest.web.get("api", []) or fn is None:
             return _err(404, f"{name} 沒有宣告 GET /{route}。")
         return _json(200, fn(user))
+
+    def glance_do(self, user, name: str, data: dict) -> Resp:
+        """摘要卡上的動作（ADR 0060 §5）：web/glance.py 重新驗過（這個工具自己的指令、欄位、policy.decide），
+        再跟工具頁一模一樣送進「🧰 工具頁」那段對話（dispatcher.handle：同一個 authorize、needs_confirm 照樣出確認卡）。
+        回 since：網頁拿 /api/chat/tools/events?since=<since> 把結果（含確認卡）畫在卡片下面。"""
+        text, status, problem = self.glances.prepare(user, name, data)
+        if not text:
+            return _err(status, problem)
+        since = self.chats.rev(user.tg_id)
+        resp = self.send(user, TOOLS_CHAT, {"text": text})
+        if resp[0] != 200:
+            return resp
+        return _json(200, {"ok": True, "since": since, "text": text})
 
     # ── pack 的 secret（工具頁的「連接」） ────────────────────────────
     # 個人版：只有擁有者；伺服器版：每個人設自己的（看得到這個 pack 的人）。值永遠不回傳（只回有填、最後 4 碼）。
