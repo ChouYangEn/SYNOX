@@ -88,6 +88,7 @@ docs/adr/0056-one-synox-per-computer.md
 docs/adr/0057-official-pack-trust-is-core.md
 docs/adr/0058-turn-results-room-and-repeat-calls.md
 docs/adr/0059-ask-user-buttons.md
+docs/adr/0060-pack-glance-cards.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -387,6 +388,7 @@ src/synox/packs/catalog.py
 src/synox/packs/confirm.py
 src/synox/packs/container.py
 src/synox/packs/envs.py
+src/synox/packs/glance.py
 src/synox/packs/kit.py
 src/synox/packs/library.py
 src/synox/packs/loader.py
@@ -487,6 +489,7 @@ src/synox/web/apps/web_api.py
 src/synox/web/channel.py
 src/synox/web/chatmedia.py
 src/synox/web/chats.py
+src/synox/web/glance.py
 src/synox/web/paneltickets.py
 src/synox/web/remote/__init__.py
 src/synox/web/remote/binary.py
@@ -509,6 +512,7 @@ src/synox/web/static/attach.js
 src/synox/web/static/blocks.js
 src/synox/web/static/control.css
 src/synox/web/static/control.js
+src/synox/web/static/glance.js
 src/synox/web/static/helpdock.css
 src/synox/web/static/helpdock.js
 src/synox/web/static/notify.css
@@ -534,6 +538,7 @@ src/synox/web/static/tour.js
 src/synox/web/static/usermenu.css
 src/synox/web/static/usermenu.js
 src/synox/web/tokens.py
+src/synox/web/toolbar.py
 src/synox/web/toolpage.py
 src/synox/web/uploads.py
 src/synox/wizard/__init__.py

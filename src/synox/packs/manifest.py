@@ -29,7 +29,9 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "skill": "SKILL.md",
       "storage": "vault",                        vault（pack.store 落地是密文）｜plain
       "web": {"panel": "panel.html",             選用：Web UI 工具頁的面板（pack 資料夾裡的一個 .html）
-              "api": ["GET /summary"]}           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "api": ["GET /summary"],           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "glance": {"route": "today",       選用：工具摘要卡由這個 route 回答（字串＝只有 route）；
+                         "actions": ["checkin"]}}  卡片上可以按的自己的指令（白名單；packs/glance.py、ADR 0060）
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
       "warnings": [{"code": "vendor_no_security_guarantee",   選填：標記警告（packs/packwarn.py、ADR 0041）；
                     "text": "官方不保證安全",                 列表、安裝報告、/help、doctor、給 AI 的清單都顯示；
@@ -298,7 +300,7 @@ class Manifest:
     cli: dict = field(default_factory=dict)
     auth: str = ""
     requires: dict = field(default_factory=dict)
-    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …]}（已檢查）
+    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …], "glance": ""}（已檢查）
     raw: dict = field(default_factory=dict, repr=False)
     # ── v2 ──
     v2: bool = False
@@ -536,14 +538,15 @@ def parse_app(raw, folder: str, kind, problems: List[str]) -> Optional[dict]:
             "exports": exports, "files": files, "remote": bool(remote)}
 
 
-def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False) -> dict:
-    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None}；不合的寫進 problems。
+def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False, cli_commands=None) -> dict:
+    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None, "glance": route 或 "",
+    "glance_actions": [指令名…]}；不合的寫進 problems。
     web.app 寫壞了：安裝時（strict）拒；已裝的舊工具載入時當作沒有 app（整個工具照樣載入）。"""
     if raw in (None, {}):
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     if not isinstance(raw, dict):
         problems.append("web 要是物件")
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     app_problems: List[str] = []
     app = parse_app(raw.get("app"), folder, kind, app_problems)
     if app_problems:
@@ -571,7 +574,19 @@ def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = F
             problems.append(f"web.api 的 {item!r} 要寫成 \"GET /名字\"（小寫英數字、-、_；只支援 GET）")
         else:
             routes.append(m.group(1))
-    return {"panel": panel, "api": routes, "app": app}
+    # 工具摘要卡（ADR 0060）：web.glance 的 route 寫了＝也宣告了 GET /<route>（沿用 web.api 的管線）；
+    # actions 是卡片上可以按的自己的指令（白名單）。安裝時（strict）寫錯就拒；已裝的舊工具載入時只丟掉 glance、記 log。
+    from synox.packs import glance as pack_glance
+    glance, glance_actions, glance_bad = pack_glance.parse_decl(
+        raw, kind, cli_commands if kind == "cli" and isinstance(cli_commands, list) else None)
+    if glance_bad:
+        if strict:
+            problems.extend(glance_bad)
+        else:
+            logging.warning("[PACKS] %s: web.glance ignored: %s", os.path.basename(folder), "；".join(glance_bad))
+    if glance and glance not in routes:
+        routes.append(glance)
+    return {"panel": panel, "api": routes, "app": app, "glance": glance, "glance_actions": glance_actions}
 
 
 def norm_effect(value) -> str:
@@ -812,10 +827,10 @@ def _cli_routes(web_raw: dict, api: List[str], commands: List[dict], problems: L
         target = mapping.get(route, route)
         c = by_name.get(target)
         if c is None:
-            problems.append(f"web.api 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
+            problems.append(f"web.api／web.glance 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
         elif norm_effect(c.get("effect")) not in ("", "READ") or \
                 any(isinstance(f, dict) and f.get("required") for f in c.get("fields") or []):
-            problems.append(f"web.api 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
+            problems.append(f"web.api／web.glance 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
         else:
             out[route] = target
     return out
@@ -1628,7 +1643,7 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
         problems.append("requires 要是物件")
         requires = {}
     _check_requires(requires, problems)
-    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict)
+    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict, cli_commands=cli.get("commands"))
     if kind == "cli" and web["api"] and isinstance(cli.get("commands"), list):
         web["routes"] = _cli_routes(raw.get("web") or {}, web["api"], cli["commands"], problems)
     extra.update(check_callers(raw, kind, cli, problems, strict))

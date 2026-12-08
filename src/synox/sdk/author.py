@@ -57,7 +57,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
-           "peer_status"]
+           "peer_status", "glance", "glance_item", "glance_action", "glance_input"]
 
 SDK_VERSION = "0.2.5"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
@@ -238,6 +238,140 @@ def error_envelope(code: str, message: str, failure: Optional[dict] = None) -> d
 def confirm_envelope(summary: str, token: str) -> dict:
     return {"ok": True, "needs_confirm": True, "summary": str(summary), "confirm_token": str(token),
             "message": f"{summary}\n（要確認才會做）"}
+
+
+# ── 摘要卡（pack.json "web": {"glance": {"route": "today", "actions": [...]}}；SYNOX 的 ADR 0060）────
+# SYNOX 網頁 🔔 面板裡你的工具那一頁畫你的摘要：你只給資料，SYNOX 自己畫（純文字、沒有連結）、自己再截一次。
+# 按鈕＝使用者自己下你這個工具的指令（要列在 pack.json 的 web.glance.actions）；SYNOX 驗過權限、欄位、第 4 關才送。
+# 上限跟 SYNOX 的 packs/glance.py 一樣；這裡先截、先擋，免得你以為放得下。規格表在 SYNOX 的 docs/sdk.md「摘要卡」。
+
+GLANCE_V = 1
+GLANCE_LIMITS = {"title": 40, "text": 80, "sub": 120, "badge": 12, "empty": 80, "more": 80, "label": 12,
+                 "chip": 8, "placeholder": 40, "option": 20}
+GLANCE_MAX_ITEMS = 8
+GLANCE_MAX_CARD_ACTIONS = 3
+GLANCE_MAX_ITEM_ACTIONS = 2
+GLANCE_MAX_ACTIONS = GLANCE_MAX_ITEM_ACTIONS      # 舊名字（每一項的按鈕）
+GLANCE_MAX_ARGS = 4
+GLANCE_MAX_INPUTS = 2
+GLANCE_INPUT_KINDS = ("text", "number", "choice", "date", "time")
+GLANCE_MAX_TEXT = 200
+GLANCE_MAX_OPTIONS = 6
+
+
+def _glance_text(value: Any, key: str) -> str:
+    text = " ".join(str(value or "").split())
+    return _clip(text, GLANCE_LIMITS[key])
+
+
+def glance_input(field: str, kind: str = "text", *, label: str = "", placeholder: str = "", maxlen: int = GLANCE_MAX_TEXT,
+                 min: Optional[float] = None, max: Optional[float] = None, step: Optional[float] = None,
+                 options: Sequence[str] = ()) -> dict:
+    """按鈕旁邊要人填的一格（一顆按鈕最多 2 格）。field＝那個指令的欄位名；kind：
+    text（一行字，maxlen ≤ 200）、number（min／max／step，不收負數）、choice（options 1–6 個）、date（2026-12-08）、time（08:30）。
+    SYNOX 會照這裡的規則、再照那個欄位自己的檢查驗一次（網頁送來的不信）。"""
+    if not NAME_RE.match(str(field)):
+        raise ValueError(f"glance_input: field 要是那個指令的欄位名（小寫英數字、_），不是 {field!r}")
+    if kind not in GLANCE_INPUT_KINDS:
+        raise ValueError(f"glance_input: kind 只能是 {'、'.join(GLANCE_INPUT_KINDS)}")
+    out: Dict[str, Any] = {"field": str(field), "kind": kind}
+    if label:
+        out["label"] = _glance_text(label, "label")
+    if placeholder:
+        out["placeholder"] = _glance_text(placeholder, "placeholder")
+    if kind == "text":
+        if isinstance(maxlen, bool) or not isinstance(maxlen, int) or not 1 <= maxlen <= GLANCE_MAX_TEXT:
+            raise ValueError(f"glance_input: maxlen 要是 1–{GLANCE_MAX_TEXT} 的整數")
+        out["maxlen"] = maxlen
+    elif kind == "number":
+        for key, value in (("min", min), ("max", max), ("step", step)):
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or (key == "step" and value <= 0):
+                raise ValueError(f"glance_input: {key} 要是不是負的數字（step 要大於 0）")
+            out[key] = value
+        if min is not None and max is not None and min > max:
+            raise ValueError("glance_input: min 不能比 max 大")
+    elif kind == "choice":
+        opts = [str(o) for o in options]
+        if not 1 <= len(opts) <= GLANCE_MAX_OPTIONS or len(set(opts)) != len(opts) or \
+                any(not o or o != _glance_text(o, "option") for o in opts):
+            raise ValueError(f"glance_input: options 要 1–{GLANCE_MAX_OPTIONS} 個不重複的選項，"
+                             f"每個 {GLANCE_LIMITS['option']} 字內、前後沒有空白")
+        out["options"] = opts
+    return out
+
+
+def glance_action(label: str, command: str, *, input: Any = None, **args: Any) -> dict:
+    """卡片上的一顆按鈕：按了＝使用者自己下你這個工具的 command（只能是你自己的、列在 pack.json web.glance.actions 的指令）。
+    args 是固定的欄位值（key=value，SYNOX 記在伺服器，網頁改不了）；input 是要人填的格子（glance_input，一格或最多兩格的清單）。
+    DANGER 或 confirm 的指令 SYNOX 會先跳確認框；工具自己回 needs_confirm 也照樣出確認卡。"""
+    if not NAME_RE.match(str(command)):
+        raise ValueError(f"glance_action: command 要是你這個工具自己的指令名（小寫英數字、_），不是 {command!r}")
+    if len(args) > GLANCE_MAX_ARGS:
+        raise ValueError(f"glance_action: args 最多 {GLANCE_MAX_ARGS} 個")
+    out_args = {}
+    for k, v in args.items():
+        value = ("true" if v else "false") if isinstance(v, bool) else str(v)
+        if not value or len(value) > 100 or value != " ".join(value.split()) or value.startswith(("/", "-")):
+            raise ValueError(f"glance_action: {k} 的值要 1–100 字、沒有換行、不能以 / 或 - 開頭")
+        out_args[k] = value
+    out: Dict[str, Any] = {"label": _glance_text(label, "label"), "command": str(command)}
+    if not out["label"]:
+        raise ValueError("glance_action: label 不能是空的")
+    if out_args:
+        out["args"] = out_args
+    if input is not None:
+        inputs = list(input) if isinstance(input, (list, tuple)) else [input]
+        if len(inputs) > GLANCE_MAX_INPUTS:
+            raise ValueError(f"glance_action: input 最多 {GLANCE_MAX_INPUTS} 格")
+        fields = [i.get("field") for i in inputs if isinstance(i, dict)]
+        if len(fields) != len(inputs) or len(set(fields)) != len(fields) or set(fields) & set(out_args):
+            raise ValueError("glance_action: input 要用 glance_input 做，欄位不重複、也不能跟 args 重複")
+        out["input"] = inputs[0] if len(inputs) == 1 else inputs
+    return out
+
+
+def glance_item(text: str, *, sub: str = "", badge: str = "", actions: Sequence[dict] = ()) -> dict:
+    """一項（一行字＋小字＋標籤＋最多 2 顆按鈕）。text 不能是空的。"""
+    shown = _glance_text(text, "text")
+    if not shown:
+        raise ValueError("glance_item: text 不能是空的")
+    item: Dict[str, Any] = {"text": shown}
+    if sub:
+        item["sub"] = _glance_text(sub, "sub")
+    if badge:
+        item["badge"] = _glance_text(badge, "badge")
+    if actions:
+        if len(actions) > GLANCE_MAX_ITEM_ACTIONS:
+            raise ValueError(f"glance_item: actions 最多 {GLANCE_MAX_ITEM_ACTIONS} 顆")
+        item["actions"] = list(actions)
+    return item
+
+
+def glance(items: Sequence[dict] = (), *, title: str = "", badge: str = "", actions: Sequence[dict] = (),
+           empty: str = "", more: str = "") -> dict:
+    """摘要卡的內容（格式 glance: 1）。badge＝分頁與側欄小標籤上的短字（8 字內，例如「3」「今天 420」）；
+    actions＝卡片上的按鈕（最多 3 顆，例如打卡、記一筆）。超過 8 項只留前 8 項，more 沒寫就補「還有 N 項」。
+    直接 return 它（@tool 會包成信封，SYNOX 兩種都認），或 print(json.dumps(...))。"""
+    items = list(items)
+    extra = len(items) - GLANCE_MAX_ITEMS
+    out: Dict[str, Any] = {"glance": GLANCE_V, "items": items[:GLANCE_MAX_ITEMS]}
+    if title:
+        out["title"] = _glance_text(title, "title")
+    if badge:
+        out["badge"] = _glance_text(badge, "chip")
+    if actions:
+        if len(actions) > GLANCE_MAX_CARD_ACTIONS:
+            raise ValueError(f"glance: actions 最多 {GLANCE_MAX_CARD_ACTIONS} 顆")
+        out["actions"] = list(actions)
+    if empty:
+        out["empty"] = _glance_text(empty, "empty")
+    if more:
+        out["more"] = _glance_text(more, "more")
+    elif extra > 0:
+        out["more"] = f"還有 {extra} 項"
+    return out
 
 
 # ── @tool ──────────────────────────────────────────────────────────────
