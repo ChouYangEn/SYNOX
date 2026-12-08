@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0060，下一份是 **0061**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0061，下一份是 **0062**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -90,5 +90,6 @@
 | [0058](0058-turn-results-room-and-repeat-calls.md) | 這一輪的工具結果有保底的空間（context 預算到不了時不再把剛查到的結果全部省略）、同一個唯讀呼叫這一輪成功過就不再執行也不再送卡（本地來源連續兩步都重複＝下一步不給工具）、追蹤檔多 `context.fit` 一行與 `outcome: repeat`；修訂 0012、0015、0048 | 提案（有程式；本地模型的真機行為待實測） |
 | [0059](0059-ask-user-buttons.md) | AI 問使用者時選項畫成按鈕、最後一定有〔我自己輸入〕（內部工具 `system__ask_user`、出口 `asked`）；按鈕的答案是一則人話（同一條路、同一個人、跟著問題過期、不能核准任何東西）；〔我自己輸入〕送「我正在聽」，只有回覆那一則才接上問題（Telegram force reply、Discord 回覆、網頁接好回覆）；`agent.ask_buttons` | 已實作（真機待測） |
 | [0060](0060-pack-glance-cards.md) | 工具摘要卡（`web.glance`）：釘上去的工具在 🔔 面板「通知」「鬧鐘」後面各一個分頁（最多 4 個，其他與釘選在「⋯」），樣子跟鬧鐘分頁一樣；工具只給資料（`glance: 1`，SYNOX 截斷、textContent）；按鈕＝pack.json 白名單裡的自己的指令，可帶輸入格（text／number／choice／date／time），伺服器用代號找回、重驗（policy.decide、第 4 關、每分鐘上限），DANGER 先確認；釘選每人一份、有版本 | 已實作（真機待測） |
+| [0061](0061-agenda-and-pack-automation.md) | 排程與自動化的總表：`GET /api/agenda`（`{"agenda": 1, "items"}`，提醒、排程指令、AI 重跑、心跳、背景任務、連動、工具的排程，每人只看到自己的、runtime 的只有擁有者）、`POST /api/agenda/<id>/<action>` 轉交本來的 API（同一套權限與解鎖）；pack.json 的 `schedule`（loop 的任務）與 `on`（連動規則），到點以擁有者經 `policy.decide`＋第 4 關、要確認卡的變成「等你處理」；`data/runtime/automation.json`；SDK 0.2.6；修訂 0001、0004 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；畫面暫時的、真機待測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

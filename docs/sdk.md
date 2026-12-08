@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.5`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.6`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
 0.2.5 加了：kind=python 工具的回覆可以帶圖：`kit.send_image`／`kit.edit_image`／`kit.can_show_images`（見下面「回覆帶圖」；只加不改）。
 0.2.4 加了：`Ok(message, data, ai=…)`／`reply_ok(..., ai=…)`，信封多一個選填的 `"ai"`（只給 AI 的結構化結果，見下面「給 AI 的結構化結果」；只加不改）。
 0.2.3 加了：`caller()`／`require_human()`（誰叫的）、工具服務的 `pack.app_read`／`app_action`／`app_export`、`kit.check_values`／`AppError`／`Download`／`csv_bytes`、`synox-sdk init --kind python --app`（只加不改；見 [tool-apps.md](tool-apps.md)）。
@@ -489,6 +490,93 @@ SYNOX 會畫成（…）：
 
 - kind=python 的 `today` 在 SYNOX 裡跑：裝起來、〔放到面板〕、打開 🔔 看那一頁；格式可以先用 `synox.packs.glance.problems(物件, 指令名, actions)` 檢查。
 
+## 排程與自動化：`schedule` 與 `on`（SDK 0.2.6 起）
+
+工具可以在 pack.json **宣告**「每天幾點跑哪個指令」（`schedule`）與「某件事做完就跑哪個指令」（`on`），不用自己開執行緒。
+SYNOX 把它們排上常駐的排程迴圈與連動規則（[adr/0061](adr/0061-agenda-and-pack-automation.md)、[adr/0004](adr/0004-activator-event-driven-rules.md)），
+擁有者在網頁「主控 → 排程與自動化」看得到每一條、下一次幾點、上一次怎樣，可以按「現在執行」「暫停」。只給 kind=cli、kind=python。
+
+**安全的規則**（安裝時檢查；`synox-sdk check` 先幫你看）：
+
+- 只能跑**這個工具自己的**指令，而且只能是 READ 或 WRITE；DANGER 不能排程、不能自動觸發。
+- 到點時以**擁有者**的身分跑，跟他自己按一樣經過 SYNOX 的權限判斷與第 4 關（參數檢查）。
+- **要確認卡的指令不會自己跑**（`confirm: true`、`stepup` 列了、要 `/sudo`、要驗證碼）：到點時排進「等你處理」，通知擁有者一次，他按了才跑。
+  `"mode": "pending"`＝不管什麼指令都先等人按。
+- 工具停用、還沒經過安裝頁核准、檔案被改過＝不跑（總表看得到原因）。最短間隔 15 分鐘。電腦沒開的那幾次不補跑。
+- `on` 是連動規則：防無限連動的保護全部照舊（同一串只走一次、最多 5 層、冷卻、每小時上限、連續失敗 5 次暫停）。
+
+### `schedule` 的一條
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `id` | ✅ | 小寫英數字、`_`、`-`，24 字內；`schedule` 與 `on` 裡不能重複 |
+| `command` | ✅ | 這個工具自己的指令名（cli：`cli.commands[].name`；python：`pack.group` 底下的指令） |
+| `every` | ✅ | `day`｜`weekday`（一到五）｜`weekend`｜`mon`…`sun`（這幾個要配 `at`）；`"N min"`（N ≥ 15）；`"N h"`（1～168，不配 `at`） |
+| `at` | 配 day／weekday／… | `"HH:MM"`，24 小時制，**這台電腦的本機時間** |
+| `args` | | `{欄位: 值}`；值是字串、數字或 true／false，一行、200 字內、不能 `-` 開頭。cli：必填（沒有預設值）的欄位一定要給、沒宣告的欄位不收。python 沒有欄位的指令：`{"args": "…"}` |
+| `title` | | 總表上顯示的名字（40 字內）；沒寫＝「工具名：指令名」 |
+| `jitter_min` | | 0～30：到點時間往後隨機挪幾分鐘（很多人同時裝同一個工具時，不要全部同一秒去打同一個服務） |
+| `mode` | | `now`（預設）｜`pending`（到點不跑，排進「等你處理」） |
+
+### `on` 的一條
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `id`、`command`、`args`、`title`、`mode` | | 同上（`id`、`command` 必填） |
+| `when.task` | ✅ | 聽哪個任務：`pack.<工具名>`（工具用 `report_status` 回報的）、`system.heartbeat`… |
+| `when.state` | | 變成哪個狀態才算：`ok`（預設）｜`failed`｜`running`｜`idle`，或清單 |
+| `when.from`、`when.tag` | | 從哪個狀態變過來；只聽某個標籤（`report_status(…, tag=)`） |
+| `emits` | 聽自己時必寫 | 這個指令跑完可能回報的標籤。沒寫＝什麼標籤都可能；聽自己的任務又沒寫＝一定被當成會繞回自己，拒裝 |
+| `cooldown_s` | | 0～86400：做過之後幾秒內不再做（預設 0） |
+| `max_per_hour` | | 1～600：一小時超過就暫停這條（預設 30） |
+
+### 例子
+
+**每天早上 8 點的摘要**（cli，READ 指令）：
+
+```json
+"schedule": [
+  {"id": "morning", "command": "summary", "every": "day", "at": "08:00", "args": {"days": 1},
+   "title": "每天早上的摘要", "jitter_min": 5}
+]
+```
+
+**日記圖片做好了 → 問要不要打卡**（先排進「等你處理」，不自己打卡）：
+
+```json
+"on": [
+  {"id": "ask-checkin", "when": {"task": "pack.diary", "state": "ok", "tag": "diary-image"},
+   "command": "checkin", "mode": "pending", "title": "日記圖好了：要打卡嗎？", "cooldown_s": 60}
+]
+```
+
+工具做完圖片時回報 `report_status("ok", "圖片好了", tag="diary-image")`，這一條就會觸發。如果 `checkin` 自己也會
+`report_status(..., tag="checked-in")`，加上 `"emits": ["checked-in"]`（跟 `when.tag` 不一樣），SYNOX 登記時就知道它不會繞回自己。
+
+**每週日晚上整理一次**（WRITE 指令；如果這個指令寫了 `"confirm": true`，到點時會變成「等你處理」）：
+
+```json
+"schedule": [
+  {"id": "weekly-tidy", "command": "tidy", "every": "sun", "at": "21:00", "title": "每週整理"}
+]
+```
+
+用 Python 寫的（`init --from tool.py` 會把它們寫進 pack.json）：
+
+```python
+from synox_sdk import tool, serve, schedule, on_event
+
+@tool("READ")
+def summary(days: int = 1):
+    """看最近幾天的摘要。"""
+    ...
+
+SCHEDULE = [schedule("morning", "summary", every="day", at="08:00", args={"days": 1}, jitter_min=5)]
+ON = [on_event("after-sync", "summary", task="pack.mysync", tag="synced")]
+```
+
+`synox-sdk check` 會多印一段「⏰ 排程與自動化」：排了什麼、什麼時候、聽什麼事件。舊版 SYNOX 不認得這兩個鍵，直接忽略（不會跑，也不會壞）。
+
 ## synox-sdk 指令
 
 ```
@@ -499,6 +587,7 @@ synox-sdk check <資料夾> --run-glance                          再跑一次�
 synox-sdk zip <資料夾>                                         → dist/<name>-<version>.synoxpack（算好 integrity.sha256）
 synox-sdk init <資料夾> --kind cli|python --name x [--panel]   不用 @tool 的範本（任何語言的命令列工具、python pack）；--panel 才多一個面板
                                                                --glance 多一個摘要卡（🔔 面板的分頁＋一顆帶輸入格的按鈕）
+                                                               --schedule 多一條排程範例（pack.json 的 schedule）
 synox-sdk keygen --out <路徑>.pem                              產生你自己的簽章鑰匙（下面「簽章」）
 synox-sdk sign <檔>.synoxpack --key <私鑰>.pem [--out <檔>]     在 .synoxpack 裡加上簽章（先 zip 再 sign）
 synox-sdk verify <檔>.synoxpack                                 看安裝時會顯示什麼標章
@@ -513,6 +602,7 @@ synox-sdk verify <檔>.synoxpack                                 看安裝時會
   `requires.synox`。`capabilities` 先空著——掃描看到你用了網路、子程序、讀寫檔案時會提示你補上（沒補會拒裝）。`publisher` 也記得填。
 - 寫 `SKILL.md` 骨架（給 AI 看：什麼時候用哪個指令）；已經有就不蓋。
 - 已經有 pack.json：**只重產 `cli.commands`**，其他欄位照舊；你在指令上手動加的 `stdin`、`background`、`positional`、`timeout` 會留著。
+- tool.py 裡有 `SCHEDULE = [...]`／`ON = [...]`（`schedule()`／`on_event()` 寫的）：寫進 pack.json 的 `"schedule"`／`"on"`（每次重產）。
 
 **run** 照 SYNOX 的路走一次：欄位格式檢查 → 第 4 關（值以 `-` 開頭、換行、像密鑰的檔名、`path` 不在使用者資料夾裡、把 secret 當參數，都擋）
 → `{python}`／`{pack_dir}`／`{user_data_dir}`… 代換 → 子程序（環境變數照 SYNOX 拿掉像密鑰的、只留宣告的）→ 印出 SYNOX 會回什麼。

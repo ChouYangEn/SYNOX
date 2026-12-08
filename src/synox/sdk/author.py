@@ -35,6 +35,9 @@ synox_sdk：寫一個 Python 函式，就是一個 SYNOX 工具（也是一個 M
   （SYNOX 經 SYNOX_* 環境變數給）。
 - `report_status(state, message="", tag="")`：回報這個工具的狀態（ok／running／failed／idle），跟著這一次的信封送給 SYNOX
   （信封多一個 "status"；主控面板與常駐助理看得到；tag 讓 SYNOX 的連動規則分得出是哪一件事做完了）。`peer_status()`：別的任務／工具現在的狀態（只有 state 與時間）。
+- `schedule(id, command, every=…, at=…)`／`on_event(id, command, task=…, tag=…)`：排程與事件觸發（pack.json 的
+  "schedule"／"on" 的一條；SDK 0.2.6 起）。tool.py 裡寫 `SCHEDULE = [schedule(...)]`、`ON = [on_event(...)]`，
+  `synox-sdk init --from tool.py` 就寫進 pack.json。這裡只做形狀的檢查；完整的規則在安裝時（`synox-sdk check`）。
 
 這個檔有兩份：`src/synox/sdk/author.py`（正本，`from synox.sdk import tool, serve`）與 `sdk/synox_sdk.py`
 （`scripts/build_synox_sdk.py` 從正本產生，可以直接複製進你的 repo）。
@@ -57,9 +60,9 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
-           "peer_status", "glance", "glance_item", "glance_action", "glance_input"]
+           "peer_status", "glance", "glance_item", "glance_action", "glance_input", "schedule", "on_event"]
 
-SDK_VERSION = "0.2.5"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
+SDK_VERSION = "0.2.6"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
 
 
@@ -394,6 +397,83 @@ def tool(effect: Any = None, summary: str = "", *, default: bool = False, ai: bo
             _REGISTRY.append(fn)
         return fn
     return wrap
+
+
+# ── 排程與事件觸發（pack.json 的 "schedule"／"on"；SDK 0.2.6 起，docs/sdk.md「排程與自動化」）────────────
+
+AUTOMATION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
+AUTOMATION_MODES = ("now", "pending")
+
+
+def _automation_common(id: str, command: str, args: Optional[dict], title: str, mode: str) -> dict:
+    if not isinstance(id, str) or not AUTOMATION_ID_RE.match(id):
+        raise SpecError(f"id {id!r}：小寫英數字、_、-（24 字內）")
+    if not isinstance(command, str) or not NAME_RE.match(command):
+        raise SpecError(f"{id}：command 要是這個工具自己的指令名")
+    if mode not in AUTOMATION_MODES:
+        raise SpecError(f"{id}：mode 只能是 now 或 pending")
+    out: Dict[str, Any] = {"id": id, "command": command}
+    if args:
+        if not isinstance(args, dict):
+            raise SpecError(f"{id}：args 要是 {{欄位: 值}}")
+        out["args"] = dict(args)
+    if title:
+        out["title"] = str(title)
+    if mode != "now":
+        out["mode"] = mode
+    return out
+
+
+def schedule(id: str, command: str, *, every: str, at: str = "", args: Optional[dict] = None, title: str = "",
+             jitter_min: int = 0, mode: str = "now") -> dict:
+    """pack.json "schedule" 的一條（時間觸發）。every：day｜weekday｜weekend｜mon…sun（要配 at="HH:MM"）、
+    "N min"（N ≥ 15）、"N h"（1～168；不配 at）。mode="pending"＝到點不跑，排進「等你處理」等人按。
+    到點時以擁有者的身分、經 SYNOX 的權限判斷跑；要確認卡的指令一律變成「等你處理」。"""
+    out = _automation_common(id, command, args, title, mode)
+    if not isinstance(every, str) or not every.strip():
+        raise SpecError(f"{id}：every 要寫（day、weekday、weekend、mon…sun、\"30 min\"、\"6 h\"）")
+    out["every"] = every.strip()
+    if at:
+        if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
+            raise SpecError(f"{id}：at 要是 HH:MM（24 小時制）")
+        out["at"] = at
+    if jitter_min:
+        if isinstance(jitter_min, bool) or not isinstance(jitter_min, int) or not 0 <= jitter_min <= 30:
+            raise SpecError(f"{id}：jitter_min 要是 0～30 的整數")
+        out["jitter_min"] = jitter_min
+    return out
+
+
+def on_event(id: str, command: str, *, task: str, state: Any = "ok", tag: Optional[str] = None,
+             from_state: Any = None, args: Optional[dict] = None, title: str = "", mode: str = "now",
+             emits: Optional[Sequence[str]] = None, cooldown_s: Optional[int] = None,
+             max_per_hour: Optional[int] = None) -> dict:
+    """pack.json "on" 的一條（事件觸發，SYNOX 的連動規則）：任務 task（例如 "pack.diary"、"system.heartbeat"）
+    變成 state（可加 tag、from_state）→ 跑這個工具自己的 command。emits＝這個指令跑完可能回報的標籤
+    （report_status 的 tag）；聽自己的任務時一定要寫，SYNOX 登記時才看得出不會繞回自己。"""
+    out = _automation_common(id, command, args, title, mode)
+    if not isinstance(task, str) or not task:
+        raise SpecError(f"{id}：task 要是任務 id（例如 pack.diary）")
+    when: Dict[str, Any] = {"task": task}
+    if state != "ok":
+        when["state"] = state
+    if tag is not None:
+        if not STATUS_TAG_RE.match(str(tag)):
+            raise SpecError(f"{id}：tag 要是小寫英數字與 . _ -（32 字內）")
+        when["tag"] = tag
+    if from_state is not None:
+        when["from"] = from_state
+    out["when"] = when
+    if emits is not None:
+        bad = [t for t in emits if not isinstance(t, str) or not STATUS_TAG_RE.match(t)]
+        if bad:
+            raise SpecError(f"{id}：emits 的 {bad[0]!r} 要是標籤（小寫英數字與 . _ -）")
+        out["emits"] = list(emits)
+    if cooldown_s is not None:
+        out["cooldown_s"] = cooldown_s
+    if max_per_hour is not None:
+        out["max_per_hour"] = max_per_hour
+    return out
 
 
 def registered() -> List[Callable]:

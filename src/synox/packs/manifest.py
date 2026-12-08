@@ -39,6 +39,9 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "help": {"featured": ["add"],              選填：指令的白話說明與範例（/help 的卡片、網頁「💡 範例」；只給人看、不進 AI）
                "commands": {"add": {"plain": "把一筆花掉的錢記下來", "examples": [{"text": "120 午餐", "note": "…"}],
                                     "alias_suggest": ["記帳"]}}}      規則在 synox/helpui/examples.py（安裝時嚴格、載入時壞的丟掉）
+      "schedule": [{"id": "daily", "command": "summary", "at": "08:00", "every": "day"}],   選填：時間觸發（kind=cli／python）
+      "on": [{"id": "x", "when": {"task": "pack.a", "tag": "t"}, "command": "c"}]            選填：事件觸發（連動規則）
+                                                 規則在 synox/packs/automation.py（ADR 0061；安裝時嚴格、載入時壞的那一條不排）
     }
 
 pack.json v2（架構 v1 §4；在上面之上加欄位，舊的 pack 照舊可讀）：
@@ -340,6 +343,8 @@ class Manifest:
     warning_problems: List[str] = field(default_factory=list)
     # 資料版本（選填的 data_schema；synox/datastore/packdata.py、ADR 0044）：{"version": N, "files": [...]}；沒寫＝{}
     data_schema: dict = field(default_factory=dict)
+    # 排程與自動化（選填的 schedule／on；packs/automation.py、ADR 0061）：整理過的 {"schedule": [...], "on": [...]}；沒寫＝兩個空清單
+    automation: dict = field(default_factory=lambda: {"schedule": [], "on": []})
 
     @property
     def warning_codes(self) -> List[str]:
@@ -1669,6 +1674,15 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
     if strict and data_schema:
         problems += packdata.step_problems(data_schema, folder, kind)[0]
     extra["data_schema"] = data_schema
+    # 排程與自動化（ADR 0061）：安裝時（strict）壞的＝拒；載入時壞的那一條不排（記 log，主控看不到它＝不會偷偷跑）
+    from synox.packs import automation as pack_automation
+    auto, auto_bad = pack_automation.parse(raw, kind, cli, name=name)
+    if auto_bad:
+        if strict:
+            problems += auto_bad
+        else:
+            logging.warning("[PACKS] %s: schedule/on problems ignored: %s", name, "；".join(auto_bad))
+    extra["automation"] = auto
     if problems:
         raise ManifestError("；".join(problems))
     # 標記警告（ADR 0041）：寫壞了不擋（安裝、載入都一樣），但一定記下來；看不懂的那條換成「警告寫壞了」照樣顯示

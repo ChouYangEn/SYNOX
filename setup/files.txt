@@ -89,6 +89,7 @@ docs/adr/0057-official-pack-trust-is-core.md
 docs/adr/0058-turn-results-room-and-repeat-calls.md
 docs/adr/0059-ask-user-buttons.md
 docs/adr/0060-pack-glance-cards.md
+docs/adr/0061-agenda-and-pack-automation.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -384,6 +385,7 @@ src/synox/packs/__init__.py
 src/synox/packs/admin.py
 src/synox/packs/adopt.py
 src/synox/packs/appscan.py
+src/synox/packs/automation.py
 src/synox/packs/catalog.py
 src/synox/packs/confirm.py
 src/synox/packs/container.py
@@ -425,6 +427,9 @@ src/synox/remindwin/style.py
 src/synox/remindwin/window.py
 src/synox/runtime/__init__.py
 src/synox/runtime/activator.py
+src/synox/runtime/agenda.py
+src/synox/runtime/agenda_api.py
+src/synox/runtime/automation.py
 src/synox/runtime/habit_card.py
 src/synox/runtime/habit_import.py
 src/synox/runtime/habits.py
@@ -502,6 +507,7 @@ src/synox/web/remote/web_api.py
 src/synox/web/report.py
 src/synox/web/restart.py
 src/synox/web/server.py
+src/synox/web/static/agenda.js
 src/synox/web/static/aliases.js
 src/synox/web/static/app.html
 src/synox/web/static/appkit.css

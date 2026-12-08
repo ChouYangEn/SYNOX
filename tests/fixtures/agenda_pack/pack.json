@@ -1,0 +1,25 @@
+{
+  "name": "agendademo",
+  "title": "🧪 排程示範",
+  "summary": "測試用：pack.json 宣告的 schedule 與 on（ADR 0061）",
+  "version": "0.1.0",
+  "kind": "python",
+  "access": "owner",
+  "surfaces": ["dm"],
+  "data": "none",
+  "python": { "module": "pack" },
+  "skill": "SKILL.md",
+  "stepup": ["wipe"],
+  "schedule": [
+    { "id": "morning", "command": "summary", "at": "08:00", "every": "day", "args": { "args": "1" },
+      "title": "每天早上的摘要" },
+    { "id": "tidy", "command": "tidy", "at": "21:00", "every": "sun", "title": "每週整理" },
+    { "id": "wipe", "command": "wipe", "every": "1 h", "title": "要解鎖的清除" },
+    { "id": "nuke", "command": "nuke", "every": "2 h" },
+    { "id": "ask", "command": "tidy", "every": "30 min", "mode": "pending", "title": "整理前先問我" }
+  ],
+  "on": [
+    { "id": "after-image", "when": { "task": "pack.diarydemo", "state": "ok", "tag": "diary-image" },
+      "command": "checkin", "title": "日記圖好了：打卡", "emits": ["checked-in"] }
+  ]
+}

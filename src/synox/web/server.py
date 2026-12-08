@@ -50,6 +50,7 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     POST /api/tour/offer            {"answer": "later"|"start"}：第一次打開網頁那句邀請的回答
     GET  /api/usage?period=hour|day|week|month   擁有者：AI 用量與花費（依期間分組；agent/usage_report.py）
     GET  /api/settings/channels     擁有者：Telegram／Discord 的狀態（存了沒、bot 名字、要不要重開；token 永遠不回）
+    /api/agenda, /api/agenda/<id>/<action>   排程與自動化的總表與按鈕（ADR 0061；runtime/agenda_api.py、docs/runtime-api.md）
     /api/runtime/...                擁有者：主控面板（心跳、常駐助理、soul.md、任務狀態；合約 docs/runtime-api.md，
                                     `PUT /api/runtime/soul` 是唯一收 PUT 的）
     POST /api/settings/channels/telegram|discord   {"token"}：跟精靈一樣先驗（getMe）再存；重開 SYNOX 才生效
@@ -916,6 +917,9 @@ class WebUI:
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）
             from synox.runtime import web_api as runtime_api
             return runtime_api.route(self, user, method, path, body)
+        if path == "/api/agenda" or path.startswith("/api/agenda/"):    # 排程與自動化（ADR 0061；runtime/agenda_api.py）
+            from synox.runtime import agenda_api                        # 動作轉交各來源本來的 API（同一套權限、解鎖）
+            return agenda_api.route(self, user, method, path, body)
         if path == "/api/notifications" or path.startswith(("/api/notifications/", "/api/alarms")):   # 🔔、鬧鐘
             from synox.notify import web_api as notify_api           # （synox/notify，docs/notifications.md）
             return notify_api.route(self, user, method, path, body, query)
