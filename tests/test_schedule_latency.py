@@ -259,3 +259,19 @@ def test_sentinel_ticks_at_the_next_wake(tmp_path):
     clock.advance(seconds=1)
     s._round(clock())
     assert len(eng.ticks) == 2                                          # 到了：不等 ENGINE_TICK_S
+
+
+def test_sentinel_sleeps_until_the_next_lock_try_while_synox_holds_the_lock(tmp_path):
+    """主程式開著（哨兵沒拿到鎖）：下一次試鎖之前 step 什麼都不做，睡到那時候，不用每 2 秒醒一次。"""
+    from synox.remindwin import sentinel as S
+    clock = Clock()
+    s = S.Sentinel(str(tmp_path), build=lambda: None, clock=clock)
+    lock = _Lock()
+    lock.held = False
+    lock.try_acquire = lambda who: False
+    s.lock = lock
+    assert s.sleep_for(step_s=2.0) == 2.0                               # 還沒試過：照常一步就試
+    assert s.step() == "waiting"                                        # 試了、沒拿到：30 秒後再試
+    assert s.sleep_for(step_s=2.0) == pytest.approx(S.LOCK_TRY_S)
+    clock.advance(seconds=29)
+    assert s.sleep_for(step_s=2.0) == 2.0                               # 快到了：最少照常一步
