@@ -8,13 +8,15 @@ Context 預算（docs/adr/0015、0016；研究交接書規格 6，卡片 E1、E2
         (1) 丟最舊的歷史（對話記憶的「使用者／AI」一對一對丟）
         (2) 這一輪除了最後一則以外的工具結果，內容換成「（省略）」
         (3) 截最後一則工具結果（保頭 2/3、尾 1/3）
-        (4) 還超過：拿掉系統提示裡的 soul.md 區塊（擁有者偏好；最後才動）
+        (4) 還超過：拿掉 soul.md 區塊（擁有者偏好；最後才動；在系統提示或這一輪使用者那一則裡，ADR 0057）
         系統提示的其他部分與這一輪使用者說的話永遠不裁；都做完還超過＝Fit.over（照送，並告訴使用者）。
         **不改傳進來的 list 與 Message**（回新的 list；對話紀錄 append-only，E5）。
     cap_result(text, limit_chars)     工具結果超過上限：保頭 2/3、尾 1/3，中間一行「（省略 N 字…）」
 
 誰開：`llm.context_size` 有設（> 0）才有預算；沒設＝不裁（保持以前的行為）。工具結果上限 `llm.tool_result_chars`
-＝auto（預設：有預算時 3000 字，沒有＝不限）｜0（不限）｜正整數。截了什麼一律寫 log，並在這一輪結束時另送一則提醒給使用者（不靜默）。
+＝auto（預設：有預算——設定的或伺服器回報的——時 3000 字，沒有時 12000 字，docs/adr/0057）｜0（不限）｜正整數。
+截了什麼一律寫 log，並在這一輪結束時另送一則提醒給使用者（不靜默）。
+`result_chars` 是「設定上的」上限（auto 沒預算＝0，給結構化結果用 structured.DEFAULT_CHARS）；loop 截工具結果用 `result_cap`。
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ OMITTED = "（省略）"
 SOUL_OMITTED = "（使用者偏好 soul.md 這一輪太長、省略了）"
 CAP_NOTE = "（省略 {n} 字；工具的完整輸出已直接給使用者的部分不受影響）"
 DEFAULT_RESULT_CHARS = 3000
+OPEN_RESULT_CHARS = 12000              # auto 而沒有 context 預算（雲端、Claude Code）時的工具結果上限（docs/adr/0057）
 MAX_RESULT_CHARS = 200000
 MIN_CUT_CHARS = 200
 _CJK = re.compile(r"[⺀-鿿豈-﫿＀-￯\U00020000-\U0002fa1f]")
@@ -152,10 +155,13 @@ def fit(messages: Sequence[Message], limit: int, *, reserve: int = 0, start: Opt
             msgs[i] = dataclasses.replace(original, content=cap_result(content, keep))
         if msgs[i] is not original:
             out.cut_chars = len(content) - keep
-    # (4) soul.md 區塊（系統提示裡最後才動的部分）
-    if total() > out.budget and soul and soul in (msgs[0].content or ""):
-        msgs[0] = dataclasses.replace(msgs[0], content=msgs[0].content.replace(soul, SOUL_OMITTED))
-        out.soul_dropped = True
+    # (4) soul.md 區塊（最後才動的部分；在系統提示裡，或 agent.stable_prefix 時在這一輪使用者那一則的後面，0057）
+    if total() > out.budget and soul:
+        for i in (0, start):
+            if soul in (msgs[i].content or ""):
+                msgs[i] = dataclasses.replace(msgs[i], content=msgs[i].content.replace(soul, SOUL_OMITTED))
+                out.soul_dropped = True
+                break
     out.after = total()
     out.over = out.after > out.budget
     return out
@@ -218,4 +224,16 @@ def result_chars(llm: Optional[dict]) -> int:
         return 0
     if value == "auto":
         return DEFAULT_RESULT_CHARS if context_limit(llm) > 0 else 0
+    return int(value)
+
+
+def result_cap(llm: Optional[dict], budget: int = 0) -> int:
+    """loop 截工具結果用的上限（字；0＝不限）：明寫的照寫的；auto＝有預算（llm.context_size，或這一輪從伺服器拿到的
+    budget）時 3000、沒有時 OPEN_RESULT_CHARS（雲端與 Claude Code 也不再無上限：一個網頁就可能幾萬字，每一步都整段重送）。"""
+    try:
+        value = parse_result_chars((llm or {}).get("tool_result_chars"))
+    except ValueError:
+        return 0
+    if value == "auto":
+        return DEFAULT_RESULT_CHARS if (context_limit(llm) > 0 or int(budget or 0) > 0) else OPEN_RESULT_CHARS
     return int(value)
