@@ -30,7 +30,7 @@ AI_CHOICES = ("none", "claude_code", "openai", "anthropic", "gemini", "openai_co
 AI_LABELS = {"none": "先不用 AI（只用指令和按鈕）", "claude_code": "Claude Code（這台電腦登入的 claude）",
              "local": "本地模型（Ollama、vLLM、LM Studio；不需要金鑰，SYNOX 內建）",
              "openai": "OpenAI（金鑰）", "anthropic": "Anthropic API（金鑰）", "gemini": "Gemini（金鑰）",
-             "openai_compat": "相容端點（公司閘道；要網址與金鑰）"}
+             "openai_compat": "遠端 AI 伺服器（LLOP 連結、公司閘道；要網址與金鑰）"}
 EASY_LLM_HINT = ("用金鑰的 AI 要多裝 ntu_easy_llm：在 SYNOX 資料夾跑 `.venv\\Scripts\\python.exe -m pip install -e .[llm]`"
                  "（見 docs/AGENT.md「ntu_easy_llm」）。設定先存著，裝好之後 synox doctor 會測。")
 
@@ -179,7 +179,7 @@ def ask_ai(p: Prompter, args, existing: dict) -> tuple:
         return ask_local(p, args, old, notes)
     base_url = getattr(args, "base_url", None) or ""
     if logic.needs_base_url(kind) and not base_url:
-        base_url = p.text("相容端點的網址（例如 http://127.0.0.1:11434/v1）", old.get("base_url") or None, required=True)
+        base_url = p.text("遠端 AI 伺服器的網址（例如 http://127.0.0.1:11434/v1）", old.get("base_url") or None, required=True)
     if model is None and p.interactive:
         model = p.text("模型", old.get("model") or logic.default_model(kind))
     env_name = getattr(args, "api_key_env", None) or ""

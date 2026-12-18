@@ -72,6 +72,7 @@ class Wizard:
         except Exception:
             pass
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.report_callback_exception = self.on_error   # 任何一頁出錯：跳出說明，不要留下一片空白、按不下去的頁面
         # 「下一步」那一列先釘在視窗最下面：內容再長也不會把它擠出畫面（擁有者回報過按鈕被藏起來）
         self.nav = ttk.Frame(root, padding=(18, 8, 18, 14))
         self.nav.pack(side="bottom", fill="x")
@@ -143,6 +144,16 @@ class Wizard:
         lbl = self.ttk.Label(parent or self.body, text=text, wraplength=self.wrap, justify=self.justify, **kw)
         lbl.pack(anchor=self.west, pady=4)
         return lbl
+
+    def on_error(self, exc_type, exc, tb):
+        """tkinter 回呼裡的例外（以前在 pythonw 底下完全看不到，頁面畫到一半就停）：記 log、跳視窗說清楚怎麼辦。"""
+        import logging
+        logging.error("[WIZARD] page failed", exc_info=(exc_type, exc, tb))
+        try:
+            from tkinter import messagebox
+            messagebox.showerror("SYNOX", t("page_error", error=f"{exc_type.__name__}: {exc}"), parent=self.root)
+        except Exception:
+            pass
 
     def later(self, fn, *args):
         """背景執行緒 → 畫面執行緒。"""
@@ -648,16 +659,31 @@ class Wizard:
             except (OSError, subprocess.SubprocessError):
                 return False
 
+        def free_port(notes) -> None:
+            # 別的資料夾的 SYNOX 正占著網頁的埠（例如桌面一份、下載又裝一份）：這一份的網頁會開不起來，登入連結
+            # 也會送到那一份去（那邊不認得 →「登入連結不能用」）。問一次要不要關掉它（synox/instances.py）。
+            other = logic.port_conflict(self.config_path)
+            if not other:
+                return
+            where = other.get("root") or f"pid {other.get('pid') or '?'}"
+            from tkinter import messagebox
+            if other.get("pid") and messagebox.askyesno("SYNOX", t("port_taken_ask", where=where, port=other["port"]),
+                                                        parent=self.root):
+                logic.stop_other(other)
+            else:
+                notes.append(t("port_taken_kept", where=where))
+
         def open_synox(notes):
             if launch.get():                                  # 勾了才開；不管有沒有接聊天軟體
+                free_port(notes)
                 start = os.path.join(ROOT, "Start.bat")
                 subprocess.Popen(["cmd", "/c", start], cwd=ROOT,
                                  creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
                 if self.token:
-                    link = logic.web_login_link(self.config_path)
-                    if link:
-                        notes.append(t("note_web_later"))
-                        self.root.after(6000, lambda: webbrowser.open(link))
+                    notes.append(t("note_web_later"))
+                    # 等到埠上真的是「這一份」才打開（以前是固定等 6 秒就開：埠上是別人時連結一定打不開）
+                    self.background(lambda: logic.web_login_link_when_ready(self.config_path),
+                                    lambda link: webbrowser.open(link) if link else None)
                 else:
                     notes.append(t("note_web_auto"))
             status.configure(text=logic.finish_status(notes, launched=launch.get(), has_token=bool(self.token)))

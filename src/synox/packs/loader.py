@@ -909,14 +909,17 @@ def _install_cli(app, pack: Pack) -> None:
         return submit
 
     def panel_route(c: dict):
-        def fn(user):                          # Web UI 面板的 GET：在網頁的請求執行緒上跑（等它結束）
+        def fn(user, timeout: Optional[float] = None):   # Web UI 面板的 GET：在網頁的請求執行緒上跑（等它結束）
             blocked = not_connected(user) or changed_files()
             if blocked:
                 return {"ok": False, "error": blocked}
             ph = placeholders(m, config, user)
             box_view = boxed(ph)
-            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]))
+            # timeout：摘要卡（ADR 0060）給一個短的期限，子程序到了就被 JobRunner 收掉；面板照舊用 cli.timeout
+            limit = {} if timeout is None else {"timeout": float(timeout)}
+            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
             return reply.data if reply.ok else {"ok": False, "error": reply.error}
+        fn.synox_takes_timeout = True          # web/glance.py 看到這個才傳 timeout（python pack 的 fn 只收 user）
         return fn
 
     for route, target in (m.web.get("routes") or {}).items():
@@ -1254,4 +1257,6 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
         agent_index.build(app, config, packs)
     except Exception:
         logging.exception("[PACKS] agent index not built (ignored)")
+    from synox import runtime
+    runtime.sync_automations(app)              # pack.json 的 schedule／on 重排（ADR 0061；第一次載入時還沒有 runtime＝什麼都不做）
     return report

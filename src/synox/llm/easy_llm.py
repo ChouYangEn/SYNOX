@@ -41,7 +41,7 @@ from synox.llm.base import (ASSISTANT, USER, ChatAdapter, LLMError, Message, Rep
 
 INSTALL_HINT = ("在 SYNOX 資料夾跑 `.venv\\Scripts\\python.exe -m pip install -e .[llm]`（裝官方 release 的 wheel），"
                 "或改選 Claude Code／本地模型／先不用 AI。")
-MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic、Gemini、相容端點）要靠它。" + INSTALL_HINT
+MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic、Gemini、遠端 AI 伺服器）要靠它。" + INSTALL_HINT
 MIN_VERSION = (0, 5, 0)
 CONTRACT_VERSION = (0, 6, 0)        # get_adapter、ErrorKind、catalog、waterfall 的型別從這一版起才有
 NEEDS_06 = "這個來源要 ntu_easy_llm 0.6 以上（現在的版本沒有來源目錄）。" + INSTALL_HINT
@@ -60,7 +60,7 @@ PROVIDERS = {
     "openai": ("openai", "OpenAI"),
     "anthropic": ("anthropic", "Anthropic"),
     "gemini": ("gemini", "Gemini"),
-    "openai_compat": ("openai_compatible", "OpenAI 相容"),
+    "openai_compat": ("openai_compatible", "遠端 AI 伺服器"),
 }
 # 舊的四種 kind 在 0.6 分類樹上的位置（設定照舊存舊 kind；這張表只用來找新路的 adapter、在目錄上對位置）
 LEGACY_SOURCES = {
@@ -447,7 +447,7 @@ class EasyLLMAdapter(ChatAdapter):
         if kind not in PROVIDERS:
             raise LLMError(f"不認得的 AI 來源 {kind}。")
         if kind == "openai_compat" and not (base_url or "").strip():
-            raise LLMError("相容端點要填網址（例如 http://localhost:11434/v1 或公司給的 https://…/v1）。")
+            raise LLMError("遠端 AI 伺服器要填網址（例如 http://localhost:11434/v1 或公司給的 https://…/v1）。")
         self.kind = kind
         self.provider, label = PROVIDERS[kind]
         self.api_key = api_key or ""

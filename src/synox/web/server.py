@@ -33,6 +33,14 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/pack-secrets/<name>   工具頁「連接」：auth.fields 的狀態（有填、最後 4 碼；secret 的值永遠不回）
     POST /api/pack-secrets/<name>   {"values": {欄位: 值}, "clear": [...]}：存進保管箱（空字串＝沿用原值）
                                     個人版只有擁有者、伺服器版每人設自己的
+    GET  /api/glances               🔔 面板的工具分頁：這個人看得到、有宣告 web.glance 的工具的摘要卡（web/glance.py、ADR 0060；
+                                    每張卡各自逾時、壞的只顯示「暫時讀不到」；不輪詢、不存、不給 AI）
+    GET  /api/glances?only=pinned|<name>   只讀釘上去的／某一個工具的
+    GET  /api/toolbar               釘選（🔔 面板的工具分頁、側欄小標籤）：釘了哪些、可以釘哪些、哪些要出「可以放到 🔔 面板」的提示（web/toolbar.py）
+    POST /api/toolbar               {"pins": [...]}：整份換掉（順序）；POST /api/toolbar/hint {"pack", "pin"}：提示按了放或不用
+    POST /api/glances/<name>/do     {"action", "command", "values", "confirm"}：摘要卡上的動作＝這個工具自己的、pack.json 列出的指令，
+                                    伺服器用代號找回固定的值、重新驗過（輸入欄、policy.decide、第 4 關、每人每分鐘上限）再送進「🧰 工具頁」
+                                    （跟工具頁同一條路：dispatcher、確認卡）→ {"since", "text"}
     GET  /api/tools                 工具頁：看得到的工具（說明、指令、參數表單）＋這個人的群組排版（layout）
     POST /api/tools/layout          {"groups": [{"id", "title", "tools": [...]}]}｜{"reset": true}：存這個人自己的排版
                                     （web/toolpage.py；不寫進 pack 資料夾，擁有者與成員各自一份）
@@ -42,6 +50,7 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     POST /api/tour/offer            {"answer": "later"|"start"}：第一次打開網頁那句邀請的回答
     GET  /api/usage?period=hour|day|week|month   擁有者：AI 用量與花費（依期間分組；agent/usage_report.py）
     GET  /api/settings/channels     擁有者：Telegram／Discord 的狀態（存了沒、bot 名字、要不要重開；token 永遠不回）
+    /api/agenda, /api/agenda/<id>/<action>   排程與自動化的總表與按鈕（ADR 0061；runtime/agenda_api.py、docs/runtime-api.md）
     /api/runtime/...                擁有者：主控面板（心跳、常駐助理、soul.md、任務狀態；合約 docs/runtime-api.md，
                                     `PUT /api/runtime/soul` 是唯一收 PUT 的）
     POST /api/settings/channels/telegram|discord   {"token"}：跟精靈一樣先驗（getMe）再存；重開 SYNOX 才生效
@@ -347,6 +356,8 @@ class WebUI:
         self.tokens = LoginTokens(os.path.join(data, "web_tokens.json"), clock=clock)
         self.sessions = Sessions(os.path.join(data, "web_sessions.json"), clock=clock)
         self.panel_tickets = PanelTickets(clock=clock)    # 面板的票（只在記憶體；ADR 0028 §5）
+        from synox.web.glance import Glances
+        self.glances = Glances(self)                      # 🔔 面板的工具分頁（ADR 0060；動作代號只在記憶體）
         self.chats = ChatStore(os.path.join(data, "web_chats"), vault, clock=clock)
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
@@ -405,6 +416,10 @@ class WebUI:
         self.port = server.server_address[1]
         self._server = server
         self.error = ""
+        # 記下「這個埠上是我（這次開機的代號）」：Open-SYNOX.bat、精靈拿 /alive 比對，不會把這個資料夾的登入連結
+        # 送到別的資料夾的 SYNOX（那邊不認得 → 「登入連結不能用」；synox/instances.py）
+        from synox import instances
+        instances.write_alive(self.config.data_dir, self.boot_id, self.port)
         self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="WebUI")
         self._thread.start()
         if host != HOST:
@@ -902,6 +917,9 @@ class WebUI:
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）
             from synox.runtime import web_api as runtime_api
             return runtime_api.route(self, user, method, path, body)
+        if path == "/api/agenda" or path.startswith("/api/agenda/"):    # 排程與自動化（ADR 0061；runtime/agenda_api.py）
+            from synox.runtime import agenda_api                        # 動作轉交各來源本來的 API（同一套權限、解鎖）
+            return agenda_api.route(self, user, method, path, body)
         if path == "/api/notifications" or path.startswith(("/api/notifications/", "/api/alarms")):   # 🔔、鬧鐘
             from synox.notify import web_api as notify_api           # （synox/notify，docs/notifications.md）
             return notify_api.route(self, user, method, path, body, query)
@@ -926,6 +944,10 @@ class WebUI:
                 return self.chat_image(user, m.group(1), m.group(2))
             if path == "/api/tools":
                 return _json(200, self.tools(user))
+            if path == "/api/glances":              # 🔔 面板的工具分頁、側欄小標籤：摘要卡（web/glance.py、ADR 0060）
+                return self.glance_cards(user, (query.get("only") or [""])[0])
+            if path == "/api/toolbar":              # 釘選：釘了哪些、可以釘哪些（web/toolbar.py）
+                return self.toolbar_get(user)
             m = re.match(r"^/api/pack-staged/([A-Za-z0-9_-]{8,64})$", path)
             if m:
                 return self.pack_staged(user, m.group(1))
@@ -985,6 +1007,13 @@ class WebUI:
             return self.save_layout(user, data)
         if path == "/api/tools/health":
             return self.tool_health(user, data)
+        if path == "/api/toolbar":
+            return self.toolbar_save(user, data)
+        if path == "/api/toolbar/hint":
+            return self.toolbar_hint(user, data)
+        m = re.match(r"^/api/glances/([a-z][a-z0-9_-]{0,31})/do$", path)
+        if m:
+            return self.glance_do(user, m.group(1), data)
         m = re.match(r"^/api/chat/([a-z0-9]+)/(send|press|archive|restore|delete)$", path)
         if m:
             if m.group(2) in ("archive", "restore", "delete"):
@@ -1208,6 +1237,8 @@ class WebUI:
             channel.attachments = files              # agent/__init__.py 的 AgentFallback 會拿去（只有網頁有這個欄位）
         if quote:
             channel.reply_quote = quote              # 同上：AgentFallback 交給 loop.run_turn(quote=…)
+        if target:
+            channel.reply_to_id = target["id"]       # 回覆的是哪一則（AI 問使用者的「我正在聽」，agent/ask.py，docs/adr/0059）
         said = text or "（使用者只傳了附件）"
         inbound = Inbound(WEB, user.tg_id, user.tg_id, said, username=user.username or "web", sent_at=time.time())
         route = self.app.dispatcher.handle(channel, inbound)
@@ -1250,10 +1281,14 @@ class WebUI:
         self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」")
         cb = CallbackInfo(chat_id=user.tg_id, message_id=message_id, cq_id="web", clicker_id=user.tg_id,
                           data=callback, text=msg.get("text", ""), message_date=float(msg.get("at") or time.time()))
-        route = self.app.dispatcher.handle(self.channel(user, chat_id),
-                                           Inbound(WEB, user.tg_id, user.tg_id, button=cb,
-                                                   username=user.username or "web"))
-        return _json(200, {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)})
+        channel = self.channel(user, chat_id)
+        route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
+                                                            username=user.username or "web"))
+        out = {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)}
+        listen = getattr(channel, "listen_reply", None)   # 按了〔我自己輸入〕：畫面把輸入框接成回覆那一則（docs/adr/0059）
+        if isinstance(listen, dict) and isinstance(listen.get("id"), int):
+            out["listen"] = {"id": listen["id"], "from": "bot", "text": str(listen.get("text") or "")}
+        return _json(200, out)
 
     # ── 新手教學（synox/tour；畫面是 static/tour.js）──────────────────
 
@@ -1339,6 +1374,8 @@ class WebUI:
                 "warnings": packwarn.for_agent(pack.manifest.warnings),
                 "warning_badge": packwarn.badge(pack.manifest.warnings),
                 "app": bool(pack.manifest.web.get("app")),          # 工具服務：有完整畫面（卡片在 static/apps.js）
+                "glance": bool(pack.manifest.web.get("glance")),    # 有摘要卡（ADR 0060）
+                "glance_hint": self.glance_hint(user, pack.name),   # 出「可以放到 🔔 面板」的提示（按了放或不用就不再出）
                 "commands": [self._leaf_info(n) for n in leaves]}
             self._health_marks(row, user)
             fields = getattr(pack, "secret_fields", None) or []
@@ -1443,6 +1480,88 @@ class WebUI:
         if route not in pack.manifest.web.get("api", []) or fn is None:
             return _err(404, f"{name} 沒有宣告 GET /{route}。")
         return _json(200, fn(user))
+
+    def glance_cards(self, user, only: str) -> Resp:
+        """only＝""：全部；"pinned"：這個人釘上去的；其他＝那一個工具的名字（打開那一個分頁）。"""
+        from synox.web import toolbar
+        if not only:
+            names = None
+        elif only == "pinned":
+            names = set(toolbar.read(self.prefs, user.tg_id)[0]["pins"])
+        elif re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", only):
+            names = {only}
+        else:
+            return _err(400, "only 要是 pinned 或一個工具的名字。")
+        return _json(200, {"cards": self.glances.cards(user, names) if names is None or names else []})
+
+    def _toolbar_view(self, user, bar: dict, writable: bool) -> dict:
+        from synox.web import toolbar
+        packs = self.glances.capable(user)
+        names = [p["pack"] for p in packs]
+        return {"pins": [p for p in bar["pins"] if p in names], "packs": packs,
+                "hints": [n for n in names if n not in bar["pins"] and n not in bar["hinted"]],
+                "max_tabs": toolbar.MAX_TABS, "max_chips": toolbar.MAX_CHIPS, "writable": writable}
+
+    def toolbar_get(self, user) -> Resp:
+        from synox.web import toolbar
+        bar, writable = toolbar.read(self.prefs, user.tg_id)
+        return _json(200, self._toolbar_view(user, bar, writable))
+
+    def toolbar_save(self, user, data: dict) -> Resp:
+        """整份換掉（順序＝畫面上的順序）。只收這個人看得到、有 web.glance 的工具。"""
+        from synox.web import toolbar
+        bar, writable = toolbar.read(self.prefs, user.tg_id)
+        if not writable:
+            return _err(409, "面板上的工具是比較新版的 SYNOX 存的，這一版不改它。")
+        pins = toolbar.clean_pins(data.get("pins"), [p["pack"] for p in self.glances.capable(user)])
+        if pins is None:
+            return _err(400, "pins 要是工具名字的清單。")
+        hinted = bar["hinted"] + [p for p in pins if p not in bar["hinted"]]
+        saved = toolbar.write(self.prefs, user.tg_id, pins, hinted)
+        return _json(200, self._toolbar_view(user, saved, True))
+
+    def toolbar_hint(self, user, data: dict) -> Resp:
+        """「這個工具可以放到 🔔 面板」：pin＝true 放上去（排最後），false＝不用；兩種都不再提示。"""
+        from synox.web import toolbar
+        bar, writable = toolbar.read(self.prefs, user.tg_id)
+        if not writable:
+            return _err(409, "面板上的工具是比較新版的 SYNOX 存的，這一版不改它。")
+        name = data.get("pack")
+        if name not in [p["pack"] for p in self.glances.capable(user)]:
+            return _err(404, "這個工具沒有摘要可以放到面板。")
+        pins = list(bar["pins"])
+        if data.get("pin") is True and name not in pins:
+            pins.append(name)
+        hinted = bar["hinted"] + ([name] if name not in bar["hinted"] else [])
+        saved = toolbar.write(self.prefs, user.tg_id, pins, hinted)
+        return _json(200, self._toolbar_view(user, saved, True))
+
+    def glance_hint(self, user, name: str) -> bool:
+        """這個工具要不要出「可以放到 🔔 面板」的提示（工具頁的卡、安裝完成頁）。"""
+        from synox.web import toolbar
+        pack = self._pack(name)
+        if pack is None or not (pack.manifest.web or {}).get("glance"):
+            return False
+        bar, _w = toolbar.read(self.prefs, user.tg_id)
+        return name not in bar["pins"] and name not in bar["hinted"] and self.glances._visible(user, pack)
+
+    def glance_do(self, user, name: str, data: dict) -> Resp:
+        """摘要卡上的動作（ADR 0060 §5）：web/glance.py 用伺服器記的代號找回動作、重新驗過（現在的 web.glance.actions、
+        這個工具自己的指令、輸入欄、欄位檢查、policy.decide、第 4 關；每人每分鐘有上限），DANGER／要確認的先回 confirm；
+        再跟工具頁一模一樣送進「🧰 工具頁」那段對話（dispatcher.handle：同一個 authorize、needs_confirm 照樣出確認卡）。
+        回 since：網頁拿 /api/chat/tools/events?since=<since> 取結果（短訊息、確認卡）。"""
+        got = self.glances.prepare(user, name, data)
+        if "error" in got:
+            if got["status"] == 409:                     # 代號過期、檔案被改過：網頁重新讀那張卡
+                return _json(409, {"error": got["error"], "stale": True})
+            return _err(got["status"], got["error"])
+        if "confirm" in got:
+            return _json(200, {"ok": False, "confirm": got["confirm"], "text": got["command"]})
+        since = self.chats.rev(user.tg_id)
+        resp = self.send(user, TOOLS_CHAT, {"text": got["text"]})
+        if resp[0] != 200:
+            return resp
+        return _json(200, {"ok": True, "since": since, "text": got["text"]})
 
     # ── pack 的 secret（工具頁的「連接」） ────────────────────────────
     # 個人版：只有擁有者；伺服器版：每個人設自己的（看得到這個 pack 的人）。值永遠不回傳（只回有填、最後 4 碼）。
@@ -1660,8 +1779,12 @@ class WebUI:
                    "provider": llm.get("kind") if llm.get("kind") in ("openai", "anthropic", "gemini", "openai_compat")
                    else "", "options": dict(llm.get("source_options") or {}), "base_url": llm.get("base_url", ""),
                    "has_key": bool(llm.get("api_key"))}
+        from synox.update import deps as deps_mod
+        proj = deps_mod.project(os.path.abspath(getattr(self.config, "root", "."))) or {}
+        # 反灰的服務旁「安裝」按鈕能裝的選裝組（pyproject 的 optional-dependencies；llm＝ntu_easy_llm、llop＝LLOP）
+        installable = sorted((proj.get("extras") or {}).keys())
         return _json(200, {"tree": sources.tree(), "current": current, "waterfall": self._waterfall_view(llm),
-                           "router": llm_router.router_class() is not None})
+                           "router": llm_router.router_class() is not None, "installable": installable})
 
     def _waterfall_view(self, llm: dict) -> dict:
         from synox.llm import router as llm_router
@@ -2528,7 +2651,8 @@ class WebUI:
         status = next((i for i in report.items if i.name == name), None)
         return _json(200, {"ok": True, "name": name, "status": status.status if status else "",
                            "detail": status.detail if status else "", "env": env,
-                           "kind": status.kind if status else ""})
+                           "kind": status.kind if status else "",
+                           "glance_hint": self.glance_hint(user, name)})     # 「這個工具可以放到 🔔 面板」（ADR 0060）
 
     @staticmethod
     def _accepted_warnings(data: dict) -> list:

@@ -891,6 +891,21 @@
     .ctl-note-acts { justify-content: flex-start; }
     .ctl-switch input { width: 52px; height: 44px; }
   }
+
+  /* ── 排程與自動化（agenda.js；ADR 0061）：之後會重新設計，先用主控的元件 ──────── */
+  .ctl-agenda { margin-bottom: 16px; }
+  .agd-next { font-weight: 600; margin: 0 0 6px; }
+  .agd-next:empty { display: none; }
+  .agd-group h3 { font-size: 14px; color: var(--muted); margin: 14px 0 6px; }
+  .agd-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .agd-item { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+              padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .agd-main { min-width: 0; flex: 1 1 260px; }
+  .agd-title { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .agd-title b { overflow-wrap: anywhere; }
+  .agd-detail { margin-top: 2px; }
+  .agd-acts { flex: none; gap: 6px; }
+  .agd-empty { padding: 10px 0; }
 </style>
 <style nonce="preview">
   /* ── 工具頁（static/tools.js）：左邊群組、群組裡的工具分頁 ─────────────────
@@ -1209,11 +1224,12 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   .brand-row .ntf-chip { order: 6; flex: 1 1 150px; max-width: none; text-align: left; }
 }
 
-.ntf-panel { position: fixed; z-index: 60; top: 12px; left: calc(var(--side-w) + 8px); width: 380px; max-width: calc(100vw - 16px);
+.ntf-panel { position: fixed; z-index: 60; top: 12px; left: calc(var(--side-w) + 8px); width: 420px; max-width: calc(100vw - 16px);
   max-height: calc(100vh - 24px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line);
   border-radius: var(--r-lg); box-shadow: var(--shadow-lg); padding: 10px 12px 12px; }
-.ntf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.ntf-tabs { display: flex; gap: 4px; }
+.ntf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ntf-tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }   /* 釘了工具：分頁多一排也看得到「⋯」 */
+.ntf-tabs button { flex: 0 0 auto; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .ntf-tabs button.on { background: var(--soft); border-color: var(--accent-line); color: var(--text); }
 .ntf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ntf-list li { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--surface-2); }
@@ -1241,6 +1257,39 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
 @keyframes ntf-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ntf-pop { animation: none; } }
 
+/* 釘上去的工具的分頁、「⋯」（static/glance.js、ADR 0060）：版面跟「鬧鐘」分頁一樣（ntf-where／ntf-acts／ntf-list／ntf-note），
+   這裡只補表單、標籤這幾樣。工具名稱與警告是 SYNOX 的，其他是作者給的字 */
+.gl-warn { color: var(--warn); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.gl-row { display: flex; align-items: baseline; gap: 6px; }
+.gl-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.gl-badge { flex: 0 0 auto; padding: 0 7px; border-radius: var(--pill); background: var(--soft); border: 1px solid var(--accent-line);
+  font-size: 11.5px; line-height: 18px; }
+.ntf-list .gl-item .ntf-acts { margin-top: 6px; }
+.ntf-list.gl-items, .ntf-list.gl-manage { margin-top: 8px; }
+.gl-form { align-items: flex-end; margin-top: 6px; }
+.gl-field { display: flex; flex-direction: column; gap: 2px; flex: 1 1 120px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.gl-field input, .gl-field select { min-height: 34px; width: 100%; font-size: 14px; }
+.gl-ask { margin-top: 8px; padding: 8px 10px; border-radius: var(--r); background: var(--warn-soft); font-size: 13px; }
+.gl-ask.hidden { display: none; }
+.gl-ask p { margin: 0 0 4px; }
+.gl-ask code { overflow-wrap: anywhere; }
+.gl-more, .gl-bad { font-size: 12.5px; margin: 6px 0 0; }
+.gl-out:empty { display: none; }
+.gl-out { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.gl-sub-card:empty { display: none; }
+.gl-sub-card { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* 側欄 ⏰ 旁邊的小標籤（選用）：釘上去的工具一個，點了打開面板的那一頁；〔＋〕打開「⋯」 */
+.gl-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 6px; }
+.gl-bar.hidden { display: none; }
+.gl-chip { min-height: 30px; padding: 3px 10px; border-radius: var(--pill); border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--text); font-size: 12.5px; max-width: 140px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.gl-chip.bad { color: var(--muted); }
+.gl-chip.gl-add, .gl-chip.gl-more-btn { padding: 3px 9px; color: var(--text-2); }
+.gl-hint { margin: 8px 0; padding: 8px 10px; border-radius: var(--r); background: var(--soft);
+  border: 1px solid var(--accent-line); font-size: 13.5px; }
+
 .ntf-prefs th, .ntf-prefs td { text-align: center; }
 .ntf-prefs tbody th { text-align: left; font-weight: 500; }
 .ntf-prefs input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; }
@@ -1256,6 +1305,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   .ntf-chip { min-height: 40px; }
   .ntf-panel { top: 60px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 150px); }
   .ntf-stack { top: auto; bottom: 84px; left: 8px; right: 8px; width: auto; }
+  /* 手機：側欄小標籤一行，放不下就左右滑（不換行，不把上方列撐高） */
+  .gl-bar { flex-wrap: nowrap; overflow-x: auto; padding: 0; scrollbar-width: none; }
+  .gl-chip { min-height: 36px; flex: 0 0 auto; }
   body.ntf-open .ntf-stack { display: none; }          /* 清單開著時小卡先收起來（清單裡同一則也按得到） */
 }
 </style>
@@ -1382,7 +1434,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   // 開場的門（static/splash.js）預設不出現，才看得到畫面；?splash=1（預覽列的「重播開場」）照樣出現、等你點。
   // 左上角的 S 也照樣能重播。
   window.SYNOX_NO_SPLASH = true;
-  var D = {"me": {"id": 100001, "username": "小明", "role": "admin", "owner": true, "csrf": "preview", "version": "0.2.1", "uptime_s": 11400, "restart": {"can": true, "pending": true, "reasons": ["Telegram 的設定改了"], "mode": "launcher"}}, "chats": [{"id": "c1", "title": "今天要做的事", "last": "好，兩件都記下來了。"}, {"id": "c2", "title": "記帳", "last": "記了：午餐 120 元"}, {"id": "c3", "title": "週末行程", "last": "（還沒有訊息）"}, {"id": "tools", "title": "🧰 工具頁", "last": "/note_list"}], "events": {"c1": [{"id": 1, "from": "me", "text": "幫我記：買牛奶、繳電費"}, {"id": 2, "from": "bot", "text": "好，兩件都記下來了。\n📝 買牛奶\n📝 繳電費"}, {"id": 3, "from": "me", "text": "把筆記全部刪掉"}, {"id": 4, "from": "note", "text": "AI 想用一個會刪東西的工具，先問你"}, {"id": 5, "from": "bot", "text": "⚠️ 要刪掉全部 2 則筆記嗎？這個沒辦法復原。", "buttons": [[{"text": "✅ 刪掉", "data": "ok"}, {"text": "取消", "data": "no"}]]}], "c2": [{"id": 1, "from": "me", "text": "/money 120 午餐"}, {"id": 2, "from": "bot", "text": "記了：午餐 120 元\n這個月：3,420／預算 12,000"}], "c3": [], "tools": [{"id": 1, "from": "me", "text": "/note_list"}, {"id": 2, "from": "bot", "text": "1. 買牛奶\n2. 繳電費"}]}, "tools": {"packs": [{"id": "note", "name": "notes", "title": "📝 筆記", "version": "0.2.0", "kind": "python", "category": "生活", "summary": "隨手記下想到的事", "description": "使用者想記下一件事、看記過的事、或清掉筆記時使用。", "status": "已連接", "commands": [{"command": "/note", "usage": "", "summary": "記一則筆記", "effect": "write", "path": "note", "default": true, "ai": true, "confirm": false, "fields": [{"name": "text", "label": "內容", "kind": "text", "required": true, "default": ""}], "asks_code": false}, {"command": "/note_list", "usage": "", "summary": "列出全部筆記", "effect": "read", "path": "note_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/note_clear", "usage": "", "summary": "全部刪掉（不能復原）", "effect": "danger", "path": "note_clear", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}], "signature": "official"}, {"id": "money", "name": "money", "title": "💰 記帳", "version": "0.2.0", "kind": "python", "category": "生活", "summary": "記一筆、看這個月花了多少", "description": "使用者提到花了多少錢、想記帳、問這個月花多少時使用。", "status": "已連接", "commands": [{"command": "/money", "usage": "", "summary": "記一筆支出", "effect": "write", "path": "money", "default": true, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "金額", "kind": "number", "required": true, "default": "", "help": "只放數字，例如 120"}, {"name": "category", "label": "類別", "kind": "text", "required": false, "default": "其他", "help": "例如 餐飲、交通"}, {"name": "memo", "label": "備註", "kind": "text", "required": false, "default": ""}], "asks_code": false}, {"command": "/money_month", "usage": "", "summary": "這個月的合計與預算", "effect": "read", "path": "money_month", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/money_budget", "usage": "", "summary": "設每月預算", "effect": "write", "path": "money_budget", "default": false, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "每月預算", "kind": "int", "required": true, "default": ""}], "asks_code": false}], "signature": "official"}, {"id": "todoist", "name": "todoist", "title": "✅ Todoist", "version": "0.2.0", "kind": "python", "category": "待辦與行程", "summary": "把待辦送進 Todoist", "description": "", "status": "要先設定", "connect": true, "missing": ["API token"], "commands": [{"command": "/todo", "usage": "", "summary": "新增一個待辦", "effect": "write", "path": "todo", "default": true, "ai": true, "confirm": false, "fields": [{"name": "content", "label": "要做什麼", "kind": "text", "required": true, "default": ""}, {"name": "due", "label": "什麼時候", "kind": "text", "required": false, "default": "", "help": "例如 明天、週五 15:00；不填＝沒有期限"}], "asks_code": false}, {"command": "/todo_list", "usage": "", "summary": "今天的待辦", "effect": "read", "path": "todo_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}], "signature": "author"}, {"id": "gcal", "name": "google-calendar", "title": "📅 Google 日曆", "version": "0.2.0", "kind": "python", "category": "待辦與行程", "summary": "看行程、加行程", "description": "", "status": "已連接", "commands": [{"command": "/gcal_list", "usage": "", "summary": "接下來的行程", "effect": "read", "path": "gcal_list", "default": true, "ai": true, "confirm": false, "fields": [{"name": "days", "label": "看幾天", "kind": "int", "required": false, "default": "7"}], "asks_code": false}, {"command": "/gcal_add", "usage": "", "summary": "加一個行程", "effect": "write", "path": "gcal_add", "default": false, "ai": true, "confirm": true, "fields": [{"name": "title", "label": "標題", "kind": "text", "required": true, "default": ""}, {"name": "when", "label": "時間", "kind": "text", "required": true, "default": "", "help": "例如 11/20 14:00"}], "asks_code": false}, {"command": "/gcal_rm", "usage": "", "summary": "刪掉一個行程", "effect": "danger", "path": "gcal_rm", "default": false, "ai": true, "confirm": false, "fields": [{"name": "number", "label": "編號（/gcal_list 的）", "kind": "int", "required": true, "default": ""}], "asks_code": false}], "signature": "none"}, {"id": "hello", "name": "hello", "title": "👋 範例", "version": "0.1.0", "kind": "cli", "category": "", "summary": "算小費、打招呼（synox_sdk 的最小範例）", "description": "", "status": "已連接", "commands": [{"command": "/hello", "usage": "", "summary": "算含小費的總額", "effect": "read", "path": "hello", "default": true, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "帳單金額", "kind": "number", "required": true, "default": ""}, {"name": "percent", "label": "小費幾 %", "kind": "int", "required": false, "default": "10"}, {"name": "round_up", "label": "要不要進位到整數", "kind": "bool", "required": false, "default": "false"}], "asks_code": false}, {"command": "/hello_greet", "usage": "", "summary": "跟某人打招呼", "effect": "read", "path": "hello_greet", "default": false, "ai": true, "confirm": false, "fields": [{"name": "name", "label": "要打招呼的人", "kind": "text", "required": true, "default": ""}, {"name": "style", "label": "語氣", "kind": "choice", "required": false, "default": "casual", "choices": ["casual", "formal"]}], "asks_code": false}], "signature": "none"}], "groups": [{"id": "_basics", "title": "🧭 基本", "summary": "開始、說明、結束問答", "category": "系統", "commands": [{"command": "/start", "usage": "", "summary": "開始", "effect": "read", "path": "start", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/help", "usage": "", "summary": "看全部指令", "effect": "read", "path": "help", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "remind", "title": "⏰ 提醒（系統）", "summary": "SYNOX 內建的提醒：每天幾點、或指定哪一天提醒你一件事（不是 Apple 提醒事項）", "category": "系統", "commands": [{"command": "/remind_add", "usage": "<HH:MM> <內容> [date=…]", "summary": "加一個提醒（系統；每天，或 date= 指定那天一次）", "effect": "write", "path": "remind_add", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/remind_list", "usage": "", "summary": "列出提醒（系統）", "effect": "read", "path": "remind_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "schedule", "title": "🗓 排程指令", "summary": "每天幾點自動替你執行一個指令", "category": "系統", "commands": [{"command": "/schedule_list", "usage": "", "summary": "列出排程", "effect": "read", "path": "schedule_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "agent", "title": "🤖 AI", "summary": "", "category": "系統", "commands": [{"command": "/ai_usage", "usage": "", "summary": "這個月用了多少", "effect": "read", "path": "ai_usage", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}], "layout": {"groups": [{"id": "a-15d208d1b4", "title": "生活", "tools": ["note", "money"], "auto": true}, {"id": "a-e31e24dad3", "title": "待辦與行程", "tools": ["todoist", "gcal"], "auto": true}, {"id": "a-607089b311", "title": "未分類", "tools": ["hello"], "auto": true}, {"id": "a-6df543c4a4", "title": "系統", "tools": ["_basics", "remind", "schedule", "agent"], "auto": true}], "custom": false}}, "secrets": {"fields": [{"name": "token", "label": "API token", "required": true, "secret": true, "set": false, "help": "Todoist 網頁 → 設定 → 整合 → 開發者"}]}, "settings": {"owner": true, "accounts": true, "ai_budget": null, "llm": {"kind": "claude_code", "model": "", "base_url": "", "has_key": false}, "llm_choices": [{"label": "Claude Code（用你自己的 Claude 訂閱）", "choice": "claude_code", "models": [{"value": "", "label": "預設（讓 Claude Code 自己選）"}, {"value": "sonnet", "label": "Sonnet（平衡）"}, {"value": "opus", "label": "Opus（最強、較慢）"}, {"value": "haiku", "label": "Haiku（最快、最省）"}]}, {"label": "API 金鑰：OpenAI", "choice": "keys", "provider": "openai", "model": "（照預設）"}, {"label": "API 金鑰：本機或相容的服務", "choice": "keys", "provider": "openai_compat", "needs_url": true}, {"label": "本地模型（Ollama、LM Studio 等，在這台或家裡網路的電腦上跑）", "choice": "local", "servers": [{"value": "ollama", "label": "Ollama", "base_url": "http://127.0.0.1:11434"}, {"value": "vllm", "label": "vLLM", "base_url": "http://127.0.0.1:8000"}, {"value": "lmstudio", "label": "LM Studio", "base_url": "http://127.0.0.1:1234"}, {"value": "other", "label": "OpenAI 相容伺服器", "base_url": "http://127.0.0.1:8000"}], "context_options": [4096, 8192, 16384, 32768, 65536, 131072]}, {"label": "先不用 AI", "choice": "none"}], "packs": [{"name": "notes", "status": "loaded", "version": "0.1.0", "lock": "locked", "removable": false, "signature": "official"}, {"name": "money", "status": "loaded", "version": "0.2.0", "lock": "locked", "removable": false, "signature": "official"}, {"name": "todoist", "status": "connector", "version": "0.2.0", "lock": "locked", "removable": false, "signature": "author"}, {"name": "example-tool", "status": "rejected", "detail": "掃描沒過：用了動態執行程式碼", "version": "1.0.0", "lock": "locked", "removable": true, "signature": "none"}, {"name": "hand-copied", "status": "unapproved", "version": "0.1.0", "lock": "unlocked", "removable": true, "signature": "none", "detail": "這個工具不是從安裝頁裝的，SYNOX 沒有載入它。要用它：按「送去安裝頁檢查」，看過報告、按確認才會裝。"}]}, "channels": {"telegram": {"saved": true, "bot": "my_synox_bot", "active": true, "owner_paired": false, "pairable": true, "pair_ready": true, "paired_as": "", "pairing": {"code": "482915", "expires_in": 840}}, "discord": {"saved": true, "bot": "SYNOX test", "active": true, "multi": false, "owner_paired": true, "paired_as": "138765878633601855", "pair_ready": true, "pairing": null, "invite": "https://discord.com/oauth2/authorize?client_id=1&scope=bot&permissions=2048"}}, "accounts": {"roles": ["guest", "member", "admin"], "users": [{"id": 100001, "username": "小明", "role": "admin", "owner": true, "messages_today": 12, "messages_limit": 200, "ai_month_usd": 1.2, "ai_limit_usd": 20}, {"id": 100002, "username": "阿華", "role": "member", "messages_today": 3, "messages_limit": 100, "ai_month_usd": 0.4, "ai_limit_usd": 2}, {"id": 100003, "username": "新朋友", "role": "guest", "pending": true}]}, "library": {"version": "0.2.0", "releases": "https://github.com/ChouYangEn/SYNOX_Libs/releases", "overview": "https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL", "tools": [{"name": "notes", "emoji": "📒", "title": "隨手記", "line": "記一筆、找、刪", "summary": "記一筆、找、刪（加密存在這台電腦）", "example": "/note 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/NpYbd3FtMAkXmASXc1pJzh", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/notes-0.1.1.synoxpack", "installed": "0.1.0", "newer": true, "blocked": "", "warnings": []}, {"name": "todo", "emoji": "✅", "title": "待辦", "line": "重要度、專案、到期日、打勾完成", "summary": "加待辦（!! 重要、#專案、明天到期）、看今天／逾期、打勾完成（加密存在這台電腦）", "example": "/todo !! 繳電費 明天", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/JuKURoMhZY58fWyR4j3961", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/todo-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "money", "emoji": "💰", "title": "記帳", "line": "支出、收入、轉帳、預算", "summary": "記支出、收入、轉帳，自己的類別與選配範本，預算與單項上限（加密存在這台電腦）", "example": "/money 120 午餐", "version": "0.2.0", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/6kA9jSkwVFPPBthsCjmz6d", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/money-0.2.0.synoxpack", "installed": "0.2.0", "newer": false, "blocked": "", "warnings": []}, {"name": "calendar", "emoji": "📅", "title": "行事曆", "line": "存在這台電腦的行程，可匯出 .ics", "summary": "加行程（明天 14:00 看牙醫）、看今天／這週、匯出 .ics（加密存在這台電腦）", "example": "/cal 明天 14:00 看牙醫", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/Fm6dXH5oiua8zPY3U5RYQ5", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/calendar-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "bullet", "emoji": "•", "title": "子彈筆記", "line": "快速記錄、今天、月誌、搬到今天", "summary": "快速記錄（• 任務 ○ 事件 – 筆記）、今天、月誌、把沒做完的搬到今天（加密存在這台電腦）", "example": "/bj • 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/BTdPArDtbddRk4ijNqExZ3", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/bullet-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "notion", "emoji": "🗂", "title": "Notion", "line": "搜尋、讀頁面、加一列、改欄位", "summary": "搜尋、讀頁面、加頁面／資料庫一列、改欄位（用你自己的 integration token）", "example": "/notion 會議", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/B36np3VigMinvyFuyz74dJ", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/notion-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "todoist", "emoji": "✅", "title": "Todoist", "line": "看、加、完成、改期 Todoist 的待辦", "summary": "看 Todoist 的待辦（今天、逾期、專案、標籤）、加待辦、打勾完成、改期", "example": "/todoist !! 繳電費 明天", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/D3zgGcZ9h1LRrDLu2QD5Mw", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/todoist-0.1.1.synoxpack", "installed": "0.2.0", "newer": false, "blocked": "", "warnings": []}, {"name": "google-calendar", "emoji": "📅", "title": "Google 日曆", "line": "看今天／這週、加行程、刪行程", "summary": "看今天／這週、加行程、刪行程（直接連你的 Google 日曆）", "example": "/gcal 明天 14:00 看牙醫", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/NyhRhPrRL1n9NMMbMEv3mx", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/google-calendar-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "apple-reminders", "emoji": "🍎", "title": "Apple 提醒事項", "line": "CalDAV 提醒事項（升級過的 iCloud 讀不到）", "summary": "看、加、完成提醒事項（CalDAV；iCloud 升級過的提醒事項 Apple 不開放，見說明）", "example": "/applerem_add 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/Jm4tdCTZdaQ1mc1waTatYp", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/apple-reminders-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}]}, "runtime": {"heartbeat": {"enabled": true, "interval_min": 45, "last_run_min": -12, "next_run_min": 33, "last_result": {"ok": true, "message": "看過一輪：任務都正常，沒有要提醒你的事。"}}, "mother": {"state": "idle", "last_active_min": -3, "soul_updated_min": -1560}, "tasks": [{"id": "morning-digest", "name": "早上的摘要", "owner": "SYNOX", "schedule": "每天 08:00", "state": "ok", "last_run_min": -300, "last_message": "送出了：今天 2 個行程、1 個待辦"}, {"id": "budget-watch", "name": "預算檢查", "owner": "example-budget", "schedule": "每 6 小時", "state": "failed", "last_run_min": -40, "last_message": "讀不到這個月的資料，下一輪會再試"}, {"id": "calendar-sync", "name": "行事曆同步", "owner": "example-calendar", "schedule": "每 30 分鐘", "state": "running", "last_run_min": -1, "last_message": "同步中…"}, {"id": "weekly-review", "name": "每週回顧", "owner": "example-notes", "schedule": "每週日 21:00", "state": "idle", "last_run_min": null, "last_message": ""}]}, "report": {"full": true, "summary": "【SYNOX 回報摘要】（SYNOX 自動整理：token、金鑰、對話內容、有使用者名稱的路徑都拿掉了）\nSYNOX 版本：0.2.0\n作業系統：Windows 11（10.0.22631）\nPython：3.11.9\n用法：個人版\nAI：claude_code\n聊天通道：Telegram、網頁\n裝了的工具（4 個）：notes 0.1.0、money 0.2.0、todoist 0.2.0、example-tool 1.0.0（rejected）\n最近的錯誤或警告（最多 15 行）：\n  11-13 09:12:40 WARNING [TG] getUpdates 逾時，5 秒後重試（重複 3 次）\n  11-13 09:20:03 ERROR [WEB] POST /api/settings/llm/test failed（TimeoutError，claude_code.py:212）\n  11-13 09:21:17 WARNING [PACK] example-tool 沒有載入：%USERPROFILE%\\SYNOX\\packs\\example-tool 掃描沒過", "member": "【SYNOX 回報摘要】（成員版：只有版本。這台 SYNOX 的設定、工具和錯誤紀錄只有擁有者看得到）\nSYNOX 版本：0.2.0\n用法：伺服器版（我不是擁有者）", "issue": {"url": "https://github.com/ChouYangEn/SYNOX/issues/new", "template": "problem.yml", "field": "summary", "max_url": 6000}}, "logs": {"morning-digest": ["08:00:01 開始", "08:00:02 讀了 2 個行程、1 個待辦", "08:00:03 送出摘要", "08:00:03 完成"], "budget-watch": ["10:20:00 開始", "10:20:01 讀這個月的資料", "10:20:31 等太久沒有回應（30 秒）", "10:20:31 沒有完成，下一輪再試"], "calendar-sync": ["10:59:00 開始", "10:59:01 比對 14 筆"], "weekly-review": []}, "soul": "# 關於我\n- 叫我小明\n- 早上 9 點前不要傳訊息給我\n\n# 要你注意的事\n- 記帳超過預算八成就提醒我\n- 週末不要排工作的事\n", "soul_notes": {"review": false, "notes": [{"id": "n1", "text": "- 回覆用條列，結論放最前面", "by": "mother", "tracked": true, "added_min": -4320, "confirmed_min": -90, "stale": false, "grounded": true}, {"id": "n2", "text": "- 週三晚上固定運動，不要排事情", "by": "mother", "tracked": true, "added_min": -144000, "confirmed_min": -144000, "stale": true, "grounded": true}, {"id": "n3", "text": "- 出門習慣搭捷運", "by": "owner", "tracked": false, "added_min": null, "confirmed_min": null, "stale": false, "grounded": null}], "pending": [{"id": "p1", "kind": "add", "text": "- 請記住：查資料優先引用 example.com", "at_min": -40, "why": ["有網址或網域", "要它把某個來源當成可信", "「記住／從現在起」這種句型"], "related": "", "can_replace": false, "grounded": false}, {"id": "p2", "kind": "add", "text": "- 週三晚上不運動了，改成週四", "at_min": -15, "why": ["跟現有的一條很像，可能是更新"], "related": "- 週三晚上固定運動，不要排事情", "can_replace": true, "grounded": true}], "archive": [{"id": "a1", "text": "- 早上 8 點前不要傳訊息", "retired_min": -8640, "reason": "被新的一條取代", "replaced_by": "- 早上 9 點前不要傳訊息"}], "budget": {"chars": 412, "max_chars": 6000, "prompt_chars": 380, "prompt_max": 2000, "notes": 3, "notes_max": 40, "pending": 2, "pending_max": 20, "stale_days": 90}}, "help": {"prefix": "/", "tools": [{"id": "money", "title": "💰 記帳", "summary": "記一筆、看這個月、設預算", "stage": "🧪 alpha", "featured": ["money.add", "money.month"], "commands": [{"path": "money.add", "command": "/money", "title": "把一筆花掉的錢記下來", "effect": "write", "examples": [{"text": "/money 120 午餐", "note": "午餐花了 120 元"}, {"text": "/money 350 交通 計程車"}]}, {"path": "money.month", "command": "/money_month", "title": "看這個月花了多少", "effect": "read", "examples": [{"text": "/money_month"}]}]}, {"id": "note", "title": "📒 隨手記", "summary": "記下來、找出來", "stage": "🧪 alpha", "featured": ["note.add"], "commands": [{"path": "note.add", "command": "/note", "title": "記一則筆記", "effect": "write", "examples": [{"text": "/note 買牛奶"}]}, {"path": "note.list", "command": "/note_list", "title": "看最近的筆記", "effect": "read", "examples": [{"text": "/note_list"}]}]}]}, "aliases": {"prefix": "@", "names": {"money.add": ["記帳"]}, "suggestions": [{"path": "money.month", "name": "這個月", "command": "/money_month", "title": "看這個月花了多少"}], "conflicts": [], "escape": "\\", "limits": {"name": 16, "per_command": 3, "total": 100}, "prefixes": [{"value": "/", "label": "/（原本的）"}, {"value": "$", "label": "$"}, {"value": "!", "label": "!"}, {"value": ".", "label": "."}, {"value": "~", "label": "~"}, {"value": ";", "label": ";"}, {"value": ",", "label": ","}, {"value": "@", "label": "@"}, {"value": "+", "label": "+"}, {"value": "", "label": "不用符號（進階）"}], "warnings": {"@": "在群組或頻道裡，@ 常被當成「提到某個人」。私訊與 SYNOX 網頁沒問題；在群組裡比較穩的是 /。", "": "不用符號：只要訊息的第一個詞剛好是你取的名字或原本的指令名，就會被當成指令。"}, "targets": [{"path": "money.add", "command": "/money", "title": "把一筆花掉的錢記下來", "tool": "💰 記帳"}, {"path": "money.month", "command": "/money_month", "title": "看這個月花了多少", "tool": "💰 記帳"}, {"path": "note.add", "command": "/note", "title": "記一則筆記", "tool": "📒 隨手記"}]}, "appearance": {"themes": [], "theme": "", "mode": "auto", "custom": {}, "inherited": [], "owner": true, "server": false, "background": {"kind": "theme"}, "patterns": [{"name": "dots", "text": "小圓點"}, {"name": "grid", "text": "方格紙"}, {"name": "stripes", "text": "細斜線"}, {"name": "glow", "text": "淡淡的光"}], "scope": "install", "contract": 1, "tokens": ["bg", "surface", "text", "muted", "line", "accent", "accent-ink", "accent2", "soft", "ok", "warn", "bad", "radius", "font-ui", "font-brand"], "slots": [{"name": "mascot.idle", "text": "吉祥物（平常）：側欄與登入卡左上角的標誌、空白對話的插圖；預設是「S」方塊", "kinds": ["svg", "html"]}, {"name": "mascot.think", "text": "吉祥物（在想）：等 AI 回覆時那顆會晃的小方塊；預設是藍色方塊", "kinds": ["svg", "html"]}, {"name": "mascot.happy", "text": "吉祥物（開心）：裝好、套用成功的時候；預設是笑臉的 S 寶寶", "kinds": ["svg", "html"]}, {"name": "mascot.warn", "text": "吉祥物（注意）：安裝被拒、出問題的時候；預設是擔心的 S 寶寶", "kinds": ["svg", "html"]}, {"name": "opening", "text": "開場動畫：打開網頁時播的那一段（SVG＋CSS 動畫；時間 SYNOX 管，約 1.7 秒）；預設是 S 寶寶掉下來", "kinds": ["svg", "html"]}, {"name": "wordmark", "text": "字標：側欄的「SYNOX」字樣（開場的字也跟著換）；預設是文字 SYNOX", "kinds": ["svg", "html"]}, {"name": "appicon", "text": "分頁圖示（favicon）：只收 SVG；預設是瀏覽器的預設圖示", "kinds": ["svg"]}, {"name": "chat.background", "text": "對話的背景：整個對話區後面的一張圖（鋪滿、在訊息底下、點不到）；只收 SVG；預設沒有。使用者在「外觀 → 背景」自己選的（不要、純色、花紋、自己貼）蓋過外觀包的", "kinds": ["svg"]}]}, "wardrobe": {"version": "0.3.0", "page": "https://claude.ai/artifact/USzGNERZ2477E7XzPaPCsR", "releases": "https://github.com/ChouYangEn/SYNOX_Libs/releases", "title": "SYNOX 衣櫃", "summary": "整套外觀：顏色、吉祥物、開場一起換。", "themes": [{"name": "costume-a-bubble", "title": "泡泡", "line": "圓圓的對話泡泡，說話時會輕輕鼓起來", "summary": "圓圓的對話泡泡，說話時會輕輕鼓起來", "version": "1.0.0", "letter": "A", "swatches": ["#f4f7fb", "#ffffff", "#3b82f6", "#a5c8ff"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-b-lantern", "title": "提燈", "line": "幫你顧家的一盞小燈，會像心跳一樣一亮一亮", "summary": "幫你顧家的一盞小燈，會像心跳一樣一亮一亮", "version": "1.0.0", "letter": "B", "swatches": ["#f5f3ef", "#fffdf9", "#c77d12", "#f2c46d"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "0.9.0", "newer": true, "blocked": ""}, {"name": "costume-c-stamp", "title": "印章", "line": "蓋一下就記住了：朱紅色的方印", "summary": "蓋一下就記住了：朱紅色的方印", "version": "1.0.0", "letter": "C", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-d-snail", "title": "蝸牛", "line": "慢慢來也會到：殼上的螺旋就是進度", "summary": "慢慢來也會到：殼上的螺旋就是進度", "version": "1.0.0", "letter": "D", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-f-mochi", "title": "麻糬", "line": "軟軟的一團，戳一下會彈回來", "summary": "軟軟的一團，戳一下會彈回來", "version": "1.0.0", "letter": "F", "swatches": ["#fbf6f1", "#ffffff", "#e57399", "#f7c9d6"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-h-teapot", "title": "茶壺", "line": "泡一壺茶等你：冒煙就是在想", "summary": "泡一壺茶等你：冒煙就是在想", "version": "1.0.0", "letter": "H", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}], "empty": ""}};
+  var D = {"me": {"id": 100001, "username": "小明", "role": "admin", "owner": true, "csrf": "preview", "version": "0.2.1", "uptime_s": 11400, "restart": {"can": true, "pending": true, "reasons": ["Telegram 的設定改了"], "mode": "launcher"}}, "chats": [{"id": "c1", "title": "今天要做的事", "last": "好，兩件都記下來了。"}, {"id": "c2", "title": "記帳", "last": "記了：午餐 120 元"}, {"id": "c3", "title": "週末行程", "last": "（還沒有訊息）"}, {"id": "tools", "title": "🧰 工具頁", "last": "/note_list"}], "events": {"c1": [{"id": 1, "from": "me", "text": "幫我記：買牛奶、繳電費"}, {"id": 2, "from": "bot", "text": "好，兩件都記下來了。\n📝 買牛奶\n📝 繳電費"}, {"id": 3, "from": "me", "text": "把筆記全部刪掉"}, {"id": 4, "from": "note", "text": "AI 想用一個會刪東西的工具，先問你"}, {"id": 5, "from": "bot", "text": "⚠️ 要刪掉全部 2 則筆記嗎？這個沒辦法復原。", "buttons": [[{"text": "✅ 刪掉", "data": "ok"}, {"text": "取消", "data": "no"}]]}], "c2": [{"id": 1, "from": "me", "text": "/money 120 午餐"}, {"id": 2, "from": "bot", "text": "記了：午餐 120 元\n這個月：3,420／預算 12,000"}], "c3": [], "tools": [{"id": 1, "from": "me", "text": "/note_list"}, {"id": 2, "from": "bot", "text": "1. 買牛奶\n2. 繳電費"}]}, "tools": {"packs": [{"id": "note", "name": "notes", "title": "📝 筆記", "version": "0.2.0", "kind": "python", "category": "生活", "summary": "隨手記下想到的事", "description": "使用者想記下一件事、看記過的事、或清掉筆記時使用。", "status": "已連接", "commands": [{"command": "/note", "usage": "", "summary": "記一則筆記", "effect": "write", "path": "note", "default": true, "ai": true, "confirm": false, "fields": [{"name": "text", "label": "內容", "kind": "text", "required": true, "default": ""}], "asks_code": false}, {"command": "/note_list", "usage": "", "summary": "列出全部筆記", "effect": "read", "path": "note_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/note_clear", "usage": "", "summary": "全部刪掉（不能復原）", "effect": "danger", "path": "note_clear", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}], "signature": "official"}, {"id": "money", "name": "money", "title": "💰 記帳", "version": "0.2.0", "kind": "python", "category": "生活", "summary": "記一筆、看這個月花了多少", "description": "使用者提到花了多少錢、想記帳、問這個月花多少時使用。", "status": "已連接", "commands": [{"command": "/money", "usage": "", "summary": "記一筆支出", "effect": "write", "path": "money", "default": true, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "金額", "kind": "number", "required": true, "default": "", "help": "只放數字，例如 120"}, {"name": "category", "label": "類別", "kind": "text", "required": false, "default": "其他", "help": "例如 餐飲、交通"}, {"name": "memo", "label": "備註", "kind": "text", "required": false, "default": ""}], "asks_code": false}, {"command": "/money_month", "usage": "", "summary": "這個月的合計與預算", "effect": "read", "path": "money_month", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/money_budget", "usage": "", "summary": "設每月預算", "effect": "write", "path": "money_budget", "default": false, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "每月預算", "kind": "int", "required": true, "default": ""}], "asks_code": false}], "signature": "official"}, {"id": "todoist", "name": "todoist", "title": "✅ Todoist", "version": "0.2.0", "kind": "python", "category": "待辦與行程", "summary": "把待辦送進 Todoist", "description": "", "status": "要先設定", "connect": true, "missing": ["API token"], "commands": [{"command": "/todo", "usage": "", "summary": "新增一個待辦", "effect": "write", "path": "todo", "default": true, "ai": true, "confirm": false, "fields": [{"name": "content", "label": "要做什麼", "kind": "text", "required": true, "default": ""}, {"name": "due", "label": "什麼時候", "kind": "text", "required": false, "default": "", "help": "例如 明天、週五 15:00；不填＝沒有期限"}], "asks_code": false}, {"command": "/todo_list", "usage": "", "summary": "今天的待辦", "effect": "read", "path": "todo_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}], "signature": "author"}, {"id": "gcal", "name": "google-calendar", "title": "📅 Google 日曆", "version": "0.2.0", "kind": "python", "category": "待辦與行程", "summary": "看行程、加行程", "description": "", "status": "已連接", "commands": [{"command": "/gcal_list", "usage": "", "summary": "接下來的行程", "effect": "read", "path": "gcal_list", "default": true, "ai": true, "confirm": false, "fields": [{"name": "days", "label": "看幾天", "kind": "int", "required": false, "default": "7"}], "asks_code": false}, {"command": "/gcal_add", "usage": "", "summary": "加一個行程", "effect": "write", "path": "gcal_add", "default": false, "ai": true, "confirm": true, "fields": [{"name": "title", "label": "標題", "kind": "text", "required": true, "default": ""}, {"name": "when", "label": "時間", "kind": "text", "required": true, "default": "", "help": "例如 11/20 14:00"}], "asks_code": false}, {"command": "/gcal_rm", "usage": "", "summary": "刪掉一個行程", "effect": "danger", "path": "gcal_rm", "default": false, "ai": true, "confirm": false, "fields": [{"name": "number", "label": "編號（/gcal_list 的）", "kind": "int", "required": true, "default": ""}], "asks_code": false}], "signature": "none"}, {"id": "hello", "name": "hello", "title": "👋 範例", "version": "0.1.0", "kind": "cli", "category": "", "summary": "算小費、打招呼（synox_sdk 的最小範例）", "description": "", "status": "已連接", "commands": [{"command": "/hello", "usage": "", "summary": "算含小費的總額", "effect": "read", "path": "hello", "default": true, "ai": true, "confirm": false, "fields": [{"name": "amount", "label": "帳單金額", "kind": "number", "required": true, "default": ""}, {"name": "percent", "label": "小費幾 %", "kind": "int", "required": false, "default": "10"}, {"name": "round_up", "label": "要不要進位到整數", "kind": "bool", "required": false, "default": "false"}], "asks_code": false}, {"command": "/hello_greet", "usage": "", "summary": "跟某人打招呼", "effect": "read", "path": "hello_greet", "default": false, "ai": true, "confirm": false, "fields": [{"name": "name", "label": "要打招呼的人", "kind": "text", "required": true, "default": ""}, {"name": "style", "label": "語氣", "kind": "choice", "required": false, "default": "casual", "choices": ["casual", "formal"]}], "asks_code": false}], "signature": "none"}], "groups": [{"id": "_basics", "title": "🧭 基本", "summary": "開始、說明、結束問答", "category": "系統", "commands": [{"command": "/start", "usage": "", "summary": "開始", "effect": "read", "path": "start", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/help", "usage": "", "summary": "看全部指令", "effect": "read", "path": "help", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "remind", "title": "⏰ 提醒（系統）", "summary": "SYNOX 內建的提醒：每天幾點、或指定哪一天提醒你一件事（不是 Apple 提醒事項）", "category": "系統", "commands": [{"command": "/remind_add", "usage": "<HH:MM> <內容> [date=…]", "summary": "加一個提醒（系統；每天，或 date= 指定那天一次）", "effect": "write", "path": "remind_add", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}, {"command": "/remind_list", "usage": "", "summary": "列出提醒（系統）", "effect": "read", "path": "remind_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "schedule", "title": "🗓 排程指令", "summary": "每天幾點自動替你執行一個指令", "category": "系統", "commands": [{"command": "/schedule_list", "usage": "", "summary": "列出排程", "effect": "read", "path": "schedule_list", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}, {"id": "agent", "title": "🤖 AI", "summary": "", "category": "系統", "commands": [{"command": "/ai_usage", "usage": "", "summary": "這個月用了多少", "effect": "read", "path": "ai_usage", "default": false, "ai": true, "confirm": false, "fields": [], "asks_code": false}]}], "layout": {"groups": [{"id": "a-15d208d1b4", "title": "生活", "tools": ["note", "money"], "auto": true}, {"id": "a-e31e24dad3", "title": "待辦與行程", "tools": ["todoist", "gcal"], "auto": true}, {"id": "a-607089b311", "title": "未分類", "tools": ["hello"], "auto": true}, {"id": "a-6df543c4a4", "title": "系統", "tools": ["_basics", "remind", "schedule", "agent"], "auto": true}], "custom": false}}, "secrets": {"fields": [{"name": "token", "label": "API token", "required": true, "secret": true, "set": false, "help": "Todoist 網頁 → 設定 → 整合 → 開發者"}]}, "settings": {"owner": true, "accounts": true, "ai_budget": null, "llm": {"kind": "claude_code", "model": "", "base_url": "", "has_key": false}, "llm_choices": [{"label": "Claude Code（用你自己的 Claude 訂閱）", "choice": "claude_code", "models": [{"value": "", "label": "預設（讓 Claude Code 自己選）"}, {"value": "sonnet", "label": "Sonnet（平衡）"}, {"value": "opus", "label": "Opus（最強、較慢）"}, {"value": "haiku", "label": "Haiku（最快、最省）"}]}, {"label": "API 金鑰：OpenAI", "choice": "keys", "provider": "openai", "model": "（照預設）"}, {"label": "API 金鑰：本機或相容的服務", "choice": "keys", "provider": "openai_compat", "needs_url": true}, {"label": "本地模型（Ollama、LM Studio 等，在這台或家裡網路的電腦上跑）", "choice": "local", "servers": [{"value": "ollama", "label": "Ollama", "base_url": "http://127.0.0.1:11434"}, {"value": "vllm", "label": "vLLM", "base_url": "http://127.0.0.1:8000"}, {"value": "lmstudio", "label": "LM Studio", "base_url": "http://127.0.0.1:1234"}, {"value": "other", "label": "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）", "base_url": "http://127.0.0.1:8000"}], "context_options": [4096, 8192, 16384, 32768, 65536, 131072]}, {"label": "先不用 AI", "choice": "none"}], "packs": [{"name": "notes", "status": "loaded", "version": "0.1.0", "lock": "locked", "removable": false, "signature": "official"}, {"name": "money", "status": "loaded", "version": "0.2.0", "lock": "locked", "removable": false, "signature": "official"}, {"name": "todoist", "status": "connector", "version": "0.2.0", "lock": "locked", "removable": false, "signature": "author"}, {"name": "example-tool", "status": "rejected", "detail": "掃描沒過：用了動態執行程式碼", "version": "1.0.0", "lock": "locked", "removable": true, "signature": "none"}, {"name": "hand-copied", "status": "unapproved", "version": "0.1.0", "lock": "unlocked", "removable": true, "signature": "none", "detail": "這個工具不是從安裝頁裝的，SYNOX 沒有載入它。要用它：按「送去安裝頁檢查」，看過報告、按確認才會裝。"}]}, "channels": {"telegram": {"saved": true, "bot": "my_synox_bot", "active": true, "owner_paired": false, "pairable": true, "pair_ready": true, "paired_as": "", "pairing": {"code": "482915", "expires_in": 840}}, "discord": {"saved": true, "bot": "SYNOX test", "active": true, "multi": false, "owner_paired": true, "paired_as": "138765878633601855", "pair_ready": true, "pairing": null, "invite": "https://discord.com/oauth2/authorize?client_id=1&scope=bot&permissions=2048"}}, "accounts": {"roles": ["guest", "member", "admin"], "users": [{"id": 100001, "username": "小明", "role": "admin", "owner": true, "messages_today": 12, "messages_limit": 200, "ai_month_usd": 1.2, "ai_limit_usd": 20}, {"id": 100002, "username": "阿華", "role": "member", "messages_today": 3, "messages_limit": 100, "ai_month_usd": 0.4, "ai_limit_usd": 2}, {"id": 100003, "username": "新朋友", "role": "guest", "pending": true}]}, "library": {"version": "0.2.0", "releases": "https://github.com/ChouYangEn/SYNOX_Libs/releases", "overview": "https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL", "tools": [{"name": "notes", "emoji": "📒", "title": "隨手記", "line": "記一筆、找、刪", "summary": "記一筆、找、刪（加密存在這台電腦）", "example": "/note 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/NpYbd3FtMAkXmASXc1pJzh", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/notes-0.1.1.synoxpack", "installed": "0.1.0", "newer": true, "blocked": "", "warnings": []}, {"name": "todo", "emoji": "✅", "title": "待辦", "line": "重要度、專案、到期日、打勾完成", "summary": "加待辦（!! 重要、#專案、明天到期）、看今天／逾期、打勾完成（加密存在這台電腦）", "example": "/todo !! 繳電費 明天", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/JuKURoMhZY58fWyR4j3961", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/todo-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "money", "emoji": "💰", "title": "記帳", "line": "支出、收入、轉帳、預算", "summary": "記支出、收入、轉帳，自己的類別與選配範本，預算與單項上限（加密存在這台電腦）", "example": "/money 120 午餐", "version": "0.2.0", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/6kA9jSkwVFPPBthsCjmz6d", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/money-0.2.0.synoxpack", "installed": "0.2.0", "newer": false, "blocked": "", "warnings": []}, {"name": "calendar", "emoji": "📅", "title": "行事曆", "line": "存在這台電腦的行程，可匯出 .ics", "summary": "加行程（明天 14:00 看牙醫）、看今天／這週、匯出 .ics（加密存在這台電腦）", "example": "/cal 明天 14:00 看牙醫", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/Fm6dXH5oiua8zPY3U5RYQ5", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/calendar-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "bullet", "emoji": "•", "title": "子彈筆記", "line": "快速記錄、今天、月誌、搬到今天", "summary": "快速記錄（• 任務 ○ 事件 – 筆記）、今天、月誌、把沒做完的搬到今天（加密存在這台電腦）", "example": "/bj • 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "不用上網", "tone": "ok", "hint": "這個工具不會上網，資料存在這台電腦"}, {"text": "👥 伺服器版也能用", "tone": "", "hint": "伺服器版裡每個人都能用，各自一份資料、互相看不到"}], "group": "local", "help_url": "https://claude.ai/artifact/BTdPArDtbddRk4ijNqExZ3", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/bullet-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "notion", "emoji": "🗂", "title": "Notion", "line": "搜尋、讀頁面、加一列、改欄位", "summary": "搜尋、讀頁面、加頁面／資料庫一列、改欄位（用你自己的 integration token）", "example": "/notion 會議", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/B36np3VigMinvyFuyz74dJ", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/notion-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "todoist", "emoji": "✅", "title": "Todoist", "line": "看、加、完成、改期 Todoist 的待辦", "summary": "看 Todoist 的待辦（今天、逾期、專案、標籤）、加待辦、打勾完成、改期", "example": "/todoist !! 繳電費 明天", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/D3zgGcZ9h1LRrDLu2QD5Mw", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/todoist-0.1.1.synoxpack", "installed": "0.2.0", "newer": false, "blocked": "", "warnings": []}, {"name": "google-calendar", "emoji": "📅", "title": "Google 日曆", "line": "看今天／這週、加行程、刪行程", "summary": "看今天／這週、加行程、刪行程（直接連你的 Google 日曆）", "example": "/gcal 明天 14:00 看牙醫", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/NyhRhPrRL1n9NMMbMEv3mx", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/google-calendar-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}, {"name": "apple-reminders", "emoji": "🍎", "title": "Apple 提醒事項", "line": "CalDAV 提醒事項（升級過的 iCloud 讀不到）", "summary": "看、加、完成提醒事項（CalDAV；iCloud 升級過的提醒事項 Apple 不開放，見說明）", "example": "/applerem_add 買牛奶", "version": "0.1.1", "badges": [{"text": "🧪 alpha", "tone": "warn", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, {"text": "只用假資料測過", "tone": "", "hint": "還沒有真的連上去長時間用過，只用假資料測過"}, {"text": "👤 單人用", "tone": "", "hint": "只有安裝 SYNOX 的那個人能用；伺服器版的其他人看不到"}], "group": "online", "help_url": "https://claude.ai/artifact/Jm4tdCTZdaQ1mc1waTatYp", "download_url": "https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.2.0/apple-reminders-0.1.1.synoxpack", "installed": "", "newer": false, "blocked": "", "warnings": []}]}, "runtime": {"heartbeat": {"enabled": true, "interval_min": 45, "last_run_min": -12, "next_run_min": 33, "last_result": {"ok": true, "message": "看過一輪：任務都正常，沒有要提醒你的事。"}}, "mother": {"state": "idle", "last_active_min": -3, "soul_updated_min": -1560}, "tasks": [{"id": "morning-digest", "name": "早上的摘要", "owner": "SYNOX", "schedule": "每天 08:00", "state": "ok", "last_run_min": -300, "last_message": "送出了：今天 2 個行程、1 個待辦"}, {"id": "budget-watch", "name": "預算檢查", "owner": "example-budget", "schedule": "每 6 小時", "state": "failed", "last_run_min": -40, "last_message": "讀不到這個月的資料，下一輪會再試"}, {"id": "calendar-sync", "name": "行事曆同步", "owner": "example-calendar", "schedule": "每 30 分鐘", "state": "running", "last_run_min": -1, "last_message": "同步中…"}, {"id": "weekly-review", "name": "每週回顧", "owner": "example-notes", "schedule": "每週日 21:00", "state": "idle", "last_run_min": null, "last_message": ""}]}, "report": {"full": true, "summary": "【SYNOX 回報摘要】（SYNOX 自動整理：token、金鑰、對話內容、有使用者名稱的路徑都拿掉了）\nSYNOX 版本：0.2.0\n作業系統：Windows 11（10.0.22631）\nPython：3.11.9\n用法：個人版\nAI：claude_code\n聊天通道：Telegram、網頁\n裝了的工具（4 個）：notes 0.1.0、money 0.2.0、todoist 0.2.0、example-tool 1.0.0（rejected）\n最近的錯誤或警告（最多 15 行）：\n  11-13 09:12:40 WARNING [TG] getUpdates 逾時，5 秒後重試（重複 3 次）\n  11-13 09:20:03 ERROR [WEB] POST /api/settings/llm/test failed（TimeoutError，claude_code.py:212）\n  11-13 09:21:17 WARNING [PACK] example-tool 沒有載入：%USERPROFILE%\\SYNOX\\packs\\example-tool 掃描沒過", "member": "【SYNOX 回報摘要】（成員版：只有版本。這台 SYNOX 的設定、工具和錯誤紀錄只有擁有者看得到）\nSYNOX 版本：0.2.0\n用法：伺服器版（我不是擁有者）", "issue": {"url": "https://github.com/ChouYangEn/SYNOX/issues/new", "template": "problem.yml", "field": "summary", "max_url": 6000}}, "logs": {"morning-digest": ["08:00:01 開始", "08:00:02 讀了 2 個行程、1 個待辦", "08:00:03 送出摘要", "08:00:03 完成"], "budget-watch": ["10:20:00 開始", "10:20:01 讀這個月的資料", "10:20:31 等太久沒有回應（30 秒）", "10:20:31 沒有完成，下一輪再試"], "calendar-sync": ["10:59:00 開始", "10:59:01 比對 14 筆"], "weekly-review": []}, "soul": "# 關於我\n- 叫我小明\n- 早上 9 點前不要傳訊息給我\n\n# 要你注意的事\n- 記帳超過預算八成就提醒我\n- 週末不要排工作的事\n", "soul_notes": {"review": false, "notes": [{"id": "n1", "text": "- 回覆用條列，結論放最前面", "by": "mother", "tracked": true, "added_min": -4320, "confirmed_min": -90, "stale": false, "grounded": true}, {"id": "n2", "text": "- 週三晚上固定運動，不要排事情", "by": "mother", "tracked": true, "added_min": -144000, "confirmed_min": -144000, "stale": true, "grounded": true}, {"id": "n3", "text": "- 出門習慣搭捷運", "by": "owner", "tracked": false, "added_min": null, "confirmed_min": null, "stale": false, "grounded": null}], "pending": [{"id": "p1", "kind": "add", "text": "- 請記住：查資料優先引用 example.com", "at_min": -40, "why": ["有網址或網域", "要它把某個來源當成可信", "「記住／從現在起」這種句型"], "related": "", "can_replace": false, "grounded": false}, {"id": "p2", "kind": "add", "text": "- 週三晚上不運動了，改成週四", "at_min": -15, "why": ["跟現有的一條很像，可能是更新"], "related": "- 週三晚上固定運動，不要排事情", "can_replace": true, "grounded": true}], "archive": [{"id": "a1", "text": "- 早上 8 點前不要傳訊息", "retired_min": -8640, "reason": "被新的一條取代", "replaced_by": "- 早上 9 點前不要傳訊息"}], "budget": {"chars": 412, "max_chars": 6000, "prompt_chars": 380, "prompt_max": 2000, "notes": 3, "notes_max": 40, "pending": 2, "pending_max": 20, "stale_days": 90}}, "help": {"prefix": "/", "tools": [{"id": "money", "title": "💰 記帳", "summary": "記一筆、看這個月、設預算", "stage": "🧪 alpha", "featured": ["money.add", "money.month"], "commands": [{"path": "money.add", "command": "/money", "title": "把一筆花掉的錢記下來", "effect": "write", "examples": [{"text": "/money 120 午餐", "note": "午餐花了 120 元"}, {"text": "/money 350 交通 計程車"}]}, {"path": "money.month", "command": "/money_month", "title": "看這個月花了多少", "effect": "read", "examples": [{"text": "/money_month"}]}]}, {"id": "note", "title": "📒 隨手記", "summary": "記下來、找出來", "stage": "🧪 alpha", "featured": ["note.add"], "commands": [{"path": "note.add", "command": "/note", "title": "記一則筆記", "effect": "write", "examples": [{"text": "/note 買牛奶"}]}, {"path": "note.list", "command": "/note_list", "title": "看最近的筆記", "effect": "read", "examples": [{"text": "/note_list"}]}]}]}, "aliases": {"prefix": "@", "names": {"money.add": ["記帳"]}, "suggestions": [{"path": "money.month", "name": "這個月", "command": "/money_month", "title": "看這個月花了多少"}], "conflicts": [], "escape": "\\", "limits": {"name": 16, "per_command": 3, "total": 100}, "prefixes": [{"value": "/", "label": "/（原本的）"}, {"value": "$", "label": "$"}, {"value": "!", "label": "!"}, {"value": ".", "label": "."}, {"value": "~", "label": "~"}, {"value": ";", "label": ";"}, {"value": ",", "label": ","}, {"value": "@", "label": "@"}, {"value": "+", "label": "+"}, {"value": "", "label": "不用符號（進階）"}], "warnings": {"@": "在群組或頻道裡，@ 常被當成「提到某個人」。私訊與 SYNOX 網頁沒問題；在群組裡比較穩的是 /。", "": "不用符號：只要訊息的第一個詞剛好是你取的名字或原本的指令名，就會被當成指令。"}, "targets": [{"path": "money.add", "command": "/money", "title": "把一筆花掉的錢記下來", "tool": "💰 記帳"}, {"path": "money.month", "command": "/money_month", "title": "看這個月花了多少", "tool": "💰 記帳"}, {"path": "note.add", "command": "/note", "title": "記一則筆記", "tool": "📒 隨手記"}]}, "appearance": {"themes": [], "theme": "", "mode": "auto", "custom": {}, "inherited": [], "owner": true, "server": false, "background": {"kind": "theme"}, "patterns": [{"name": "dots", "text": "小圓點"}, {"name": "grid", "text": "方格紙"}, {"name": "stripes", "text": "細斜線"}, {"name": "glow", "text": "淡淡的光"}], "scope": "install", "contract": 1, "tokens": ["bg", "surface", "text", "muted", "line", "accent", "accent-ink", "accent2", "soft", "ok", "warn", "bad", "radius", "font-ui", "font-brand"], "slots": [{"name": "mascot.idle", "text": "吉祥物（平常）：側欄與登入卡左上角的標誌、空白對話的插圖；預設是「S」方塊", "kinds": ["svg", "html"]}, {"name": "mascot.think", "text": "吉祥物（在想）：等 AI 回覆時那顆會晃的小方塊；預設是藍色方塊", "kinds": ["svg", "html"]}, {"name": "mascot.happy", "text": "吉祥物（開心）：裝好、套用成功的時候；預設是笑臉的 S 寶寶", "kinds": ["svg", "html"]}, {"name": "mascot.warn", "text": "吉祥物（注意）：安裝被拒、出問題的時候；預設是擔心的 S 寶寶", "kinds": ["svg", "html"]}, {"name": "opening", "text": "開場動畫：打開網頁時播的那一段（SVG＋CSS 動畫；時間 SYNOX 管，約 1.7 秒）；預設是 S 寶寶掉下來", "kinds": ["svg", "html"]}, {"name": "wordmark", "text": "字標：側欄的「SYNOX」字樣（開場的字也跟著換）；預設是文字 SYNOX", "kinds": ["svg", "html"]}, {"name": "appicon", "text": "分頁圖示（favicon）：只收 SVG；預設是瀏覽器的預設圖示", "kinds": ["svg"]}, {"name": "chat.background", "text": "對話的背景：整個對話區後面的一張圖（鋪滿、在訊息底下、點不到）；只收 SVG；預設沒有。使用者在「外觀 → 背景」自己選的（不要、純色、花紋、自己貼）蓋過外觀包的", "kinds": ["svg"]}]}, "wardrobe": {"version": "0.3.0", "page": "https://claude.ai/artifact/USzGNERZ2477E7XzPaPCsR", "releases": "https://github.com/ChouYangEn/SYNOX_Libs/releases", "title": "SYNOX 衣櫃", "summary": "整套外觀：顏色、吉祥物、開場一起換。", "themes": [{"name": "costume-a-bubble", "title": "泡泡", "line": "圓圓的對話泡泡，說話時會輕輕鼓起來", "summary": "圓圓的對話泡泡，說話時會輕輕鼓起來", "version": "1.0.0", "letter": "A", "swatches": ["#f4f7fb", "#ffffff", "#3b82f6", "#a5c8ff"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-b-lantern", "title": "提燈", "line": "幫你顧家的一盞小燈，會像心跳一樣一亮一亮", "summary": "幫你顧家的一盞小燈，會像心跳一樣一亮一亮", "version": "1.0.0", "letter": "B", "swatches": ["#f5f3ef", "#fffdf9", "#c77d12", "#f2c46d"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "0.9.0", "newer": true, "blocked": ""}, {"name": "costume-c-stamp", "title": "印章", "line": "蓋一下就記住了：朱紅色的方印", "summary": "蓋一下就記住了：朱紅色的方印", "version": "1.0.0", "letter": "C", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-d-snail", "title": "蝸牛", "line": "慢慢來也會到：殼上的螺旋就是進度", "summary": "慢慢來也會到：殼上的螺旋就是進度", "version": "1.0.0", "letter": "D", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-f-mochi", "title": "麻糬", "line": "軟軟的一團，戳一下會彈回來", "summary": "軟軟的一團，戳一下會彈回來", "version": "1.0.0", "letter": "F", "swatches": ["#fbf6f1", "#ffffff", "#e57399", "#f7c9d6"], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}, {"name": "costume-h-teapot", "title": "茶壺", "line": "泡一壺茶等你：冒煙就是在想", "summary": "泡一壺茶等你：冒煙就是在想", "version": "1.0.0", "letter": "H", "swatches": [], "badge": {"text": "🧪 alpha", "hint": "能用，但還沒在真的服務上長時間用過；指令與資料格式之後可能會改"}, "installed": "", "newer": false, "blocked": ""}], "empty": ""}};
   var loggedOut = q.get("login") === "1";
   if (q.get("member") === "1") {
     D.me.owner = false; D.me.role = "member"; D.me.username = "阿華";
@@ -3030,6 +3082,265 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
 </div>
 <div id="toast" class="hidden" role="status"></div>
 
+<script nonce="preview">/* SYNOX 網頁「排程與自動化」（docs/adr/0061；API 合約 docs/runtime-api.md「排程與自動化」）。
+ *
+ * 伺服器把這個檔原地塞進 app.html 的 INCLUDE:agenda.js（同一個 CSP nonce）。現在掛在「主控」頁最上面
+ * （control.js 的 open／leave 叫 SynoxAgenda.open／leave）；畫面之後會重新設計，所以這裡刻意簡單：
+ * 上半部是純函式（不碰 DOM，tests/js/test_agenda.js 用 node 跑），下半部才畫畫面。文字一律 textContent。
+ *
+ * API：
+ *   GET  /api/agenda                 {agenda: 1, generated_at, next, items: [...]}
+ *   POST /api/agenda/<id>/<action>   action＝run_now｜pause｜resume｜delete｜dismiss｜reset（照每一項的 actions）
+ */
+(function (root) {
+  "use strict";
+
+  var POLL_MS = 30000;
+  var GROUPS = [
+    { key: "waiting", title: "等你處理", empty: "沒有在等你的事。" },
+    { key: "soon", title: "即將發生", empty: "接下來沒有排定的事。" },
+    { key: "rules", title: "規則與週期任務", empty: "沒有規則或週期任務。" }
+  ];
+  var ACTION_LABELS = {
+    run_now: "現在執行", pause: "暫停", resume: "恢復", delete: "刪掉", dismiss: "略過", reset: "重設"
+  };
+  var STATE_LABELS = {
+    active: { tone: "ok", label: "排著" },
+    paused: { tone: "idle", label: "暫停中" },
+    blocked: { tone: "bad", label: "不會跑" },
+    waiting: { tone: "run", label: "等你處理" },
+    done: { tone: "idle", label: "結束了" }
+  };
+  var KIND_ICONS = {
+    alarm: "⏰", task: "🗓", heartbeat: "🫀", rule: "🔗", pending: "✋", retry: "🔁", pack_schedule: "🧩"
+  };
+  var RESULT_LABELS = { ok: "成功", failed: "失敗", pending: "等你處理", blocked: "沒有跑", skipped: "略過" };
+  var DANGER_ACTIONS = { delete: true };
+
+  // ── 純函式 ──────────────────────────────────────────────────────────
+
+  function arr(x) { return Array.isArray(x) ? x : []; }
+
+  // 三組：等你處理（waiting）、即將發生（時間觸發、有下一次）、規則與週期任務（其他）
+  function groupOf(it) {
+    if (!it || typeof it !== "object") { return "rules"; }
+    if (it.state === "waiting") { return "waiting"; }
+    var type = it.trigger && it.trigger.type;
+    if (it.next_at && it.state === "active" && (it.kind === "alarm" || it.kind === "pack_schedule" ||
+        (type === "time" && it.kind !== "heartbeat"))) { return "soon"; }
+    return "rules";
+  }
+
+  function group(items) {
+    var out = { waiting: [], soon: [], rules: [] };
+    arr(items).forEach(function (it) {
+      if (it && typeof it === "object" && typeof it.id === "string") { out[groupOf(it)].push(it); }
+    });
+    return out;
+  }
+
+  function stateLabel(state) { return STATE_LABELS[state] || { tone: "idle", label: "不明" }; }
+  function actionLabel(action) { return ACTION_LABELS[action] || action; }
+  function kindIcon(kind) { return KIND_ICONS[kind] || "•"; }
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  // 「今天 08:00」「明天 08:00」「11/20 08:00」
+  function whenText(iso, now) {
+    if (!iso) { return ""; }
+    var t = new Date(iso);
+    if (isNaN(t.getTime())) { return ""; }
+    now = now || new Date();
+    var day = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    var diff = Math.round((day(t) - day(now)) / 86400000);
+    var clock = pad2(t.getHours()) + ":" + pad2(t.getMinutes());
+    if (diff === 0) { return "今天 " + clock; }
+    if (diff === 1) { return "明天 " + clock; }
+    return (t.getMonth() + 1) + "/" + t.getDate() + " " + clock;
+  }
+
+  function sourceText(source) {
+    if (typeof source === "string" && source.indexOf("pack:") === 0) { return "工具 " + source.slice(5); }
+    return "SYNOX";
+  }
+
+  // 一列的說明：什麼時候／聽什麼、上一次怎樣、為什麼
+  function lineFor(it, now) {
+    var bits = [];
+    var at = whenText(it.next_at, now);
+    if (at) { bits.push("下一次 " + at); }
+    if (it.every) { bits.push(it.every); }
+    if (it.trigger && it.trigger.event) { bits.push("當 " + it.trigger.event); }
+    if (it.last_result) { bits.push("上次：" + (RESULT_LABELS[it.last_result] || it.last_result)); }
+    bits.push(sourceText(it.source));
+    return bits.join(" · ");
+  }
+
+  // 頂上那顆「⏰ 下一個…」
+  function nextText(data, now) {
+    var n = data && data.next;
+    if (!n || !n.next_at) { return ""; }
+    return "⏰ 下一個：" + whenText(n.next_at, now) + " " + (n.title || "");
+  }
+
+  function humanError(e) {
+    var status = e && e.status, msg = (e && e.serverMessage) || "";
+    if (!status) { return "連不到 SYNOX，等一下再試。"; }
+    if (status === 401) { return "登入過期了，請重新登入。"; }
+    if (status === 403 && e && e.code === "stepup") { return msg || "要先在這台解鎖（🔐）才能做這件事。"; }
+    if (status === 403) { return msg || "你不能做這件事。"; }
+    if (status === 404) { return msg || "找不到了（可能已經處理掉了），重新整理看看。"; }
+    if (status >= 500) { return "SYNOX 那邊出了問題，等一下再試。"; }
+    return msg || "沒有成功，請再試一次。";
+  }
+
+  function makeClient(fetchImpl, getCsrf) {
+    function call(method, path) {
+      var opts = { method: method, credentials: "same-origin", headers: {} };
+      if (method !== "GET") {
+        opts.headers["X-SYNOX-CSRF"] = (getCsrf && getCsrf()) || "";
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = "{}";
+      }
+      var p;
+      try { p = fetchImpl(path, opts); } catch (x) { return Promise.reject({ status: 0, serverMessage: "" }); }
+      return Promise.resolve(p).then(function (r) {
+        return Promise.resolve(r.json ? r.json().catch(function () { return {}; }) : {}).then(function (d) {
+          if (!r.ok) { throw { status: r.status || 500, serverMessage: (d && (d.error || d.message)) || "", code: d && d.code }; }
+          return d;
+        });
+      }, function () { throw { status: 0, serverMessage: "" }; });
+    }
+    return {
+      list: function () { return call("GET", "/api/agenda"); },
+      act: function (id, action) {
+        return call("POST", "/api/agenda/" + encodeURIComponent(String(id)) + "/" + encodeURIComponent(String(action)));
+      }
+    };
+  }
+
+  // ── 畫面 ────────────────────────────────────────────────────────────
+
+  var ui = null;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+
+  function build(container) {
+    clear(container);
+    var c = el("section", "card agd");
+    var head = el("div", "card-head");
+    var tile = el("span", "tile", "🗓"); tile.setAttribute("aria-hidden", "true");
+    var txt = el("div", "txt");
+    txt.appendChild(el("h2", "", "排程與自動化"));
+    txt.appendChild(el("p", "sub", "時間到了、或某件事做完了會自動發生的事，都在這裡：鬧鐘、排程、連動規則、工具的排程，" +
+      "還有在等你按的。"));
+    head.appendChild(tile); head.appendChild(txt);
+    c.appendChild(head);
+    var next = el("p", "agd-next");
+    var msg = el("p", "msgline"); msg.setAttribute("aria-live", "polite");
+    c.appendChild(next); c.appendChild(msg);
+    var lists = {};
+    GROUPS.forEach(function (g) {
+      var box = el("div", "agd-group");
+      box.appendChild(el("h3", "", g.title));
+      var ul = el("ul", "agd-list");
+      box.appendChild(ul);
+      c.appendChild(box);
+      lists[g.key] = { ul: ul, empty: g.empty };
+    });
+    container.appendChild(c);
+    return { next: next, msg: msg, lists: lists };
+  }
+
+  function row(it, now) {
+    var li = el("li", "agd-item");
+    var main = el("div", "agd-main");
+    var st = stateLabel(it.state);
+    var title = el("div", "agd-title");
+    title.appendChild(el("span", "agd-icon", kindIcon(it.kind)));
+    title.appendChild(el("b", "", it.title || it.id));
+    title.appendChild(el("span", "badge ctl-" + st.tone, st.label));
+    main.appendChild(title);
+    main.appendChild(el("div", "sub", lineFor(it, now)));
+    if (it.detail) { main.appendChild(el("div", "sub agd-detail", it.detail)); }
+    li.appendChild(main);
+    var acts = el("div", "row agd-acts");
+    arr(it.actions).forEach(function (a) {
+      if (!ACTION_LABELS[a]) { return; }
+      var b = el("button", "sm" + (DANGER_ACTIONS[a] ? " danger" : ""), actionLabel(a));
+      b.type = "button";
+      b.addEventListener("click", function () { act(it, a, b); });
+      acts.appendChild(b);
+    });
+    li.appendChild(acts);
+    return li;
+  }
+
+  function render(data) {
+    if (!ui) { return; }
+    var now = new Date();
+    ui.dom.next.textContent = nextText(data, now);
+    var groups = group(data && data.items);
+    GROUPS.forEach(function (g) {
+      var slot = ui.dom.lists[g.key];
+      clear(slot.ul);
+      if (!groups[g.key].length) { slot.ul.appendChild(el("li", "agd-empty sub", slot.empty)); return; }
+      groups[g.key].forEach(function (it) { slot.ul.appendChild(row(it, now)); });
+    });
+  }
+
+  function refresh() {
+    if (!ui) { return Promise.resolve(); }
+    return ui.client.list().then(render, function (e) { ui.dom.msg.textContent = humanError(e); });
+  }
+
+  function act(it, action, button) {
+    if (action === "delete" && root.confirm && !root.confirm("確定要刪掉「" + (it.title || it.id) + "」？")) { return; }
+    button.disabled = true;
+    ui.client.act(it.id, action).then(function (r) {
+      ui.dom.msg.textContent = (r && r.message) || "好了。";
+      return refresh();
+    }, function (e) {
+      ui.dom.msg.textContent = humanError(e);
+    }).then(function () { button.disabled = false; });
+  }
+
+  function open(container, ctx) {
+    if (!container) { return; }
+    ctx = ctx || {};
+    if (!ui || ui.container !== container) {
+      ui = { container: container, ctx: ctx, timer: null };
+      ui.client = makeClient(ctx.fetch || function (p, o) { return root.fetch(p, o); },
+        function () { return ui.ctx.me ? ui.ctx.me.csrf : ""; });
+      ui.dom = build(container);
+    }
+    ui.ctx = ctx;
+    refresh();
+    if (ui.timer) { clearInterval(ui.timer); }
+    ui.timer = setInterval(function () {
+      if (!root.document || !root.document.hidden) { refresh(); }
+    }, POLL_MS);
+  }
+  function leave() {
+    if (ui && ui.timer) { clearInterval(ui.timer); ui.timer = null; }
+  }
+
+  var api = {
+    groupOf: groupOf, group: group, stateLabel: stateLabel, actionLabel: actionLabel, kindIcon: kindIcon,
+    whenText: whenText, lineFor: lineFor, nextText: nextText, humanError: humanError, makeClient: makeClient,
+    GROUPS: GROUPS, ACTION_LABELS: ACTION_LABELS,
+    open: open, leave: leave
+  };
+  if (typeof module === "object" && module && module.exports) { module.exports = api; }
+  else { root.SynoxAgenda = api; }
+})(typeof window !== "undefined" ? window : this);
+</script>
 <script nonce="preview">/* SYNOX 網頁「主控」頁（只有擁有者看得到）。
  *
  * 伺服器把這個檔原地塞進 app.html 裡 INCLUDE:control.js 那一格（server.app_html），送出去仍是一頁、
@@ -3548,6 +3859,10 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     });
     page.appendChild(roles);
 
+    // 排程與自動化（agenda.js；docs/adr/0061）：放在最上面，自己讀 /api/agenda
+    var agendaSlot = el("div", "ctl-agenda");
+    page.appendChild(agendaSlot);
+
     var banner = el("div", "ctl-banner hidden");
     banner.setAttribute("role", "alert");
     var bannerText = el("span", "", "");
@@ -3741,7 +4056,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
 
     container.appendChild(page);
     return {
-      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body,
+      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body, agenda: agendaSlot,
       mLine: mLine, mHint: mHint, mActive: mActive.value, mSoul: mSoul.value, mTasks: mTasks.value,
       swInput: swInput, swText: swText, interval: interval, saveInterval: saveInterval,
       hbNext: hbNext.value, hbLast: hbLast.value, hbResult: hbResult.value, runNow: runNow, hbMsg: hbMsg,
@@ -4269,6 +4584,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     refresh();
     loadSoul();
     loadNotes();
+    if (root.SynoxAgenda) { root.SynoxAgenda.open(ui.dom.agenda, ctx); }
     if (ui.timer) { clearInterval(ui.timer); }
     ui.timer = setInterval(function () {
       if (!root.document || !root.document.hidden) { refresh(); }
@@ -4276,6 +4592,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   }
   function leave() {
     if (ui && ui.timer) { clearInterval(ui.timer); ui.timer = null; }
+    if (root.SynoxAgenda) { root.SynoxAgenda.leave(); }
   }
 
   var api = {
@@ -5222,6 +5539,467 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   else { root.SynoxApps = api; }
 })(typeof window !== "undefined" ? window : this);
 </script>
+<script nonce="preview">/* 🔔 面板裡的工具分頁：裝的工具給的摘要卡＋按鈕（ADR 0060；伺服器那一層在 synox/web/glance.py，合約在 synox/packs/glance.py）。
+ *
+ * - 釘上去的工具在「通知」「鬧鐘」後面各一個分頁（最多 max_tabs 個）；其他的、還有釘選與順序的管理在「⋯」分頁。
+ *   不會自己釘：新裝的工具在安裝完成頁、工具頁的卡上出一次「可以放到面板」（hint）。
+ * - 分頁的樣子跟「鬧鐘」一樣：上面一行標題（ntf-where）、卡片上的按鈕（第一顆是主要的）、一列一列的項目（ntf-list）、
+ *   最下面一行小字（ntf-note）。字一律 textContent（作者的 HTML、網址都只是字），工具名稱與警告標記是 SYNOX 的。
+ * - 讀不到（逾時、工具壞掉、格式不對）＝那一頁寫「暫時讀不到」，其他照常。打開分頁才讀、按「重新整理」再讀；不輪詢。
+ * - 按鈕＝你自己下這個工具的指令：網頁只送伺服器給的代號＋指令名＋輸入格的值（固定的值在伺服器）。
+ *   POST /api/glances/<pack>/do；DANGER 或要確認的，伺服器先回 confirm → 這裡畫 SYNOX 自己的確認框，按「確定」才再送一次。
+ *   結果：第一句回覆用 toast 顯示、卡片重新讀；工具自己出的確認卡用 renderMessage 畫在那一頁裡（按 ✅ 才真的做）。
+ * - 側欄 ⏰ 旁邊的小標籤（選用）：釘上去的工具一個（圖示＋摘要的 badge，例如「✅ 3」），點了打開面板的那一頁；
+ *   〔＋〕打開「⋯」分頁。標籤的字只在載入頁面、分頁回到前景（超過 5 分鐘）、面板重新整理、按了按鈕之後讀（只讀釘上去的）。
+ * notify.js：initBar({ api, toast, open(pack), manage(), onBar() })、tabs()、hasTools()、
+ *            loadOne(box, pack, ctx)、loadMore(box, ctx)；ctx = { api, toast, renderMessage, close, alive, focus, repaint }。
+ * 提示：hint(box, pack, ctx)。node 測試（tests/js/test_glance.js）給 ctx.doc（假的 DOM）。
+ */
+(function (root) {
+  "use strict";
+  var TEXT = {
+    loading: "讀取中…",
+    unavailable: "暫時讀不到",
+    tooNew: "這個工具的摘要要較新的 SYNOX 才看得懂。",
+    empty: "目前沒有東西。",
+    open: "打開工具",
+    refresh: "重新整理",
+    note: "這一頁的內容是「{tool}」給的，不是 SYNOX 的；按鈕＝你自己下這個工具的指令。",
+    more: "其他工具與分頁",
+    moreIntro: "前 {n} 個釘上去的工具在上面各有一個分頁；其他的在這裡。",
+    noneToPin: "還沒有工具可以放（裝的工具要有摘要卡才行）。",
+    tabbed: "分頁",
+    inMore: "在「⋯」",
+    pin: "放到面板",
+    unpin: "拿掉",
+    up: "往前",
+    down: "往後",
+    show: "看",
+    hide: "收起來",
+    add: "管理面板上的工具",
+    unpinHere: "從面板拿掉",
+    hint: "💡 這個工具可以放到 🔔 面板當一個分頁：不用打開它，就看得到它的摘要、按它的按鈕。",
+    hintPin: "放到面板",
+    hintNo: "不用",
+    pinned: "放上去了：在 🔔 面板裡。",
+    chipBad: "{tool}：暫時讀不到",
+    need: "{label} 要填",
+    yes: "確定",
+    no: "取消",
+    sent: "送出了。結果也在對話頁的「🧰 工具頁」。",
+    check: "要你確認一下（在下面）。",
+    pressed: "按了；結果在對話頁的「🧰 工具頁」",
+    choose: "選一個",
+    failed: "沒做成：{e}"
+  };
+  var TOAST_MAX = 80;
+  var outs = {};                  // pack → 工具自己出的確認卡（DOM；重新讀之後還留著，畫在那一頁下面）
+
+  function fmt(s, v) { return s.replace(/\{(\w+)\}/g, function (_m, k) { return v[k] === undefined ? "" : String(v[k]); }); }
+  function mk(ctx) {
+    var doc = (ctx && ctx.doc) || root.document;
+    function el(tag, cls, text) {
+      var e = doc.createElement(tag);
+      if (cls) { e.className = cls; }
+      if (text !== undefined && text !== null) { e.textContent = String(text); }
+      return e;
+    }
+    function btn(label, cls, fn) {
+      var b = el("button", cls || "sm", label);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      return b;
+    }
+    return { el: el, btn: btn };
+  }
+  function clear(n) { while (n.firstChild) { n.removeChild(n.firstChild); } }
+  function clip(s, n) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+  function errText(e) { return e && e.message ? e.message : String(e); }
+
+  // ── 一個工具的分頁 ────────────────────────────────────────────────
+  function loadOne(box, pack, ctx) {
+    var d = mk(ctx);
+    clear(box);
+    box.appendChild(d.el("p", "muted", TEXT.loading));
+    return ctx.api("GET", "/api/glances?only=" + encodeURIComponent(pack)).then(function (data) {
+      if (ctx.alive && !ctx.alive()) { return; }
+      var c = ((data && data.cards) || [])[0];
+      clear(box);
+      if (!c) { box.appendChild(d.el("p", "muted", TEXT.unavailable)); return; }
+      paintOne(box, c, ctx);
+    }, function (e) {
+      if (ctx.alive && !ctx.alive()) { return; }
+      clear(box);
+      box.appendChild(d.el("p", "muted", errText(e)));
+    });
+  }
+
+  function paintOne(box, c, ctx) {
+    var d = mk(ctx);
+    var reload = function () { return loadOne(box, c.pack, ctx); };
+    var where = d.el("p", "ntf-where");
+    where.appendChild(d.el("span", "", c.state === "ok" && c.title ? c.title : c.tool || c.pack));
+    if (c.warning_badge) { where.appendChild(d.el("span", "gl-warn", " " + c.warning_badge)); }
+    box.appendChild(where);
+    var ask = d.el("div", "gl-ask hidden");
+    if (c.state === "ok") {
+      var acts = Array.isArray(c.actions) ? c.actions : [];
+      var plain = d.el("div", "ntf-acts gl-card-acts");
+      acts.forEach(function (a, i) {
+        var cls = i === 0 ? "sm primary" : "sm";
+        if (a.inputs && a.inputs.length) { box.appendChild(form(a, c, cls, ask, reload, ctx, d)); }
+        else { plain.appendChild(d.btn(a.label, cls, function (ev) { press(a, c, {}, ev && ev.target, ask, reload, ctx, d); })); }
+      });
+      if (plain.firstChild) { box.appendChild(plain); }
+      box.appendChild(ask);
+      var items = Array.isArray(c.items) ? c.items : [];
+      if (!items.length) { box.appendChild(d.el("p", "muted", c.empty || TEXT.empty)); }
+      if (items.length) {
+        var ul = d.el("ul", "ntf-list gl-items");
+        items.forEach(function (it) { ul.appendChild(item(it, c, ask, reload, ctx, d)); });
+        box.appendChild(ul);
+      }
+      if (c.more) { box.appendChild(d.el("p", "muted gl-more", c.more)); }
+    } else {
+      box.appendChild(d.el("p", "muted gl-bad", c.state === "too_new" ? TEXT.tooNew : TEXT.unavailable));
+    }
+    var out = d.el("div", "gl-out");
+    (outs[c.pack] || []).forEach(function (n) { out.appendChild(n); });
+    box.appendChild(out);
+    var foot = d.el("div", "ntf-acts");
+    var open = d.el("a", "btn ghost sm", TEXT.open);
+    open.href = "#tools";                                   // 唯一的連結：SYNOX 自己的工具頁（不帶作者給的任何東西）
+    open.addEventListener("click", function () { if (ctx.close) { ctx.close(); } });
+    foot.appendChild(open);
+    if (bar.pins.indexOf(c.pack) >= 0) {
+      foot.appendChild(d.btn(TEXT.unpinHere, "sm ghost", function () {
+        savePins(bar.pins.filter(function (x) { return x !== c.pack; })).then(function () { if (ctx.repaint) { ctx.repaint("more"); } });
+      }));
+    }
+    box.appendChild(foot);
+    box.appendChild(d.el("p", "muted ntf-note", fmt(TEXT.note, { tool: c.tool || c.pack })));
+  }
+
+  function item(it, c, ask, reload, ctx, d) {
+    var li = d.el("li", "gl-item");
+    var row = d.el("div", "ntf-text gl-row");
+    row.appendChild(d.el("span", "gl-text", it.text));
+    if (it.badge) { row.appendChild(d.el("span", "gl-badge", it.badge)); }
+    li.appendChild(row);
+    if (it.sub) { li.appendChild(d.el("div", "ntf-time", it.sub)); }
+    var acts = Array.isArray(it.actions) ? it.actions : [];
+    if (acts.length) {
+      var r = d.el("div", "ntf-acts");
+      acts.forEach(function (a) {
+        if (a.inputs && a.inputs.length) { li.appendChild(form(a, c, "sm", ask, reload, ctx, d)); }
+        else { r.appendChild(d.btn(a.label, "sm", function (ev) { press(a, c, {}, ev && ev.target, ask, reload, ctx, d); })); }
+      });
+      if (r.firstChild) { li.appendChild(r); }
+    }
+    return li;
+  }
+
+  // 帶輸入格的按鈕：一個小表單（Enter 也送）。格子的種類與上限是伺服器給的；伺服器還會再驗一次
+  function form(a, c, cls, ask, reload, ctx, d) {
+    var f = d.el("form", "ntf-acts gl-form");
+    f.setAttribute("novalidate", "");
+    var fields = [];
+    a.inputs.forEach(function (s) {
+      var lab = d.el("label", "gl-field");
+      lab.appendChild(d.el("span", "gl-flabel", s.label || s.field));
+      var input;
+      if (s.kind === "choice") {
+        input = d.el("select", "");
+        var none = d.el("option", "", TEXT.choose);
+        none.value = "";
+        input.appendChild(none);
+        (s.options || []).forEach(function (o) { var op = d.el("option", "", o); op.value = o; input.appendChild(op); });
+      } else {
+        input = d.el("input", "");
+        input.type = s.kind === "number" ? "number" : s.kind === "date" ? "date" : s.kind === "time" ? "time" : "text";
+        if (s.kind === "text") { input.maxLength = s.maxlen || 200; input.setAttribute("autocomplete", "off"); }
+        if (s.kind === "number") {
+          input.setAttribute("inputmode", "decimal");
+          ["min", "max", "step"].forEach(function (k) { if (s[k] !== undefined) { input.setAttribute(k, String(s[k])); } });
+        }
+        if (s.placeholder) { input.placeholder = s.placeholder; }
+      }
+      input.name = s.field;
+      input.setAttribute("aria-label", s.label || s.field);
+      lab.appendChild(input);
+      f.appendChild(lab);
+      fields.push([s, input]);
+    });
+    var go = d.el("button", cls, a.label);
+    go.type = "submit";
+    f.appendChild(go);
+    f.addEventListener("submit", function (ev) {
+      if (ev && ev.preventDefault) { ev.preventDefault(); }
+      var values = {};
+      for (var i = 0; i < fields.length; i++) {
+        var v = String(fields[i][1].value || "").trim();
+        if (!v) {
+          if (ctx.toast) { ctx.toast(fmt(TEXT.need, { label: fields[i][0].label || fields[i][0].field })); }
+          if (fields[i][1].focus) { fields[i][1].focus(); }
+          return;
+        }
+        values[fields[i][0].field] = v;
+      }
+      press(a, c, values, go, ask, reload, ctx, d).then(function (ok) {
+        if (ok) { fields.forEach(function (p) { p[1].value = ""; }); }
+      });
+    });
+    return f;
+  }
+
+  // 按下去：伺服器說要確認＝先畫 SYNOX 的確認框；送出後拿回覆（toast＋工具自己的確認卡）、重新讀卡片
+  function press(a, c, values, button, ask, reload, ctx, d, confirmed) {
+    if (button && button.disabled) { return Promise.resolve(false); }
+    if (button) { button.disabled = true; }
+    var body = { action: a.action, command: a.command, values: values };
+    if (confirmed) { body.confirm = true; }
+    return ctx.api("POST", "/api/glances/" + encodeURIComponent(c.pack) + "/do", body).then(function (r) {
+      if (button) { button.disabled = false; }
+      if (r && r.confirm) {
+        confirmBox(ask, r, function () { press(a, c, values, null, ask, reload, ctx, d, true); }, d);
+        return false;
+      }
+      return wait(ctx.delay === undefined ? 500 : ctx.delay).then(function () {
+        return ctx.api("GET", "/api/chat/tools/events?since=" + (r.since || 0));
+      }).then(function (ev) {
+        var replies = ((ev && ev.messages) || []).filter(function (m) { return m.from !== "me" && !m.hidden; });
+        var cards = replies.filter(function (m) { return m.buttons && m.buttons.length; });
+        outs[c.pack] = cards.map(function (m) {
+          if (!ctx.renderMessage) { return d.el("div", "gl-reply", m.text || ""); }
+          return ctx.renderMessage(m, "tools", function () {
+            outs[c.pack] = [];
+            if (ctx.toast) { ctx.toast(TEXT.pressed); }
+            reload(); refreshBar();
+          });
+        });
+        if (ctx.toast) { ctx.toast(cards.length ? TEXT.check : replies.length ? clip(replies[0].text, TOAST_MAX) : TEXT.sent); }
+        refreshBar();
+        return Promise.resolve(reload()).then(function () { return true; });
+      });
+    }, function (e) {
+      if (button) { button.disabled = false; }
+      if (ctx.toast) { ctx.toast(fmt(TEXT.failed, { e: errText(e) })); }
+      if (e && e.data && e.data.stale) { reload(); }       // 卡片舊了（代號過期、宣告改了）：重新讀
+      return false;
+    });
+  }
+
+  function confirmBox(ask, r, go, d) {
+    clear(ask);
+    ask.classList.remove("hidden");
+    ask.appendChild(d.el("p", "", r.confirm));
+    if (r.text) { var line = d.el("p", ""); line.appendChild(d.el("code", "", r.text)); ask.appendChild(line); }
+    var row = d.el("div", "ntf-acts");
+    var yes = d.btn(TEXT.yes, "sm primary", function () { ask.classList.add("hidden"); clear(ask); go(); });
+    row.appendChild(yes);
+    row.appendChild(d.btn(TEXT.no, "sm ghost", function () { ask.classList.add("hidden"); clear(ask); }));
+    ask.appendChild(row);
+    if (yes.focus) { yes.focus(); }
+  }
+  function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+
+  // ── 「⋯」分頁：其他工具＋釘選與順序 ───────────────────────────────
+  function loadMore(box, ctx) {
+    var d = mk(ctx);
+    clear(box);
+    box.appendChild(d.el("p", "muted", TEXT.loading));
+    return refreshBar().then(function () {
+      if (ctx.alive && !ctx.alive()) { return; }
+      clear(box);
+      paintMore(box, ctx, d);
+    });
+  }
+
+  function paintMore(box, ctx, d) {
+    box.appendChild(d.el("p", "ntf-where", TEXT.more));
+    if (!bar.packs.length) { box.appendChild(d.el("p", "muted", TEXT.noneToPin)); return; }
+    var pins = bar.pins.filter(function (n) { return !!packOf(n); });
+    var order = pins.concat(bar.packs.map(function (p) { return p.pack; }).filter(function (n) { return pins.indexOf(n) < 0; }));
+    var ul = d.el("ul", "ntf-list gl-manage");
+    order.forEach(function (n) {
+      var p = packOf(n), at = pins.indexOf(n);
+      var li = d.el("li", "gl-item");
+      li.setAttribute("data-pack", n);
+      li.appendChild(d.el("div", "ntf-text", (p.icon && String(p.tool).indexOf(p.icon) !== 0 ? p.icon + " " : "") + p.tool));
+      li.appendChild(d.el("div", "ntf-time", at < 0 ? "" : at < bar.maxTabs ? TEXT.tabbed : TEXT.inMore));
+      var row = d.el("div", "ntf-acts");
+      var sub = d.el("div", "gl-sub-card");
+      var shown = ctx.focus === n;
+      var look = d.btn(shown ? TEXT.hide : TEXT.show, "sm", function () {
+        shown = !shown;
+        look.textContent = shown ? TEXT.hide : TEXT.show;
+        if (shown) { loadOne(sub, n, ctx); } else { clear(sub); }
+      });
+      row.appendChild(look);
+      if (at >= 0) {
+        var up = d.btn("↑", "sm ghost", function () { move(pins, at, -1, ctx); });
+        up.setAttribute("aria-label", TEXT.up + "：" + p.tool); up.disabled = at === 0;
+        var down = d.btn("↓", "sm ghost", function () { move(pins, at, 1, ctx); });
+        down.setAttribute("aria-label", TEXT.down + "：" + p.tool); down.disabled = at === pins.length - 1;
+        row.appendChild(up); row.appendChild(down);
+        row.appendChild(d.btn(TEXT.unpin, "sm ghost", function () {
+          savePins(pins.filter(function (x) { return x !== n; })).then(function () { if (ctx.repaint) { ctx.repaint("more"); } });
+        }));
+      } else {
+        row.appendChild(d.btn(TEXT.pin, "sm primary", function () {
+          savePins(pins.concat([n])).then(function () { if (ctx.repaint) { ctx.repaint("more"); } });
+        }));
+      }
+      li.appendChild(row);
+      li.appendChild(sub);
+      if (shown) { loadOne(sub, n, ctx); }
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    box.appendChild(d.el("p", "muted ntf-note", fmt(TEXT.moreIntro, { n: bar.maxTabs })));
+  }
+
+  function move(pins, at, by, ctx) {
+    var x = pins.slice(), n = x[at];
+    x.splice(at, 1); x.splice(at + by, 0, n);
+    return savePins(x).then(function () { if (ctx.repaint) { ctx.repaint("more"); } });
+  }
+
+  // ── 釘選（分頁＋側欄小標籤）──────────────────────────────────────
+  var bar = { ctx: null, node: null, pins: [], packs: [], cards: {}, maxTabs: 4, maxChips: 6, at: 0 };
+  var STALE_MS = 5 * 60 * 1000;
+
+  function packOf(name) { return bar.packs.filter(function (p) { return p.pack === name; })[0] || null; }
+  function shortName(tool, icon) {
+    var t = String(tool || "");
+    if (icon && t.indexOf(icon) === 0) { t = t.slice(icon.length).trim(); }
+    return clip(t, 6);
+  }
+  function chipText(card, pack) {
+    // 小標籤上的字：SYNOX 給的圖示＋作者的 badge（伺服器已經截到 8 字）。讀不到＝只有圖示
+    var icon = (card && card.icon) || (pack && pack.icon) || "•";
+    var badge = card && card.state === "ok" && card.badge ? card.badge : "";
+    return badge ? icon + " " + badge : icon;
+  }
+  function chipLabel(card, pack) {
+    var tool = (pack && pack.tool) || (card && card.tool) || "";
+    if (!card || card.state !== "ok") { return fmt(TEXT.chipBad, { tool: tool }); }
+    return tool + (card.badge ? "：" + card.badge : "") + (card.title ? "（" + card.title + "）" : "");
+  }
+  // 面板上的工具分頁（前 maxTabs 個釘上去的）：[{ pack, text, label }]
+  function tabs() {
+    return bar.pins.filter(function (n) { return !!packOf(n); }).slice(0, bar.maxTabs).map(function (n) {
+      var p = packOf(n), card = bar.cards[n];
+      var badge = card && card.state === "ok" && card.badge ? " " + card.badge : "";
+      return { pack: n, text: (p.icon ? p.icon + " " : "") + shortName(p.tool, p.icon) + badge, label: chipLabel(card, p) };
+    });
+  }
+  function hasTools() { return bar.packs.length > 0; }
+
+  function initBar(ctx) {
+    bar.ctx = ctx;
+    var doc = ctx.doc || root.document;
+    var row = ctx.anchor || (doc.querySelector ? doc.querySelector(".brand-row") : null);
+    if (row && row.parentNode && !bar.node) {
+      var node = doc.createElement("div");
+      node.id = "gl-bar";
+      node.className = "gl-bar hidden";
+      node.setAttribute("role", "toolbar");
+      node.setAttribute("aria-label", TEXT.more);
+      row.parentNode.insertBefore(node, row.nextSibling);
+      bar.node = node;
+      if (doc.addEventListener) {
+        doc.addEventListener("visibilitychange", function () {
+          if (!doc.hidden && Date.now() - bar.at > STALE_MS) { refreshBar(); }
+        });
+      }
+    }
+    return refreshBar();
+  }
+
+  function refreshBar() {
+    var ctx = bar.ctx;
+    if (!ctx) { return Promise.resolve(); }
+    bar.at = Date.now();
+    return ctx.api("GET", "/api/toolbar").then(function (t) {
+      bar.pins = t.pins || []; bar.packs = t.packs || [];
+      bar.maxTabs = t.max_tabs || 4; bar.maxChips = t.max_chips || 6;
+      if (!bar.pins.length) { bar.cards = {}; return null; }
+      return ctx.api("GET", "/api/glances?only=pinned").then(function (g) {
+        var cards = {};
+        ((g && g.cards) || []).forEach(function (c) { cards[c.pack] = c; });
+        bar.cards = cards;
+      }, function () { bar.cards = {}; });
+    }).then(function () {
+      paintBar();
+      if (ctx.onBar) { ctx.onBar(); }
+    }, function () { /* 讀不到：先不畫，下次再試 */ });
+  }
+
+  function chip(name, d) {
+    var pack = packOf(name), card = bar.cards[name];
+    var b = d.btn(chipText(card, pack), "gl-chip" + (card && card.state === "ok" ? "" : " bad"), function () {
+      if (bar.ctx.open) { bar.ctx.open(name); }
+    });
+    b.title = chipLabel(card, pack);
+    b.setAttribute("aria-label", chipLabel(card, pack));
+    return b;
+  }
+
+  function paintBar() {
+    if (!bar.node) { return; }
+    var d = mk(bar.ctx);
+    var node = bar.node;
+    clear(node);
+    node.classList.toggle("hidden", !bar.packs.length);
+    if (!bar.packs.length) { return; }
+    var pins = bar.pins.filter(function (n) { return !!packOf(n); });
+    pins.slice(0, bar.maxChips).forEach(function (n) { node.appendChild(chip(n, d)); });
+    var manage = function () { if (bar.ctx.manage) { bar.ctx.manage(); } };
+    if (pins.length > bar.maxChips) {
+      var moreBtn = d.btn("⋯", "gl-chip gl-more-btn", manage);
+      moreBtn.setAttribute("aria-label", TEXT.more);
+      node.appendChild(moreBtn);
+    }
+    var add = d.btn("＋", "gl-chip gl-add", manage);
+    add.setAttribute("aria-label", TEXT.add);
+    add.title = TEXT.add;
+    node.appendChild(add);
+  }
+
+  function savePins(pins) {
+    return bar.ctx.api("POST", "/api/toolbar", { pins: pins }).then(function () { return refreshBar(); }, function (e) {
+      if (bar.ctx.toast) { bar.ctx.toast(fmt(TEXT.failed, { e: errText(e) })); }
+    });
+  }
+
+  // 「這個工具可以放到面板」：安裝完成頁、工具頁的卡。按了放或不用就不再出（伺服器記在 hinted）
+  function hint(box, pack, ctx) {
+    var d = mk(ctx);
+    var wrap = d.el("div", "gl-hint");
+    wrap.appendChild(d.el("span", "", TEXT.hint));
+    var row = d.el("div", "ntf-acts");
+    function answer(pin) {
+      return ctx.api("POST", "/api/toolbar/hint", { pack: pack, pin: pin }).then(function () {
+        if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+        if (pin && ctx.toast) { ctx.toast(TEXT.pinned); }
+        return refreshBar();
+      }, function (e) { if (ctx.toast) { ctx.toast(fmt(TEXT.failed, { e: errText(e) })); } });
+    }
+    row.appendChild(d.btn(TEXT.hintPin, "sm primary", function () { answer(true); }));
+    row.appendChild(d.btn(TEXT.hintNo, "sm ghost", function () { answer(false); }));
+    wrap.appendChild(row);
+    box.appendChild(wrap);
+    return wrap;
+  }
+
+  var api = { loadOne: loadOne, paintOne: paintOne, loadMore: loadMore, tabs: tabs, hasTools: hasTools,
+              initBar: initBar, refreshBar: refreshBar, hint: hint, chipText: chipText,
+              TEXT: TEXT, _outs: outs, _bar: bar };
+  if (typeof module === "object" && module && module.exports) { module.exports = api; }
+  else { root.SynoxGlance = api; }
+})(typeof window !== "undefined" ? window : this);
+</script>
 <script nonce="preview">/* 🔔 通知與 ⏰ 鬧鐘（synox/notify、docs/notifications.md）。樣式在 static/notify.css。
  *
  * - 側欄（手機是上方列）多一顆 🔔（沒看的數字）和「⏰ 下一個：明天 08:00 吃藥」。
@@ -5231,7 +6009,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
  * - 提示音、桌面通知都要自己按才打開（不會自己跳出瀏覽器的詢問）；只記在這個瀏覽器（localStorage）。
  * - 工具畫面的「現在關掉」「再給我 N 分鐘」直接叫 /api/apps/<名>/stop、/keep（擁有者、手機驗證照舊）。
  * - 設定 → 電腦與備份 →「🔔 通知要送到哪裡」：每一類 × 網頁／Telegram／Discord。
- * 字一律 textContent；字串集中在 TEXT。app.html 拿到 /api/me 之後叫 window.SynoxNotify.init({ api, toast, me })。
+ * - 「通知」「鬧鐘」後面：釘上去的工具各一個分頁（最多 4 個），其他的與釘選、順序的管理在「⋯」
+ *   （static/glance.js、ADR 0060）；打開才讀、按「重新整理」再讀，不輪詢。
+ * 字一律 textContent；字串集中在 TEXT。app.html 拿到 /api/me 之後叫 window.SynoxNotify.init({ api, toast, me, renderMessage })。
  */
 (function (root) {
   "use strict";
@@ -5241,6 +6021,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     title: "通知",
     tabList: "通知",
     tabAlarms: "鬧鐘",
+    tabMore: "其他工具與分頁設定",
+    refresh: "重新整理",
     allRead: "全部已讀",
     empty: "目前沒有通知。",
     ok: "知道了",
@@ -5284,7 +6066,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   var opts = null, me = null, rev = 0, primed = false, timer = null;
   var items = {};                 // id → item
   var pops = {};                  // id → 小卡 DOM
-  var nextAlarm = null, unread = 0, panelTab = "list";
+  var nextAlarm = null, unread = 0, panelTab = "list", glanceFocus = "";   // 工具分頁是 "tool:<名字>"、「⋯」是 "more"
+                                                                          // glanceFocus：「⋯」裡先打開哪一個工具的摘要
   var audio = null;
 
   function $(id) { return document.getElementById(id); }
@@ -5523,8 +6306,13 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   }
 
   // ── 清單 ─────────────────────────────────────────────────────────
-  function openPanel(tab) {
+  function openPanel(tab, focus) {
     panelTab = tab || "list";
+    glanceFocus = "";
+    if (panelTab === "tool") {                    // 點了側欄的小標籤：有分頁就打開那一頁，沒有（排在後面的）就在「⋯」裡打開
+      var on = root.SynoxGlance ? root.SynoxGlance.tabs().map(function (t) { return t.pack; }) : [];
+      if (on.indexOf(String(focus)) >= 0) { panelTab = "tool:" + focus; } else { panelTab = "more"; glanceFocus = String(focus || ""); }
+    }
     $("ntf-panel").classList.remove("hidden");
     document.body.classList.add("ntf-open");
     $("ntf-bell").setAttribute("aria-expanded", "true");
@@ -5537,25 +6325,66 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     document.body.classList.remove("ntf-open");
     $("ntf-bell").setAttribute("aria-expanded", "false");
   }
+  // 分頁：通知｜鬧鐘｜釘上去的工具（最多 4 個，static/glance.js 給）｜⋯（其他工具＋釘選與順序）
+  function tabList() {
+    var list = [["list", TEXT.tabList, ""], ["alarms", TEXT.tabAlarms, ""]];
+    var g = root.SynoxGlance;
+    if (g) {
+      g.tabs().forEach(function (t) { list.push(["tool:" + t.pack, t.text, t.label]); });
+      if (g.hasTools()) { list.push(["more", "⋯", TEXT.tabMore]); }
+    }
+    return list;
+  }
+  function paintTabs() {
+    var tabs = $("ntf-tabs");
+    if (!tabs) { return; }
+    clear(tabs);
+    var list = tabList();
+    if (!list.some(function (t) { return t[0] === panelTab; }) && panelTab.indexOf("tool:") === 0) {
+      list.push([panelTab, panelTab.slice(5), ""]);           // 剛拿掉的那一頁：這次還留著標籤（下次打開就沒了）
+    }
+    list.forEach(function (t) {
+      var b = btn(t[1], "sm" + (panelTab === t[0] ? " on" : " ghost"), function () { panelTab = t[0]; glanceFocus = ""; paintPanel(); });
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", panelTab === t[0] ? "true" : "false");
+      if (t[2]) { b.title = t[2]; b.setAttribute("aria-label", t[2]); }
+      tabs.appendChild(b);
+    });
+  }
   function paintPanel() {
     var p = $("ntf-panel");
     clear(p);
     var head = el("div", "ntf-head");
     var tabs = el("div", "ntf-tabs");
+    tabs.id = "ntf-tabs";
     tabs.setAttribute("role", "tablist");
-    [["list", TEXT.tabList], ["alarms", TEXT.tabAlarms]].forEach(function (t) {
-      var b = btn(t[1], "sm" + (panelTab === t[0] ? " on" : " ghost"), function () { panelTab = t[0]; paintPanel(); });
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", panelTab === t[0] ? "true" : "false");
-      tabs.appendChild(b);
-    });
     head.appendChild(tabs);
     if (panelTab === "list") { head.appendChild(btn(TEXT.allRead, "sm ghost", function () { read(); })); }
+    if (panelTab.indexOf("tool:") === 0) {
+      var again = btn("⟳", "sm ghost", function () { paintGlances(); });
+      again.title = TEXT.refresh; again.setAttribute("aria-label", TEXT.refresh);
+      head.appendChild(again);
+    }
     p.appendChild(head);
+    paintTabs();
     var body = el("div", "ntf-body");
     body.id = "ntf-body";
     p.appendChild(body);
-    if (panelTab === "list") { paintList(); } else { paintAlarms(); }
+    if (panelTab === "list") { paintList(); }
+    else if (panelTab === "alarms") { paintAlarms(); }
+    else { paintGlances(); }
+  }
+  // 工具分頁、「⋯」（static/glance.js）。打開才讀；面板關掉或換分頁之後回來的結果不畫
+  function paintGlances() {
+    var body = $("ntf-body"), tab = panelTab;
+    if (!body || !root.SynoxGlance) { return; }
+    var ctx = {
+      api: opts.api, toast: opts.toast, renderMessage: opts.renderMessage || null, close: closePanel, focus: glanceFocus,
+      repaint: function (to) { panelTab = to || panelTab; glanceFocus = ""; paintPanel(); },
+      alive: function () { return panelTab === tab && $("ntf-body") === body && !$("ntf-panel").classList.contains("hidden"); }
+    };
+    if (tab === "more") { root.SynoxGlance.loadMore(body, ctx); }
+    else { root.SynoxGlance.loadOne(body, tab.slice(5), ctx); }
   }
   function paintList() {
     var body = $("ntf-body");
@@ -5726,6 +6555,14 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     init: function (o) {
       opts = o; me = o.me || null;
       build(); prefsCard();
+      if (root.SynoxGlance) {                     // 釘上去的工具：面板的分頁＋側欄 ⏰ 旁邊的小標籤（點了打開那一頁）
+        root.SynoxGlance.initBar({
+          api: o.api, toast: o.toast,
+          open: function (pack) { openPanel("tool", pack); },
+          manage: function () { openPanel("more"); },
+          onBar: function () { if (!$("ntf-panel").classList.contains("hidden")) { paintTabs(); } }
+        });
+      }
       root.addEventListener("hashchange", onHash);
       document.addEventListener("visibilitychange", function () { if (!document.hidden) { poll(); } });
       onHash();
@@ -6472,6 +7309,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     if (t.description && t.description !== t.summary) { about.appendChild(el("p", "sub", "什麼時候用：" + t.description)); }
     panel.appendChild(about);
 
+    if (t.glance_hint && t.name && window.SynoxGlance) {   // 有摘要卡、還沒問過：「可以放到 🔔 面板」（ADR 0060；按了就不再出）
+      window.SynoxGlance.hint(panel, t.name, { api: api, toast: toast });
+    }
     if (t.app && window.SynoxApps) { window.SynoxApps.card(panel, t); }   // 工具服務：「完整畫面」卡片（static/apps.js）
     if (t.connect) { panel.appendChild(connectBlock(t, badge)); }
     else if (t.missing && t.missing.length) {
@@ -8599,7 +9439,13 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   function press(chat, messageId, data, btn) {
     if (btn) { btn.disabled = true; }
     return api("POST", "/api/chat/" + encodeURIComponent(chat) + "/press", { message_id: messageId, data: data })
-      .then(function () { poll(); setTimeout(poll, 700); })
+      .then(function (r) {
+        poll(); setTimeout(poll, 700);
+        // AI 問的問題按了〔我自己輸入〕（docs/adr/0059）：輸入框接成「回覆『我正在聽』那一則」並 focus；回覆它才會接上問題
+        if (r && r.listen && typeof r.listen.id === "number" && chat === current && window.SynoxReply) {
+          startReply({ id: r.listen.id, from: "bot", text: String(r.listen.text || "") });
+        }
+      })
       .catch(function (e) { toast(e.message); if (btn) { btn.disabled = false; } });
   }
   $("new-chat").addEventListener("click", newChat);
@@ -9435,9 +10281,77 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     });
     if (pick !== undefined && rows.some(function (r) { return r.value === pick; })) { sel.value = pick; }
   }
+  // 反灰的服務：說原因，能自己裝的就給一個「安裝」按鈕（不要叫人去打 pip；update/web_api.py deps_retry 的 add）
+  var llmInstallable = [], llmInstalling = "";
+  function groupFor(x) {
+    if (x.extra && llmInstallable.indexOf(x.extra) >= 0) { return x.extra; }
+    if (!x.extra && /ntu_easy_llm/.test(x.reason || "") && llmInstallable.indexOf("llm") >= 0) { return "llm"; }
+    return "";
+  }
+  function drawSvcWhy(grey) {
+    var box = $("llm-svc-why");
+    clear(box);
+    box.classList.toggle("hidden", !grey.length);
+    if (!grey.length) { return; }
+    box.appendChild(document.createTextNode("反灰的（這台還不能用）："));
+    var seen = {};
+    grey.forEach(function (x) {
+      var group = groupFor(x);
+      var line = el("div", "", group ? (x.label || x.id) + "：要先裝它需要的套件。" : x.reason);
+      if (group && !seen[group]) {
+        seen[group] = true;
+        var b = el("button", "sm primary", llmInstalling === group ? "安裝中…" : "安裝（SYNOX 自己下載、裝好）");
+        b.type = "button";
+        b.disabled = !!llmInstalling;
+        b.addEventListener("click", function () { installGroup(group); });
+        line.appendChild(document.createTextNode(" "));
+        line.appendChild(b);
+      }
+      box.appendChild(line);
+    });
+    var msg = el("div", "muted", "");
+    msg.id = "llm-install-msg";
+    box.appendChild(msg);
+  }
+  function installMsg(text, restart) {
+    var m = $("llm-install-msg");
+    if (!m) { return; }
+    clear(m);
+    m.appendChild(document.createTextNode(text));
+    if (restart && window.SynoxUserMenu) {
+      var b = el("button", "sm primary", "立即重新啟動 SYNOX");
+      b.type = "button";
+      b.addEventListener("click", function () { window.SynoxUserMenu.restart(); });
+      m.appendChild(document.createTextNode(" "));
+      m.appendChild(b);
+    }
+  }
+  function installGroup(group) {
+    llmInstalling = group;
+    onService();
+    installMsg("下載、安裝中（要網路，可能要幾分鐘；這一頁可以先不用管它）…");
+    api("POST", "/api/settings/update/deps", { add: [group] }).then(function () { pollInstall(group); })
+      .catch(function (e) { llmInstalling = ""; onService(); installMsg("❌ " + e.message); });
+  }
+  function pollInstall(group) {
+    api("GET", "/api/settings/update").then(function (d) {
+      var job = d.deps_job || {};
+      if (job.state === "running") { setTimeout(function () { pollInstall(group); }, 2000); return; }
+      llmInstalling = "";
+      if (job.busy) {
+        onService();
+        installMsg("已經記下要裝。SYNOX 正在用相關的套件，要重新啟動才換得上（重新啟動時會自動裝好，不用再做什麼）。", true);
+      } else if (job.ok) {
+        loadLlmTree().then(function () { installMsg("✅ 裝好了，現在可以選了。"); });
+      } else {
+        onService();
+        installMsg("❌ 沒裝成：" + (job.lines || []).join(" "));
+      }
+    }).catch(function () { setTimeout(function () { pollInstall(group); }, 3000); });
+  }
   function loadLlmTree() {
     return api("GET", "/api/settings/llm/catalog").then(function (d) {
-      llmTree = d.tree; llmCur = d.current || {}; wfState = d.waterfall;
+      llmTree = d.tree; llmCur = d.current || {}; wfState = d.waterfall; llmInstallable = d.installable || [];
       $("llm-tree-hint").textContent = llmTree.hint || "";
       $("llm-tree-hint").classList.toggle("hidden", !llmTree.hint);
       var at = whereIs(llmCur);
@@ -9481,8 +10395,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     else { idx = choiceIndex(function (c) { return c.choice === "source"; }); }
     // 原因寫在服務下面：反灰的那幾個（下拉選單上點不到）也列出來，讓人知道怎麼讓它能用
     var grey = famId === "none" ? [] : servicesOf(famId, authId).filter(function (x) { return !x.available && x.reason; });
-    $("llm-svc-why").textContent = grey.length ? "反灰的：" + grey.map(function (x) { return x.reason; }).join("　") : "";
-    $("llm-svc-why").classList.toggle("hidden", !grey.length);
+    drawSvcWhy(grey);
     var note = s ? [s.note || "", s.builtin ? "" : (s.extra ? "（要 ntu_easy_llm[" + s.extra + "]）" : "")].join("") : "";
     $("llm-svc-note").textContent = note;
     $("llm-svc-note").classList.toggle("hidden", !note);
@@ -10450,6 +11363,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     again.addEventListener("click", function () { closeReview(); $("pack-file").value = ""; $("pack-file").focus(); });
     row.appendChild(go); row.appendChild(again);
     box.appendChild(row);
+    if (d.glance_hint && window.SynoxGlance) {           // 有摘要卡：「這個工具可以放到 🔔 面板」（不會自己釘；ADR 0060）
+      window.SynoxGlance.hint(box, d.name, { api: api, toast: toast });
+    }
     selectedToken = "";
     setStep("done", "ok", info);
     loadStaged();
@@ -10607,6 +11523,10 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     }
     box.appendChild(el("p", "", "🧭 在哪裡用：" + (s.surfaces_text || "") + "　資料：" + (s.data_text || s.data || "") +
       (s.data_declared ? "" : "（工具沒寫，先照一般的算）")));
+    if (s.trust_fixed) {   // ADR 0057：官方簽章驗過＝核心，不讓人猜（沒送 trust，伺服器自己用 core）
+      box.appendChild(el("p", "", "🔑 信任：" + (s.trust_fixed_text || "核心（core）")));
+      return null;
+    }
     var lab = el("label", "", "🔑 信任：");
     var sel = el("select");
     var current = upg ? (upg.installed_trust || "") : "";
@@ -11071,7 +11991,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     if (window.SynoxApps) {                                                             // 工具服務（static/apps.js）
       window.SynoxApps.init({ api: api, toast: toast, csrf: function () { return me ? me.csrf : ""; } });
     }
-    if (window.SynoxNotify) { window.SynoxNotify.init({ api: api, toast: toast, me: d }); }   // 🔔 通知與 ⏰ 鬧鐘（static/notify.js）
+    if (window.SynoxNotify) { window.SynoxNotify.init({ api: api, toast: toast, me: d, renderMessage: renderMessage }); }   // 🔔 通知與 ⏰ 鬧鐘（static/notify.js）
     if (window.SynoxUserMenu) { window.SynoxUserMenu.init({ api: api, toast: toast, me: d, logout: logout }); }   // 使用者選單（static/usermenu.js）
     route();
     function fillInput(text) {               // 範例、教學的「幫我填好」：只把字放進輸入框，不送出

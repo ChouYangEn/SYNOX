@@ -120,7 +120,7 @@ def test_llm_settings():
 def test_ai_page_helpers():
     assert logic.CLAUDE_TITLE.startswith("預設：Claude")
     assert list(logic.KEY_PROVIDERS) == ["openai", "anthropic", "gemini", "openai_compat"]
-    assert logic.provider_labels()[-1].startswith("相容端點")
+    assert logic.provider_labels()[-1].startswith("遠端 AI 伺服器")
     assert logic.provider_by_label("Gemini") == "gemini" and logic.provider_by_label("???") == "openai"
     assert logic.default_model("gemini") and logic.default_model("openai") and logic.default_model("x") == ""
     assert logic.needs_base_url("openai_compat") and not logic.needs_base_url("anthropic")

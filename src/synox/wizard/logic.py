@@ -65,14 +65,14 @@ KEY_PROVIDERS = OrderedDict([
     ("openai", ("OpenAI", "openai", "gpt-4.1-mini", False)),
     ("anthropic", ("Anthropic API", "anthropic", "claude-sonnet-4-5", False)),
     ("gemini", ("Gemini", "gemini", "gemini-2.5-flash", False)),
-    ("openai_compat", ("相容端點（公司閘道、Ollama）", "openai_compat", "llama3.1", True)),
+    ("openai_compat", ("遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）", "openai_compat", "llama3.1", True)),
 ])
 PROVIDERS = KEY_PROVIDERS                       # 舊名
 CHOICES = ("claude_code", "keys", "local", "none")
 
 # 本地模型（llm.kind = "local"，docs/adr/0007）：SYNOX 內建，沒有金鑰。伺服器代號 → 下拉選單上的字
 LOCAL_SERVERS = OrderedDict([("ollama", "Ollama"), ("vllm", "vLLM"), ("lmstudio", "LM Studio"),
-                             ("other", "其他 OpenAI 相容伺服器")])
+                             ("other", "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）")])
 LOCAL_TITLE = "本地模型（Ollama 等，在這台或家裡網路的電腦上跑）"
 
 
@@ -347,6 +347,10 @@ def existing_telegram_token(existing: dict, vault_opener=None, config_path: str 
         import logging
         logging.warning("[WIZARD] %s", e)
         return ""
+    except Exception as e:                                   # 保管箱打不開（例如 cryptography 壞掉）：不能讓那一頁畫不出來
+        import logging
+        logging.warning("[WIZARD] old Telegram token unreadable: %s: %s", type(e).__name__, e)
+        return ""
 
 
 def local_owner_id() -> int:
@@ -415,6 +419,53 @@ def web_login_link(config_path: str) -> str:
         return issue_owner_link(config)
     except Exception:
         return ""
+
+
+def port_conflict(config_path: str) -> dict:
+    """完成頁開 SYNOX 之前：網頁的埠是不是被**別的**資料夾的 SYNOX（或別的程式）占著。
+    沒有＝{}；有＝{"port", "pid"（找得到才有）, "root"（認得出是哪一份 SYNOX 才有）}。"""
+    try:
+        from synox import instances
+        from synox.config import SynoxConfig
+        config = SynoxConfig.load(config_path, require_token=False)
+        if not config.web.get("enabled", True):
+            return {}
+        port = int(config.web.get("port") or 8830)
+        if instances.port_state(config.data_dir, port) != "other":
+            return {}
+        who = instances.holder(port, os.path.abspath(config.root))
+        return {"port": port, "pid": who.get("pid"), "root": who.get("root") or ""}
+    except Exception:
+        return {}
+
+
+def stop_other(other: dict) -> bool:
+    from synox import instances
+    if not other.get("pid"):
+        return False
+    instances.stop_pid(int(other["pid"]))
+    return instances.wait_port_free(int(other["port"]))
+
+
+def web_login_link_when_ready(config_path: str, timeout: float = 60.0, sleep=None, state=None) -> str:
+    """等到網頁的埠上回答的是**這個資料夾**的 SYNOX，才發登入連結（等不到回 ""，不開一個打不開的連結）。"""
+    import time
+    sleep = sleep or time.sleep
+    try:
+        from synox import instances
+        from synox.config import SynoxConfig
+        config = SynoxConfig.load(config_path, require_token=False)
+        if not config.web.get("enabled", True) or not config.owner_id:
+            return ""
+        port = int(config.web.get("port") or 8830)
+        state = state or (lambda: instances.port_state(config.data_dir, port))
+        for _ in range(int(timeout * 2)):
+            if state() == "ours":
+                return web_login_link(config_path)
+            sleep(0.5)
+    except Exception:
+        return ""
+    return ""
 
 
 # ── 從 .exe 安裝程式來的人（setup/installer/synox.iss 寫的 installer-choices.json）──────────────

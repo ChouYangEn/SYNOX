@@ -36,6 +36,7 @@ SNOOZE_MIN = 5
 # 每一類：名字（設定頁顯示）、預設不送的地方
 KINDS: Dict[str, dict] = {
     "alarm": {"label": "⏰ 鬧鐘與提醒", "off": []},
+    "automation": {"label": "🗓 排程與自動化（工具的排程等你處理）", "off": []},
     "tool_idle": {"label": "🧩 工具畫面太久沒人用", "off": []},
     "update": {"label": "🆕 SYNOX 有新版", "off": []},
     "assistant": {"label": "🫀 常駐助理的消息", "off": []},
