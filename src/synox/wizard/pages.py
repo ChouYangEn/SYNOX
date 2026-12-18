@@ -29,6 +29,7 @@ import os
 import subprocess
 import sys
 import threading
+import weakref
 import webbrowser
 
 from synox import tutorials
@@ -72,7 +73,16 @@ class Wizard:
         except Exception:
             pass
         root.protocol("WM_DELETE_WINDOW", self.close)
-        root.report_callback_exception = self.on_error   # 任何一頁出錯：跳出說明，不要留下一片空白、按不下去的頁面
+        # 任何一頁出錯：跳出說明，不要留下一片空白、按不下去的頁面。用弱參照掛：直接掛 self.on_error 會讓 root 與精靈
+        # 互相參照，root（連同 Tcl 直譯器）只能等 GC 收，GC 若剛好在別的執行緒跑，Tcl 在錯的執行緒被刪掉會讓整個程序當掉
+        # （Windows 0x80000003；測試整套一起跑時遇過）。精靈本身由 Tk 註冊的按鈕／關窗回呼留著，弱參照在畫面還在時都有效。
+        me = weakref.ref(self)
+
+        def report(exc_type, exc, tb):
+            wiz = me()
+            if wiz is not None:
+                wiz.on_error(exc_type, exc, tb)
+        root.report_callback_exception = report
         # 「下一步」那一列先釘在視窗最下面：內容再長也不會把它擠出畫面（擁有者回報過按鈕被藏起來）
         self.nav = ttk.Frame(root, padding=(18, 8, 18, 14))
         self.nav.pack(side="bottom", fill="x")

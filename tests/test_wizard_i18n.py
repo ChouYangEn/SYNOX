@@ -389,3 +389,40 @@ def test_claude_install_args_quote_the_note():
     args = logic.claude_install_args("it's done")
     assert args[-1].endswith("Write-Host 'it''s done' -ForegroundColor Cyan")
     assert logic.CLAUDE_INSTALL_PS == "irm https://claude.ai/install.ps1 | iex"
+
+
+def test_page_errors_still_reach_the_wizard(tk_root, tmp_path, monkeypatch):
+    from synox.wizard import pages
+    calls = {"popen": [], "browser": [], "saved": []}
+    _fakes(monkeypatch, pages, calls)
+    seen = []
+    monkeypatch.setattr(pages.Wizard, "on_error", lambda self, et, e, tb: seen.append((self, et)))
+    wiz = pages.Wizard(tk_root, config_path=str(tmp_path / "config.json"), lang="en")
+    tk_root.report_callback_exception(ValueError, ValueError("x"), None)
+    assert seen == [(wiz, ValueError)]
+
+
+def test_closed_wizard_frees_tk_without_waiting_for_gc(tmp_path, monkeypatch):
+    # root 不能跟精靈互相參照：不然 Tk（連同 Tcl 直譯器）只能等 GC 收，GC 若在別的執行緒跑，Tcl 在錯的執行緒被刪掉，
+    # 整個程序當掉（Windows 0x80000003，整套測試一起跑時遇過）
+    import gc
+    import weakref
+    tk = pytest.importorskip("tkinter")
+    from synox.wizard import pages
+    calls = {"popen": [], "browser": [], "saved": []}
+    _fakes(monkeypatch, pages, calls)
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        pytest.skip(f"no display: {e}")
+    root.withdraw()
+    gc.collect()
+    gc.disable()
+    try:
+        wiz = pages.Wizard(root, config_path=str(tmp_path / "config.json"), lang="en")
+        gone = weakref.ref(root)
+        root.destroy()
+        del wiz, root
+        assert gone() is None                                              # 不靠 GC：引用計數歸零就在這條執行緒放掉
+    finally:
+        gc.enable()
