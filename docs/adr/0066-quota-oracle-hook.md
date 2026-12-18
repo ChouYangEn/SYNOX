@@ -2,6 +2,7 @@
 
 - 日期：2026-12-18
 - 狀態：已實作（分支 `claude/quota-oracle-hook`）；真機待驗。
+- 號碼：開發分支上原本叫 0060；dev 的 0057–0062 先進來，合併時改成 0066（0063–0066 一起往後移，引用全部跟著改）
 - 取代：[0065](0065-deferred-recovery-and-catch-up.md) §2（核心內建的用量查詢與設定 `agent.deferred_usage_tool`，從沒發佈過）。
 - 相關：[0053](0053-deferred-ai-work.md)（延後佇列、「探測不丟資料」）、[0025](0025-guard-core-and-stepup.md)（來源）、
   [0024](0024-tool-apps-services.md)（`pack.app_read` 這種「宣告＋登記」的寫法）、[0064](0064-child-process-lifecycle.md)（子程序）。
@@ -14,7 +15,7 @@
 
 ## 決定
 
-### §1 合約（pack.json＋SDK 0.2.6）
+### §1 合約（pack.json＋SDK 0.2.7）
 
 ```json
 "quota": {"sources": ["claude_code"]}
@@ -36,7 +37,7 @@
 
 其他鍵一律忽略；**沒有任何字串會被顯示、記錄或交給 AI**（畫面上的名字用 manifest 的標題，問不到的原因是 SYNOX 自己的字）。
 
-`SDK_VERSION` 0.2.5 → **0.2.6**：只加不改（[sdk.md](../sdk.md)「SDK 版本」）；`requires.sdk` 的範圍不用動。
+`SDK_VERSION` 0.2.6 → **0.2.7**（開發時是 0.2.5 → 0.2.6；dev 的 0061 先用了 0.2.6，合併時改成 0.2.7）：只加不改（[sdk.md](../sdk.md)「SDK 版本」）；`requires.sdk` 的範圍不用動。
 
 ### §2 誰會被問
 

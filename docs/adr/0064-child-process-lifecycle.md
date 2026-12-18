@@ -2,6 +2,7 @@
 
 - 日期：2026-12-18
 - 狀態：已實作第一批（分支 `claude/process-lifecycle`；Windows 真機待驗，見文末）
+- 號碼：開發分支上原本叫 0058；dev 的 0057–0062 先進來，合併時改成 0064（0063–0066 一起往後移，引用全部跟著改）
 - 修訂：[0051](0051-steering-and-stop.md) §8（「ABORT 沒設＝原本的 `subprocess.run` 一字不改」改成正式執行一律 Popen＋整棵樹收）
 - 程式：`src/synox/procs.py`（新）、`src/synox/llm/claude_code.py`、`src/synox/packs/mcp.py`（登記帳本）、`src/synox/web/remote/tunnel.py`（登記帳本）、
   `src/synox/agent/__init__.py`（`app.on_stop` 收全部）、`src/synox/packs/admin.py`（`reload` 記下卸不掉的 Python 工具）、`src/synox/web/restart.py`（原因、`children`）

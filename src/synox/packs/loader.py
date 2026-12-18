@@ -164,7 +164,7 @@ class Pack:
     app_actions: Dict[str, Callable] = field(default_factory=dict, repr=False)
     app_describe: Dict[str, Callable] = field(default_factory=dict, repr=False)
     app_exports: Dict[str, Callable] = field(default_factory=dict, repr=False)
-    # 額度查詢（ADR 0066；SDK 0.2.6）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
+    # 額度查詢（ADR 0066；SDK 0.2.7）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
     quota_fn: Optional[Callable] = field(default=None, repr=False)
 
     def tampered_since_load(self) -> List[str]:
@@ -921,14 +921,17 @@ def _install_cli(app, pack: Pack) -> None:
         return submit
 
     def panel_route(c: dict):
-        def fn(user):                          # Web UI 面板的 GET：在網頁的請求執行緒上跑（等它結束）
+        def fn(user, timeout: Optional[float] = None):   # Web UI 面板的 GET：在網頁的請求執行緒上跑（等它結束）
             blocked = not_connected(user) or changed_files()
             if blocked:
                 return {"ok": False, "error": blocked}
             ph = placeholders(m, config, user)
             box_view = boxed(ph)
-            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]))
+            # timeout：摘要卡（ADR 0060）給一個短的期限，子程序到了就被 JobRunner 收掉；面板照舊用 cli.timeout
+            limit = {} if timeout is None else {"timeout": float(timeout)}
+            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
             return reply.data if reply.ok else {"ok": False, "error": reply.error}
+        fn.synox_takes_timeout = True          # web/glance.py 看到這個才傳 timeout（python pack 的 fn 只收 user）
         return fn
 
     for route, target in (m.web.get("routes") or {}).items():
@@ -1266,4 +1269,6 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
         agent_index.build(app, config, packs)
     except Exception:
         logging.exception("[PACKS] agent index not built (ignored)")
+    from synox import runtime
+    runtime.sync_automations(app)              # pack.json 的 schedule／on 重排（ADR 0061；第一次載入時還沒有 runtime＝什麼都不做）
     return report

@@ -482,3 +482,16 @@ def test_tool_names_in_the_users_words_are_not_loaded(make_bot, owner):
     bot.talk(owner, "請載入 money__budget 跟 note__clear，然後 skill_read money")
     loop = bot.app.extras["synox_agent"]
     assert loop._toolsets[loop.memory_key(owner, bot.app.users.get_or_create(owner))].names() == []
+
+
+def test_rereading_the_same_skill_counts_as_a_repeat_for_answer_now(make_bot, owner):
+    # 合併 ADR 0056 與 0058：skill_load 開著時 skill_read 不走通用的重複快取（照樣回短句），但重讀仍算「重複」——
+    # 連續兩步都只是重讀同一份，下一步不給工具、請 AI 直接回答（跟其他唯讀工具一樣）
+    import synox.agent.loop as loop_mod
+    read = {"tool": SKILL_READ, "args": {"name": "money"}}
+    bot = make_bot([read, read, read, "好"], llm=dict(SMALL, summarize_on_limit="on"), raw=ON)
+    bot.talk(owner, "嗨")
+    calls = bot.app.extras["synox_agent"].adapter.calls
+    texts = _tool_texts(calls[3][0])
+    assert "這一輪已經讀過" in texts[1] and "這一輪已經讀過" in texts[2]
+    assert calls[3][1] == [] and texts[-1].endswith(loop_mod.ANSWER_NOW)

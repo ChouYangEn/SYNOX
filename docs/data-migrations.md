@@ -140,24 +140,29 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/notifications/<id>.json(.enc)`、`outbox/<id>`（`v: 1`） | 保管箱｜JSON | 部分有 `v` | 物件 | notify/store、outbox | 使用者資料／佇列 | 待接 |
 | `D/web_chats/<id>.json(.enc)`、`media/` | 保管箱｜JSON／二進位 | 無 | 物件 | web/chats、chatmedia | 使用者資料 | 待接 |
 | `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
+| `D/web_prefs/<id>.json.enc` 的 `toolbar` 鍵（2026-12-08，[adr/0060](adr/0060-pack-glance-cards.md)） | 保管箱 | `schema_version: 1`（沒有＝0 版；比較新的：只讀、不覆蓋，存的時候 409） | 物件 | web/toolbar.read → `TOOLBAR`（Chain `web_toolbar`，0→1） | 設定（🔔 面板釘了哪些工具、順序、提示過哪些） | ✅ |
 | `D/llm_usage.json`、`D/ai_budgets.json`、`D/stepup_hints.json`（**清單**）、`D/discord_last_bot.json`、`D/packs_tamper_notified.json` | JSON | 無 | 物件／清單 | agent/loop、budget、guard/commands、discord、lock | 狀態／設定 | 待接 |
 | `D/apps.json`、`D/remote.json`、`D/update_check.json`、`D/remind/settings.json`、`D/runtime/state.json` | JSON | 無 | 物件 | web/apps、web/remote、update/check、notify/deskapp、runtime/loop | 設定／狀態 | 待接 |
 | `D/deps.json`（2026-11-23，[adr/0047](adr/0047-web-update-and-deps-sync.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | update/deps.sync → deps.sync、web 卡片 | 設定（記住的選裝組）／狀態（上次補裝的結果） | 待接 |
 | `D/agent_deferred/<id>.json.enc`（2026-12-04，[adr/0053](adr/0053-deferred-ai-work.md)） | 保管箱（那個人的金鑰） | `schema_version: 1`（`agent/deferred.DEFERRED`，0→1 有步驟） | 物件 | agent/deferred.DeferredStore（讀時 `upgrade_file`＋`VaultCodec`；壞檔改名 `.corrupt-<時間>`；太新＝不讀不寫） | 佇列（使用者的原句） | ✅（不進 `DATA_FILES`：每人的金鑰，同 0049） |
 | `D/agent_memory/<id>.json.enc`（2026-12-04，[adr/0049](adr/0049-agent-memory-store.md)） | 保管箱（那個人的金鑰；沒有保管箱＝不存） | `schema_version: 1`（`agent/memory_store.MEMORY`，0→1 有步驟） | 物件 | agent/memory_store.MemoryStore（讀時 `upgrade_file`＋`VaultCodec`；壞檔改名 `.corrupt-<時間>`；太新＝不讀不寫） | 使用者資料（AI 對話記憶） | ✅（讀時升級；不進 `DATA_FILES`：每人的金鑰） |
 | `D/agent_deferred/index.json`（同上） | JSON（沒有任何字：只有人、時間、件數） | `schema_version: 1`（`DEFERRED_INDEX`，0→1 有步驟） | 物件 | agent/deferred.DeferredStore（啟動時只讀它） | 索引 | ✅ |
+| `D/runtime/automation.json`（2026-12-08，[adr/0061](adr/0061-agenda-and-pack-automation.md)） | JSON（沒有工具的輸出：只有每一條的暫停、時間、結果代碼、等你處理的清單） | `schema_version: 1`（`runtime/automation.STATE`，0→1 有步驟） | 物件 | runtime/automation.Automations（讀時 `upgrade_file`；壞檔改名 `.corrupt-<時間>`；太新＝不讀不寫） | 狀態 | ✅ |
 | `D/remind/engine.json`、`D/remind/desk/style.json`（`v: 1`） | JSON | `v: 1` | 物件 | schedule/engine、remindwin/style | 狀態／快取 | 待接 |
 | `D/users.json`、`D/blocked.json`（**清單**）、`daily_usage.json`、`rate_exemptions.json`、`muted.json`、`penalties.json`、`last_update_id` | JSON／文字 | 無 | 清單／物件 | vendor SDK（`vendor/isdtelekit`，不改） | 使用者／狀態 | 待接（SDK 檔：在 SYNOX 端包一層或旁檔） |
 | `D/.synox.key` | 文字 | 魔術字 `SYNOXKEY1` | – | vault/keyring | 金鑰 | 不接（自己有格式版本） |
 | `R/lang.txt` | 文字 | 無 | – | wizard/i18n | 設定 | 待接（旁檔） |
 | `D/agent_index.json`、`D/mcp/<pack>.tools.json`、`D/envs/<pack>/env.json` | JSON | 有／無 | 物件 | 每次重建 | 快取 | 不需要（重建） |
-| `D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
+| `D/install_files.json`（2026-12-08，[adr/0062](adr/0062-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
+| 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
+| `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
 沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內
 （`agent_trace` 每一行自己帶 `"v": 1`，讀的程式照它分辨，[adr/0048](adr/0048-turn-kernel.md) §6）。
 `config.json` 多了選填的 `agent` 區塊（ADR 0048 §7）：只加不改、沒寫＝預設、舊版讀到不認得的頂層鍵本來就忽略，所以 `schema_version` 不升。
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
+ADR 0059 再多一個布林鍵 `ask_buttons`（同樣只加不改、不升版；還沒回答的問題與「我正在聽」只在記憶體，沒有新的資料檔）。
 ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
 ADR 0050 再多 `status_card`、`status_card_end` 兩個鍵（同樣只加不改、不升版；狀態卡與送出匣只在記憶體）。網頁對話紀錄（`D/web_chats/`）的「拿掉」（`hidden`）是直接刪掉那一則＋只在記憶體的 tombstone，**檔案格式不變**。
 ADR 0056 再多 `skill_load`、`remote_skills` 兩個鍵（同樣只加不改、不升版；讀說明書載入過的工具只在記憶體）。`data/agent_index.json` 的項目

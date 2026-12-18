@@ -29,7 +29,9 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "skill": "SKILL.md",
       "storage": "vault",                        vault（pack.store 落地是密文）｜plain
       "web": {"panel": "panel.html",             選用：Web UI 工具頁的面板（pack 資料夾裡的一個 .html）
-              "api": ["GET /summary"]}           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "api": ["GET /summary"],           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "glance": {"route": "today",       選用：工具摘要卡由這個 route 回答（字串＝只有 route）；
+                         "actions": ["checkin"]}}  卡片上可以按的自己的指令（白名單；packs/glance.py、ADR 0060）
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
       "quota": {"sources": ["claude_code"]}      選填（kind=python）：這個工具提供「額度查詢」——AI 來源的額度用完了沒、
                                                  幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0066）
@@ -39,6 +41,9 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "help": {"featured": ["add"],              選填：指令的白話說明與範例（/help 的卡片、網頁「💡 範例」；只給人看、不進 AI）
                "commands": {"add": {"plain": "把一筆花掉的錢記下來", "examples": [{"text": "120 午餐", "note": "…"}],
                                     "alias_suggest": ["記帳"]}}}      規則在 synox/helpui/examples.py（安裝時嚴格、載入時壞的丟掉）
+      "schedule": [{"id": "daily", "command": "summary", "at": "08:00", "every": "day"}],   選填：時間觸發（kind=cli／python）
+      "on": [{"id": "x", "when": {"task": "pack.a", "tag": "t"}, "command": "c"}]            選填：事件觸發（連動規則）
+                                                 規則在 synox/packs/automation.py（ADR 0061；安裝時嚴格、載入時壞的那一條不排）
     }
 
 pack.json v2（架構 v1 §4；在上面之上加欄位，舊的 pack 照舊可讀）：
@@ -300,7 +305,7 @@ class Manifest:
     cli: dict = field(default_factory=dict)
     auth: str = ""
     requires: dict = field(default_factory=dict)
-    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …]}（已檢查）
+    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …], "glance": ""}（已檢查）
     raw: dict = field(default_factory=dict, repr=False)
     # ── v2 ──
     v2: bool = False
@@ -342,6 +347,8 @@ class Manifest:
     warning_problems: List[str] = field(default_factory=list)
     # 資料版本（選填的 data_schema；synox/datastore/packdata.py、ADR 0044）：{"version": N, "files": [...]}；沒寫＝{}
     data_schema: dict = field(default_factory=dict)
+    # 排程與自動化（選填的 schedule／on；packs/automation.py、ADR 0061）：整理過的 {"schedule": [...], "on": [...]}；沒寫＝兩個空清單
+    automation: dict = field(default_factory=lambda: {"schedule": [], "on": []})
 
     @property
     def warning_codes(self) -> List[str]:
@@ -540,14 +547,15 @@ def parse_app(raw, folder: str, kind, problems: List[str]) -> Optional[dict]:
             "exports": exports, "files": files, "remote": bool(remote)}
 
 
-def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False) -> dict:
-    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None}；不合的寫進 problems。
+def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False, cli_commands=None) -> dict:
+    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None, "glance": route 或 "",
+    "glance_actions": [指令名…]}；不合的寫進 problems。
     web.app 寫壞了：安裝時（strict）拒；已裝的舊工具載入時當作沒有 app（整個工具照樣載入）。"""
     if raw in (None, {}):
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     if not isinstance(raw, dict):
         problems.append("web 要是物件")
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     app_problems: List[str] = []
     app = parse_app(raw.get("app"), folder, kind, app_problems)
     if app_problems:
@@ -575,7 +583,19 @@ def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = F
             problems.append(f"web.api 的 {item!r} 要寫成 \"GET /名字\"（小寫英數字、-、_；只支援 GET）")
         else:
             routes.append(m.group(1))
-    return {"panel": panel, "api": routes, "app": app}
+    # 工具摘要卡（ADR 0060）：web.glance 的 route 寫了＝也宣告了 GET /<route>（沿用 web.api 的管線）；
+    # actions 是卡片上可以按的自己的指令（白名單）。安裝時（strict）寫錯就拒；已裝的舊工具載入時只丟掉 glance、記 log。
+    from synox.packs import glance as pack_glance
+    glance, glance_actions, glance_bad = pack_glance.parse_decl(
+        raw, kind, cli_commands if kind == "cli" and isinstance(cli_commands, list) else None)
+    if glance_bad:
+        if strict:
+            problems.extend(glance_bad)
+        else:
+            logging.warning("[PACKS] %s: web.glance ignored: %s", os.path.basename(folder), "；".join(glance_bad))
+    if glance and glance not in routes:
+        routes.append(glance)
+    return {"panel": panel, "api": routes, "app": app, "glance": glance, "glance_actions": glance_actions}
 
 
 def norm_effect(value) -> str:
@@ -838,10 +858,10 @@ def _cli_routes(web_raw: dict, api: List[str], commands: List[dict], problems: L
         target = mapping.get(route, route)
         c = by_name.get(target)
         if c is None:
-            problems.append(f"web.api 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
+            problems.append(f"web.api／web.glance 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
         elif norm_effect(c.get("effect")) not in ("", "READ") or \
                 any(isinstance(f, dict) and f.get("required") for f in c.get("fields") or []):
-            problems.append(f"web.api 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
+            problems.append(f"web.api／web.glance 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
         else:
             out[route] = target
     return out
@@ -1715,7 +1735,7 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
         problems.append("requires 要是物件")
         requires = {}
     _check_requires(requires, problems)
-    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict)
+    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict, cli_commands=cli.get("commands"))
     if kind == "cli" and web["api"] and isinstance(cli.get("commands"), list):
         web["routes"] = _cli_routes(raw.get("web") or {}, web["api"], cli["commands"], problems)
     extra.update(check_callers(raw, kind, cli, problems, strict))
@@ -1749,6 +1769,15 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
     if strict and data_schema:
         problems += packdata.step_problems(data_schema, folder, kind)[0]
     extra["data_schema"] = data_schema
+    # 排程與自動化（ADR 0061）：安裝時（strict）壞的＝拒；載入時壞的那一條不排（記 log，主控看不到它＝不會偷偷跑）
+    from synox.packs import automation as pack_automation
+    auto, auto_bad = pack_automation.parse(raw, kind, cli, name=name)
+    if auto_bad:
+        if strict:
+            problems += auto_bad
+        else:
+            logging.warning("[PACKS] %s: schedule/on problems ignored: %s", name, "；".join(auto_bad))
+    extra["automation"] = auto
     if problems:
         raise ManifestError("；".join(problems))
     # 標記警告（ADR 0041）：寫壞了不擋（安裝、載入都一樣），但一定記下來；看不懂的那條換成「警告寫壞了」照樣顯示

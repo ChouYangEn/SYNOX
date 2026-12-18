@@ -2,6 +2,7 @@
 
 - 日期：2026-12-18
 - 狀態：已實作（分支 `claude/deferred-recovery`）；**§2 已被 [0066](0066-quota-oracle-hook.md) 取代**（核心不內建任何一家的用量查詢，改成工具提供的接點）；文末「之後的提案」還沒做，待擁有者決定。
+- 號碼：開發分支上原本叫 0059；dev 的 0057–0062 先進來，合併時改成 0065（0063–0066 一起往後移，引用全部跟著改）
 - 基準：分支 `claude/wizardly-lamport-6ys0bz`，commit `8405ed6`。
 - 相關：[0053](0053-deferred-ai-work.md)（延後佇列，本 ADR 不改它的資料格式與「探測不丟資料」）、[0001](0001-runtime-loop-heartbeat-mother-session.md)（runtime、心跳）、
   [0029](0029-reminder-delivery-on-notify-hub.md)（提醒的補送；`/schedule_*` 指令以前沒有）、[0044](0044-data-versions-and-migrations.md)（資料版本）。

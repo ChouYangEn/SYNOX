@@ -2,6 +2,7 @@
 
 - 日期：2026-12-18
 - 狀態：已實作（分支 `claude/llm-context-efficiency`；真機的快取命中與顯示卡記憶體待實測，見 `HumanTestList.md`）
+- 號碼：開發分支上原本叫 0057；dev 的 0057–0062 先進來，合併時改成 0063（0063–0066 一起往後移，引用全部跟著改）
 - 相關：[0015](0015-context-budget.md)、[0016](0016-tool-result-cap.md)（context 預算、工具結果上限）、[0017](0017-tail-rules-and-time-last.md)（本輪規則放最後）、
   [0019](0019-qwen3-no-think-sampling.md)（Qwen3 不思考）、[0055](0055-context-window-auto.md)（一次能讀多長）、[0046](0046-llm-source-tree-and-waterfall.md)（來源目錄）。
   ntu_easy_llm 那邊的配合在它自己的分支 `claude/prompt-caching`（`options.prompt_cache`、`Usage.cache_read_tokens`）。

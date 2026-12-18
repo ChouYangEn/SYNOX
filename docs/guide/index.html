@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SYNOX 安裝教學</title>
+<meta name="artifact-url"  content="https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F">
+<meta name="artifact-rev"  content="2026-12-08.4">
+<meta name="artifact-lock" content="">
+<!-- artifact-lock format when taken:  session=<session-id>; since=<ISO time>; note=<what is being changed> -->
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="一步一步教你把 SYNOX 裝到 Windows 電腦上、接上 Telegram、裝第一個工具。一頁只講一件事，每一步都畫出你會看到的畫面。">
 <!--
@@ -525,7 +529,7 @@ span.hl { display: inline-block; }
 </nav>
 
 <footer class="wrap">
-  <p class="stamp">本機版 docs/guide/index.html · 線上版 https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F · 頁面版本 <span data-stamp>50ba0be3f1 · 2026-12-05</span></p>
+  <p class="stamp">本機版 docs/guide/index.html · 線上版 https://claude.ai/artifact/96iWvykYyUfAC5pkYUrC6F · 頁面版本 <span data-stamp>c013c8676b · 2026-12-08</span></p>
 </footer>
 
 <script type="application/json" id="tour-steps">
@@ -990,10 +994,10 @@ span.hl { display: inline-block; }
     { id: "webai-source", branch: true, back: "webai-open", next: "webai-auth", chapter: "選讀：在網頁設定 AI",
       title: "① 來源：AI 在哪裡",
       body: ["點「<b>① 來源</b>」那一格，會出現三個選項，選一個。",
-             "「<b>本地（這台或家裡網路的電腦）</b>」＝模型在你自己的電腦上跑。「<b>遠端服務</b>」＝用網路上的 AI（OpenAI、Gemini、Claude、LLOP…）。「<b>先不用 AI</b>」＝不用。"],
+             "「<b>本地或自架（這台、家裡網路的電腦，或一個網址）</b>」＝模型在你自己的電腦上跑，或別人給你一個網址（例如 LLOP 分享連結）。「<b>遠端服務</b>」＝用網路上的 AI（OpenAI、Gemini、Claude、LLOP…）。「<b>先不用 AI</b>」＝不用。"],
       mock: "web-ai", stage: "source", targets: [{ id: "fam", say: "點這一格", place: "a" }],
       tips: [{ k: "note", t: "選了「先不用 AI」，下面就沒有別的格子：直接按「存起來」，會寫「存好了。現在不用 AI；打指令照常可以用。」" },
-             { k: "note", t: "選了「本地」：沒有「② 認證」那一格，直接看「③ 服務」。" }] },
+             { k: "note", t: "選了「本地或自架」：沒有「② 認證」那一格，直接看「③ 服務」。" }] },
 
     { id: "webai-auth", branch: true, back: "webai-source", next: "webai-service", chapter: "選讀：在網頁設定 AI",
       title: "② 認證：用金鑰，還是用訂閱",
@@ -1007,13 +1011,14 @@ span.hl { display: inline-block; }
 
     { id: "webai-service", branch: true, back: "webai-auth", next: "webai-model", chapter: "選讀：在網頁設定 AI",
       title: "③ 服務：選哪一家",
-      body: ["點「<b>③ 服務</b>」，選你要用的那一家。選了「API 金鑰」的話，清單裡有「OpenAI」「Anthropic（Claude API）」「Google Gemini」「其他 OpenAI 相容服務」「LLOP（本地模型發布服務）」。",
+      body: ["點「<b>③ 服務</b>」，選你要用的那一家。選了「API 金鑰」的話，清單裡有「OpenAI」「Anthropic（Claude API）」「Google Gemini」「遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）」「LLOP（本地模型發布服務）」。",
              "選好之後，下面會多出要填的格子。有 key 的，把它貼到「<b>API key</b>」那一格。"],
       mock: "web-ai", stage: "service", targets: [{ id: "svc", say: "1 點這一格", place: "a" }, { id: "key", say: "2 key 貼這裡", place: "bs" }],
       jump: { to: "llop-ready", text: "我要接 LLOP（別人分享的模型）" },
-      tips: [{ k: "if", t: "名字後面寫「（這台還不能用）」、點不下去：看下面「反灰的：…」那一行，它會寫原因，例如要先安裝哪一個套件。" },
-             { k: "note", t: "選「本地」的人：「③ 服務」選第一個「SYNOX 內建（Ollama、vLLM、LM Studio、其他相容伺服器）」就好。" },
-             { k: "note", t: "選「其他 OpenAI 相容服務」會多一格「伺服器網址」：貼上服務提供者給你的網址（通常以 /v1 結尾）。" },
+      tips: [{ k: "if", t: "名字後面寫「（這台還不能用）」、點不下去：看下面「反灰的：…」那一行。寫「要先裝它需要的套件」的，旁邊有一顆「<b>安裝（SYNOX 自己下載、裝好）</b>」：按一下，等它寫「✅ 裝好了」就能選。不用打任何指令。" },
+             { k: "if", t: "按了「安裝」，寫「這個套件 SYNOX 正在用…」：按它旁邊的「<b>重新啟動 SYNOX</b>」，SYNOX 重開時會自己裝好。" },
+             { k: "note", t: "選「本地或自架」的人：「③ 服務」選你的伺服器（Ollama、vLLM、LM Studio）；別人給你一個網址的，選「其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）」。" },
+             { k: "note", t: "選「遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）」會多一格「伺服器網址」：貼上服務提供者給你的網址，整串照貼。" },
              { k: "note", t: "以後回來改別的設定，「API key」那一格留空就好：留空＝沿用原本的。" }] },
 
     { id: "webai-model", branch: true, back: "webai-service", next: "webai-test", chapter: "選讀：在網頁設定 AI",
@@ -1037,7 +1042,7 @@ span.hl { display: inline-block; }
              { k: "note", t: "想改成不用 AI：回到「① 來源」選「先不用 AI」，再按「存起來」。" }] },
 
     /* ── 選讀：接 LLOP（別人用 LLOP 分享給你的模型；指令與輸出照 LLOP 的 docs/CLI.md、docs/SDK.md）──── */
-    { id: "llop-ready", branch: true, back: "@from", next: "llop-terminal", home: "done", chapter: "選讀：接 LLOP",
+    { id: "llop-ready", branch: true, back: "@from", next: "llop-paste", home: "done", chapter: "選讀：接 LLOP",
       title: "接 LLOP：先準備好三樣東西",
       body: ["LLOP 是「別人把他電腦上的模型分享給你用」的服務。分享給你的那個人，這裡叫<b>服務提供者</b>。",
              "先跟他拿兩樣東西：一個 <b>API 連結</b>（很長的網址）和一把 <b>key</b>。另外，SYNOX 要已經裝好、網頁打得開。"],
@@ -1046,8 +1051,21 @@ span.hl { display: inline-block; }
              { k: "note", t: "LLOP 沒有帳號密碼：key 是服務提供者在他的管理頁建好再給你的。他如果先跟你要一把「<b>公鑰</b>」，或給你 key 時多給一串 22 個字的<b>指紋</b>，那是<b>加密版</b>：做法寫在第 4 頁的小提示。" },
              { k: "note", t: "🧪 接 LLOP 這條路寫好了，還沒有在兩台真的電腦上完整跑過。卡住了請回報（網頁「設定 → 🙋 遇到問題？」）。" }] },
 
-    { id: "llop-terminal", branch: true, back: "llop-ready", next: "llop-extra", chapter: "選讀：接 LLOP",
-      title: "在 SYNOX 的資料夾打開黑色視窗",
+    { id: "llop-paste", branch: true, back: "llop-ready", next: "llop-model", chapter: "選讀：接 LLOP",
+      title: "在網頁貼上 API 連結和 key（不用打指令）",
+      body: ["打開 SYNOX 網頁的「<b>設定 → 🤖 AI</b>」。",
+             "「① 來源」選「<b>本地或自架（這台、家裡網路的電腦，或一個網址）</b>」。「③ 服務」選「<b>其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）</b>」。",
+             "「<b>伺服器網址</b>」：貼上服務提供者給你的 API 連結（整串照貼，<code>https://</code> 開頭）。",
+             "「<b>API 金鑰</b>」：貼上他給你的 key。"],
+      mock: "web-ai", stage: "llop-url", targets: [{ id: "svc", say: "1 選這個", place: "a" }, { id: "url", say: "2 貼 API 連結", place: "bs" }, { id: "key", say: "3 貼 key", place: "bs" }],
+      jump: { to: "llop-terminal", text: "服務提供者跟我要「公鑰」，或給了我一串指紋（加密版）" },
+      tips: [{ k: "if", t: "「③ 服務」只有「SYNOX 內建（Ollama、vLLM、LM Studio、其他 AI 伺服器）」一個：選它，下面「伺服器」那一格選「<b>其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）</b>」，API 連結貼到「網址」那一格。" },
+             { k: "ok", t: "這樣接<b>不用裝別的套件、不用打任何指令</b>。服務提供者只給你「連結＋key」的，都照這一頁做。" },
+             { k: "note", t: "key 存進 SYNOX 的保管箱，不會寫在設定檔裡。以後回來改別的設定，「API 金鑰」那一格留空就好：留空＝沿用原本的。" },
+             { k: "if", t: "下一頁按「列出模型」寫「❌ 連不到」：多半是連結貼少了一段，或服務提供者那台電腦現在沒開。跟他確認連結還能用。" }] },
+
+    { id: "llop-terminal", branch: true, back: "llop-paste", next: "llop-extra", chapter: "選讀：接 LLOP（加密版）",
+      title: "加密版：在 SYNOX 的資料夾打開黑色視窗",
       body: ["用檔案總管打開 <b>SYNOX 的資料夾</b>（裡面有 Setup.bat 的那一個）。",
              "點一下視窗上面<b>寫著資料夾位置的那一長條</b>，把裡面的字換成 <code>cmd</code>，按 <b>Enter</b>。",
              "會跳出一個黑色的視窗。接下來兩頁的指令，都打在這個視窗裡。"],
@@ -1055,7 +1073,7 @@ span.hl { display: inline-block; }
       tips: [{ k: "note", t: "黑色視窗裡那一行字的最後面應該是 <b>SYNOX&gt;</b>。不是的話，關掉它，確定你打開的是 SYNOX 的資料夾，再做一次。" },
              { k: "note", t: "指令可以用複製、貼上的：在黑色視窗裡按滑鼠<b>右鍵</b>就是貼上。" }] },
 
-    { id: "llop-extra", branch: true, back: "llop-terminal", next: "llop-add", chapter: "選讀：接 LLOP",
+    { id: "llop-extra", branch: true, back: "llop-terminal", next: "llop-add", chapter: "選讀：接 LLOP（加密版）",
       title: "第一次：裝 LLOP 要用的套件",
       body: ["在黑色視窗打下面這一行，按 <b>Enter</b>：",
              "<code class=\"cmd\">.venv\\Scripts\\python.exe -m synox deps sync --add llop</code>",
@@ -1066,7 +1084,7 @@ span.hl { display: inline-block; }
              { k: "if", t: "最後寫的是「✅ 套件跟這版要的一樣。」：以前就裝過了，直接看下一頁。" },
              { k: "if", t: "最後沒有 ✅：多半是連不到網路。檢查網路，再打一次同一行。" }] },
 
-    { id: "llop-add", branch: true, back: "llop-extra", next: "llop-pick", chapter: "選讀：接 LLOP",
+    { id: "llop-add", branch: true, back: "llop-extra", next: "llop-pick", chapter: "選讀：接 LLOP（加密版）",
       title: "把 API 連結和 key 存進這台電腦",
       body: ["在同一個黑色視窗打下面這一行。<b>最後面的網址，換成服務提供者給你的 API 連結</b>，再按 Enter：",
              "<code class=\"cmd\">.venv\\Scripts\\llmop client add-plain --profile home --api-link https://api.example.test/你的連結</code>",
@@ -1077,23 +1095,24 @@ span.hl { display: inline-block; }
              { k: "note", t: "<b>加密版</b>分兩步。① 先打這一行，把印出來的 <code>public_key:</code> 後面那一串傳給服務提供者（這是公鑰，可以給他；私鑰不會離開這台電腦）：<code class=\"cmd\">.venv\\Scripts\\llmop client prepare --profile home</code>② 他建好 key 之後，會給你 API 連結、key 和一串 22 個字的指紋。改打這一行（不用再打上面的 add-plain），它會問你 key：<code class=\"cmd\">.venv\\Scripts\\llmop client add --profile home --api-link https://api.example.test/你的連結 --fingerprint 那串指紋 --test</code>看到「<b>Worker fingerprint matches; pinned</b>」才算好。" },
              { k: "warn", t: "加密版出現「<b>指紋不符，可能被調包，沒有釘選</b>」：停下來，跟服務提供者重新核對指紋，不要繼續。" }] },
 
-    { id: "llop-pick", branch: true, back: "llop-add", next: "llop-model", chapter: "選讀：接 LLOP",
-      title: "回到網頁：選 LLOP，設定檔選 home",
+    { id: "llop-pick", branch: true, back: "llop-add", next: "@from", home: "done", chapter: "選讀：接 LLOP（加密版）",
+      title: "回到網頁：選 LLOP，設定檔選 home，測一下、存起來",
       body: ["回到 SYNOX 網頁的「<b>設定 → 🤖 AI</b>」。",
              "「① 來源」選「<b>遠端服務</b>」，「② 認證」選「<b>API 金鑰</b>」，「③ 服務」選「<b>LLOP（本地模型發布服務）</b>」。",
-             "下面會多一格「<b>LLOP 設定檔</b>」：選 <b>home</b>。"],
+             "下面會多一格「<b>LLOP 設定檔</b>」：選 <b>home</b>。",
+             "再按「<b>列出模型</b>」選一個，按「<b>測一下</b>」看到「<b>✅ 接得通</b>」，最後按「<b>存起來</b>」。"],
       mock: "web-ai", stage: "llop", targets: [{ id: "profile", say: "選 home", place: "a" }, { id: "refresh", say: "沒有 home？按這裡", place: "bs" }],
       tips: [{ k: "if", t: "選單裡沒有 home（只寫「（這台還沒有建好的設定檔）」）：按那一格下面的「<b>重新整理</b>」，再選一次。" },
-             { k: "if", t: "「LLOP（本地模型發布服務）」後面寫「（這台還不能用）」：第 3 頁的套件還沒裝好，或裝好之後還沒重新啟動 SYNOX。" }] },
+             { k: "if", t: "「LLOP（本地模型發布服務）」後面寫「（這台還不能用）」：按下面那顆「<b>安裝（SYNOX 自己下載、裝好）</b>」，或回上一頁的指令；裝好之後要重新啟動 SYNOX。" }] },
 
-    { id: "llop-model", branch: true, back: "llop-pick", next: "@from", home: "done", chapter: "選讀：接 LLOP",
+    { id: "llop-model", branch: true, back: "llop-paste", next: "@from", home: "done", chapter: "選讀：接 LLOP",
       title: "列出模型、測一下、存起來",
-      body: ["按「<b>列出模型</b>」，從清單選一個。（選好設定檔之後，它也會自己列一次。）",
+      body: ["按「<b>列出模型</b>」，從清單選一個。（貼好連結和 key 之後，它也會自己列一次。）",
              "按「<b>測一下</b>」，看到「<b>✅ 接得通</b>」。",
              "最後按「<b>存起來</b>」。之後你在對話裡說的話，就是服務提供者分享的那個模型在回答。"],
-      mock: "web-ai", stage: "llop-model", targets: [{ id: "list", say: "1 列出模型", place: "ae" }, { id: "test", say: "2 測一下", place: "a" }, { id: "save", say: "3 存起來", place: "bs" }],
+      mock: "web-ai", stage: "llop-model", targets: [{ id: "list", say: "1 列出模型", place: "ae" }, { id: "test", say: "2 測一下", place: "r" }, { id: "save", say: "3 存起來", place: "bs" }],
       tips: [{ k: "ok", t: "模型選錯也不會讓 SYNOX 起不來，只是跟 AI 聊天會失敗。回到這一頁重選就好。" },
-             { k: "if", t: "之後哪一天出現「<b>API 連結已更換</b>」：服務提供者換了連結。跟他拿新的，在黑色視窗打這一行（最後面換成新的連結）：<code class=\"cmd\">.venv\\Scripts\\llmop client set-link --profile home https://api.example.test/新的連結</code>" },
+             { k: "if", t: "之後哪一天出現「<b>API 連結已更換</b>」：服務提供者換了連結。跟他拿新的連結，回到「設定 → 🤖 AI」，把它貼到「伺服器網址」那一格，按「測一下」、「存起來」。（加密版的人：在黑色視窗打 <code>.venv\\Scripts\\llmop client set-link --profile home 新的連結</code>）" },
              { k: "if", t: "出現「<b>請求太頻繁</b>」或「<b>這把金鑰的 token 用量到上限</b>」：服務提供者給每把 key 設了用量上限。照畫面上寫的「請等約幾秒／幾分鐘再試」，等一下再聊。" },
              { k: "if", t: "出現「<b>這把 API key 已被管理員停用</b>」：重打 key 沒有用，請聯絡服務提供者，請他重新啟用或給你一把新的 key。" }] },
 
@@ -1510,28 +1529,36 @@ span.hl { display: inline-block; }
        step.stage 決定畫到哪一步；字照 app.html、src/synox/llm/sources.py 與 ntu_easy_llm 的來源目錄 */
     "web-ai": function (step) {
       var st = (step && step.stage) || "open";
-      var FAM = ["本地（這台或家裡網路的電腦）", "遠端服務", "先不用 AI"];
+      var FAM = ["本地或自架（這台、家裡網路的電腦，或一個網址）", "遠端服務", "先不用 AI"];
       var AUTH = ["API 金鑰", "訂閱登入（這台已登入的官方程式）"];
       var LLOP = "LLOP（本地模型發布服務）";
-      var SVC = ["OpenAI", "Anthropic（Claude API）", "Google Gemini", "其他 OpenAI 相容服務", LLOP + "（這台還不能用）"];
+      var SVC = ["OpenAI", "Anthropic（Claude API）", "Google Gemini", "遠端 AI 伺服器（貼網址＋金鑰：LLOP 連結、公司閘道）", LLOP + "（這台還不能用）"];
+      var OTHER = "其他 AI 伺服器（貼網址：自架的、遠端 LLOP 連結）";
       function kv(label, value, hl) { return '<div class="kv"><b>' + label + '</b><span class="field sel"' + (hl ? ' data-hl="' + hl + '"' : '') + '>' + value + ' ▾</span></div>'; }
       function opts(rows, on, dis) {
         return '<div class="opts" role="presentation">' + rows.map(function (r, i) {
           return '<span class="' + (i === on ? "on" : "") + (i === dis ? " dis" : "") + '">' + r + '</span>'; }).join("") + '</div>';
       }
-      var llop = st === "llop" || st === "llop-model";
+      var llop = st === "llop";
       var body = "";
-      if (st === "open") {
+      if (st === "llop-url") {
+        body = kv("① 來源", FAM[0], "fam") + kv("③ 服務", OTHER, "svc") +
+          '<span class="lab">伺服器網址</span><span class="field" data-hl="url">https://…（服務提供者給的 API 連結）</span>' +
+          '<span class="lab">API 金鑰（選填）</span><span class="field" data-hl="key">••••••••••••••••••••</span>';
+      } else if (st === "open") {
         body = kv("① 來源", FAM[2], "fam");
       } else if (st === "source") {
         body = kv("① 來源", FAM[1], "fam") + opts(FAM, 1);
       } else if (st === "auth") {
         body = kv("① 來源", FAM[1]) + kv("② 認證", AUTH[0], "auth") + opts(AUTH, 0);
+      } else if (st === "llop-model") {
+        body = kv("① 來源", FAM[0]) + kv("③ 服務", OTHER, "svc");
       } else {
         body = kv("① 來源", FAM[1]) + kv("② 認證", AUTH[0]) + kv("③ 服務", llop ? LLOP : SVC[0], "svc");
       }
       if (st === "service") {
-        body += opts(SVC, 0, 4) + '<span class="faint m-sm">反灰的：' + LLOP + '：要先安裝 ntu_easy_llm[llop]。</span>' +
+        body += opts(SVC, 0, 4) + '<span class="faint m-sm">反灰的（這台還不能用）：' + LLOP + '：要先裝它需要的套件。</span>' +
+          '<span class="b" style="justify-self:start">安裝（SYNOX 自己下載、裝好）</span>' +
           '<span class="lab">API key（留空＝沿用原本的）</span><span class="field" data-hl="key">••••••••••••••••</span>';
       }
       if (st === "model" || st === "test") {
@@ -1544,7 +1571,7 @@ span.hl { display: inline-block; }
           '<span class="faint m-sm">服務提供者（管理員）會給你「API 連結＋key」。先在這台電腦的終端機存成設定檔：明文用 llmop client add-plain；加密先 llmop client prepare（把印出的公鑰給管理員），拿到 key 後再 llmop client add。存好按「重新整理」，這裡只選設定檔名稱。</span>' +
           '<span class="b" data-hl="refresh" style="justify-self:start">重新整理</span>';
       }
-      if (st === "llop-model") {
+      if (st === "llop-model" || st === "llop") {
         body += '<span class="lab">⑤ 模型（可以按「列出模型」從清單選，也可以自己輸入）</span>' +
           '<div class="row"><span class="field sel" style="flex:1">（選一個模型，2 個） ▾</span><span class="b" data-hl="list">列出模型</span></div>' +
           '<span class="faint m-sm">找到 2 個模型。</span>';
