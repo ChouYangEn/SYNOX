@@ -1,5 +1,17 @@
 # Changelog
 
+## 未發佈
+
+- **本地小模型讀了說明書，就叫得到那個工具**：本地模型與 context 小的分享來源每輪只拿到一部分工具，以前 AI 讀了說明書、
+  知道該用哪個工具，那個工具卻常常不在清單裡。現在 AI 讀說明書（`skill_read`）時，那個工具宣告的工具會同時加進它的清單，
+  下一步就能直接叫，同一段對話之後也一直在；還沒讀過的工具叫了不會執行，會被告知先讀哪一份（不會用沒看過的參數格式亂寫資料）。
+  雲端與 Claude Code 照舊（預設只對有每輪工具上限的來源開；`config.json` 的 `agent.skill_load`：`auto`｜`on`｜`off`）。
+- **私人工具不給雲端的 AI**：工具作者在 pack.json 的 `agent` 寫 `"remote": false`，遠端的 AI 來源（雲端、Claude Code、
+  LLOP 這類分享來源）預設完全看不到它；要給的話在 `config.json` 的 `agent.remote_skills` 寫上工具名。本機模型照常。
+- 工具作者：pack.json 的 `agent` 多 `tools`、`also`、`not`、`confusable`、`remote`，說明書主題可以帶自己的 `tools`
+  （[pack-format.md](docs/pack-format.md)、[ADR 0056](docs/adr/0056-skill-read-loads-tools.md)）；健康檢查會提醒寫錯的宣告。
+  用了這幾鍵的工具要用 `requires.synox` 擋掉不認得它們的舊版。
+
 ## 0.3.0-alpha.6（2026-12-05）
 
 這版重點：**第一次有簽章的版本**——`Update.bat` 與網頁「檢查更新」可以驗簽章後一鍵更新；功能與 0.3.0-alpha.5 相同。

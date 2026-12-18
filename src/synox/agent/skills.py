@@ -34,8 +34,12 @@ class Skill:
     when: str = ""
     topics: Dict[str, str] = field(default_factory=dict)      # 主題名 → 檔案的完整路徑
     warnings: List[dict] = field(default_factory=list)       # 這個工具的標記警告（ADR 0041；pack.json 的 warnings）
+    pack: str = ""                                           # 屬於哪個工具（索引的名字；from_packs 填）
+    text: str = ""                                           # path 是 ""＝沒有 SKILL.md，正文是這段（agent/skillload.py 產生）
 
     def body(self) -> str:
+        if not self.path:
+            return self.text
         return parse(read_text(self.path))[1]
 
     def note(self, long: bool = True) -> str:
@@ -85,6 +89,7 @@ def from_packs(packs) -> List[Skill]:
             topics = (getattr(pack.manifest, "agent", None) or {}).get("topics") or {}
             skill.topics = {k: os.path.join(pack.manifest.folder, v) for k, v in topics.items()}
             skill.warnings = [dict(w) for w in getattr(pack.manifest, "warnings", None) or []]
+            skill.pack = pack.manifest.name
             out.append(skill)
     return out
 

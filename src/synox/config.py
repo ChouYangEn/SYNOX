@@ -40,6 +40,9 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                多少天沒動的段丟掉（0＝不丟）；沒有保管箱＝不存（docs/adr/0049）
                ＋ "status_card": false, "status_card_end": "delete"   AI 跑一輪時聊天最下面一張不響的狀態卡、
                                                送出順序「答案 → 面板 → 核准卡 → 提醒 → 錯誤」；預設關（docs/adr/0050）
+               ＋ "skill_load": "auto", "remote_skills": []   AI 讀了說明書（skill_read）才把那個工具宣告的工具加進清單
+                                               （auto＝有每輪工具上限的來源）；私人工具（agent.remote=false）預設不給遠端的
+                                               AI 來源，寫在 remote_skills 才給（docs/adr/0056）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -599,6 +602,19 @@ def parse_agent(value) -> "tuple[dict, list]":
             out["status_card_end"] = value["status_card_end"]
         else:
             problems.append("config.json 的 agent.status_card_end 只能是 delete 或 line，先用預設 delete。")
+    # 讀說明書就載入工具、私人工具給不給遠端來源（docs/adr/0056）：只有寫了才放進來，寫錯＝不放＋一句
+    from synox.agent import skillload
+    if skillload.MODE_KEY in value:
+        try:
+            out[skillload.MODE_KEY] = skillload.parse_mode(value[skillload.MODE_KEY])
+        except ValueError:
+            problems.append("config.json 的 agent.skill_load 只能是 auto、on 或 off，先用預設 auto。")
+    if skillload.REMOTE_KEY in value:
+        try:
+            out[skillload.REMOTE_KEY] = skillload.parse_remote(value[skillload.REMOTE_KEY])
+        except ValueError:
+            problems.append(f"config.json 的 agent.remote_skills 要是工具名的清單（最多 {skillload.REMOTE_MAX} 個），"
+                            "先當作沒寫（私人工具都不給遠端的 AI 來源）。")
     return out, problems
 
 

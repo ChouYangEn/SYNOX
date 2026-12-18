@@ -230,6 +230,39 @@ SYNOX 載入完所有工具後，把系統能力（提醒、排程…）和每�
 - 系統能力（⏰ 提醒、🗓 排程、🔔 通知）走同一個登記口（`agent.index.register_system`），規則跟工具一樣。
 - `synox-sdk init` 產生的新工具骨架已經寫好一個 `agent` 區塊（`index` 改成你的、`triggers` 填上使用者常說的字）。
 
+#### 讀說明書就載入工具：`tools`、`also`、`not`、`confusable`、`remote`（[ADR 0056](adr/0056-skill-read-loads-tools.md)）
+
+小模型（本地、context 小的分享來源）每輪只拿到一部分工具。`agent.skill_load` 開著時（預設 auto＝這類來源），
+AI 呼叫 `skill_read(name)` 讀你的說明書，**你在這裡宣告的工具同時加進它的工具清單**，下一步就能直接叫；
+還沒讀過的工具它叫了也不會執行（會被告知先讀哪一份）。全部選填：沒寫＝讀了就載入整組指令（一次最多 16 個，超過的再讀一次載入下一批）。
+
+```json
+"agent": {
+  "index": "記一筆支出或收入、看這個月花多少、設預算",
+  "triggers": ["記帳", "花了"],
+  "skill": { "file": "SKILL.md",
+             "topics": { "budget": { "file": "skills/budget.md", "tools": ["budget"] } } },
+  "tools": ["add", "list"],
+  "also": ["note__add"],
+  "not": "要「到時間提醒我」不是這個，是提醒",
+  "confusable": "writing",
+  "remote": false
+}
+```
+
+| 欄位 | 意思 | 規則 |
+|---|---|---|
+| `tools` | 讀說明書（總表）時載入的指令，照這個順序 | 這個工具自己的指令名（不帶群組）、最多 16 個；kind=cli 對 `commands`、kind=mcp 對 `tools_allow`，kind=python 載入後對不到的丟掉並記 log |
+| `skill.topics.<主題>` | 原本寫檔名；也可以寫 `{"file": "…", "tools": ["指令名"]}`：帶 `topic` 讀那一章時載入那幾個（沒寫 `tools` 的章載入總表那幾個） | 同 `tools` |
+| `also` | 說明書會叫到的**別組**工具 | 完整名字 `群組__指令`、最多 8 個；沒裝那個工具＝不載入（doctor 提醒）。升級時新增＝升級報告**紅字** |
+| `not` | 不是什麼／容易跟誰搞混：能力清單那一行附「（不是：…）」 | 一行、60 字，同 `index` 的檢查 |
+| `confusable` | 容易混淆的一組的代號（例如筆記、記事板、暫存都寫 `writing`）：讀其中一個時，結果最前面先列同組每個一行＋「分不清就先問」 | 小寫英數字、`-`、`_`，32 字內；同組只有自己一個＝doctor 提醒 |
+| `remote` | `false`＝私人／機密：**遠端的 AI 來源預設看不到這個工具**（能力清單、說明書、工具都不給，叫到了也當作沒有），使用者在 config 的 `agent.remote_skills` 寫上工具名才給。本機模型照常 | 只收 true／false。拿掉 `false`＝升級報告**紅字** |
+
+- 載入的範圍**只看這裡的宣告**，再跟「這個人、這一輪能用的工具」取交集：宣告不會多給權限，每次呼叫照舊過驗證、權限與確認卡。
+  工具結果、說明書內文、使用者的話裡出現的工具名不會讓任何工具被載入。
+- 「使用者會怎麼講」沿用 `triggers`。這幾鍵跟 `trace` 一樣，**認得它們的 SYNOX 才裝得進去**，寫了就用 `requires.synox` 擋掉舊版。
+
 ### `requires.packs`／`requires.system`（相依）
 
 ```json

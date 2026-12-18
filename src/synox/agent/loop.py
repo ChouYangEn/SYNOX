@@ -78,6 +78,7 @@ from synox.agent import statuscard as card_mod
 from synox.agent import prompt as prompt_mod
 from synox.agent import quote as quote_mod
 from synox.agent import said as said_mod
+from synox.agent import skillload as skillload_mod
 from synox.agent import skills as skills_mod
 from synox.agent import steer as steer_mod
 from synox.agent import stop as stop_mod
@@ -222,6 +223,24 @@ class TurnState:
     earlier: list = field(default_factory=list)
     current: str = ""
     spoken: str = ""
+    # 讀說明書就載入工具（docs/adr/0056，agent.skill_load）：這一輪的狀態；None＝沒開（跟以前一模一樣）
+    skill: Optional["SkillTurn"] = None
+    readable: Optional[list] = None  # skill_read 讀得到的（開著時含沒有 SKILL.md 的工具；None＝skills）
+
+
+@dataclass
+class SkillTurn:
+    """skill_load 開著的一輪：可讀單位、這段對話的 Toolset（子輪＝None：不留到之後）、這一輪讀過的、載入了幾次、上限。"""
+    units: list
+    toolset: Optional[skillload_mod.Toolset]
+    cap_tokens: Optional[int]
+    cap_count: Optional[int]
+    read: set = field(default_factory=set)
+    loads: int = 0
+    dirty: bool = False
+
+    def unit(self, name: str):
+        return next((u for u in self.units if u.name == name), None)
 
 
 class UsageBook:
@@ -310,6 +329,7 @@ class AgentLoop:
         self._busy: set = set()                          # 檔讀不到（別的程序在升級）的人：之後讀到時接在後面
         self._tomb: Dict[int, set] = {}                  # 忘掉了、但還沒從檔裡刪掉的段（人 → 檔裡的段名）：讀檔時跳過、寫成功才拿掉
         self._card_owner: Dict[str, object] = {}         # 卡片結果記號 → 屬於誰（每人各自的上限，_cap_cards）
+        self._toolsets: Dict[object, skillload_mod.Toolset] = {}   # 每段對話讀說明書載入過的工具（docs/adr/0056；只在記憶體）
         # 輪中插話與中斷（docs/adr/0051）：只在這裡讀一次（set_adapter 不改它；換值要重開），頻道 AI 永遠關。
         # 關＝每段對話一把 threading.Lock（照舊）；開＝每段對話一條先進先出的佇列（TurnLane）＋插話的 hook。
         self.steering: bool = steer_mod.enabled(self.agent) and self.turn_kind != kernel.TURN_ROOM
@@ -712,6 +732,7 @@ class AgentLoop:
         self._ensure(key)                                 # 存檔（docs/adr/0049）：檔裡的那一段也要忘掉
         self._touched.pop(key, None)
         self._wakes.pop(key, None)
+        getattr(self, "_toolsets", {}).pop(key, None)    # 讀說明書載入過的工具（docs/adr/0056）一起忘掉
         gone = self.history.pop(key, [])
         self._forget_card_results(gone)
         self._drop_lock(key)
@@ -764,16 +785,29 @@ class AgentLoop:
     # ── 提示 ─────────────────────────────────────────────────────────
 
     def visible_packs(self, user):
-        """這個人看得到的 pack（connector 除外）：系統提示與技能清單只放這些，別人的功能名稱不進他的提示。"""
+        """這個人看得到的 pack（connector 除外）：系統提示與技能清單只放這些，別人的功能名稱不進他的提示。
+        私人工具（agent.remote=false，docs/adr/0056）：遠端的 AI 來源預設不列（config agent.remote_skills 明列才列）。"""
         registry = self.app.registry
+        hidden = self.withheld()
         out = []
         for p in self.app.extras.get("synox_packs", []):
             if getattr(p.manifest, "registered_only", p.manifest.kind in ("connector", "mcp")):
+                continue
+            if p.manifest.name in hidden:
                 continue
             group = registry.node(p.manifest.group)
             if user is None or (group is not None and registry.visible(user, group)):
                 out.append(p)
         return out
+
+    def withheld(self) -> Dict[str, str]:
+        """{工具名: 群組}：這個 AI 來源不給的私人工具（docs/adr/0056）。本機來源、沒有私人工具＝{}。
+        能力清單、說明書、工具清單、每次呼叫都看這一份（叫到了也不執行）。"""
+        app = getattr(self, "app", None)
+        packs = (getattr(app, "extras", None) or {}).get("synox_packs", []) if app is not None else []
+        if not packs:
+            return {}
+        return skillload_mod.withheld(packs, getattr(self, "adapter", None), getattr(self, "agent", None))
 
     def system_prompt(self, skills, tools, native: bool, user=None, nonce: str = "") -> str:
         """提示的第 1～5 層（agent/prompt.py）：身分、行為守則與承諾規則、能力清單（工具登記索引）、說明書索引、
@@ -856,7 +890,10 @@ class AgentLoop:
         return ai_decision(self.app, user, node, chat_id=chat_id)
 
     def tools_for(self, user, chat_id: int):
-        return tools_mod.build(self.app.registry, lambda n: self.usable(user, n, chat_id), self.app)
+        hidden = [g for g in self.withheld().values() if g]       # 私人工具（docs/adr/0056）：這個來源不給
+        return tools_mod.build(self.app.registry,
+                               lambda n: None if hidden and skillload_mod.in_groups(n.path, hidden)
+                               else self.usable(user, n, chat_id), self.app)
 
     def usable(self, user, node: Node, chat_id: int):
         """給 AI 的工具清單：decision（權限，唯一的判斷）放行、而且現在沒有壞掉（health：broken／needs_action／quarantined
@@ -874,9 +911,12 @@ class AgentLoop:
                 return ""
             limit = health.prompt_lines(self.app)
             lines: List[str] = []
+            hidden = [g for g in self.withheld().values() if g]      # 私人工具（docs/adr/0056）：名字也不給這個來源
             for node in self.app.registry.leaves():
                 if len(lines) >= limit:
                     break
+                if hidden and skillload_mod.in_groups(node.path, hidden):
+                    continue
                 entry = health.hidden(self.app, node.path, user)
                 if entry is not None and self.decision(user, node, chat_id) is not None:
                     lines.append(health.unavailable_line(node, entry))
@@ -1386,7 +1426,8 @@ class AgentLoop:
         """使用者自己取的指令名稱與符號（synox/aliases.py）：只給本人、只在私訊；頻道 AI（agent/room.py）換成永遠 ""。"""
         from synox import aliases
         try:
-            return aliases.prompt_block(self.app, user, chat_id, nonce, query)
+            hidden = [g for g in self.withheld().values() if g]     # 私人工具的自訂名字不給遠端來源（docs/adr/0056）
+            return aliases.prompt_block(self.app, user, chat_id, nonce, query, hidden=hidden)
         except Exception:
             logging.exception("[AGENT] alias block failed (ignored)")
             return ""
@@ -1616,9 +1657,14 @@ class AgentLoop:
         images：這一輪的圖（只放在這一則 user 訊息，不進記憶）。
         seed：證據帳本一開始就有的（叫醒的那一輪：卡片執行的那一筆）；wake：叫醒的那一輪（AI 回 〔沒事〕＝不送出、不記）。"""
         asked = text if shown is None else shown
-        skills = skills_mod.from_packs(self.visible_packs(user))
+        packs = self.visible_packs(user)
+        skills = skills_mod.from_packs(packs)
         tools = self.tools_for(user, chat_id)
-        if skills:
+        limit = toolpick.limit_for(self.llm, self.adapter)
+        units = self.skill_units(user, packs, skills) if self.skill_mode(limit) else None
+        if units:                                    # 讀說明書就載入工具（docs/adr/0056）：每個工具都讀得到（沒有 SKILL.md 也行）
+            tools.append(skillload_mod.read_spec(units))
+        elif skills:
             tools.append(skills_mod.read_tool_spec(skills))
         commands = [t for t in tools if t.name != skills_mod.SKILL_READ]
         if commands:                                 # 做不到的出口（docs/adr/0011）：有指令工具才給，沒有工具的對話照舊
@@ -1643,6 +1689,9 @@ class AgentLoop:
         full_tools = tools
         named = self.alias_keep(user, chat_id, asked)   # 他用自己取的指令名字說話：那個工具一定在這一輪的清單裡
         tools = self.pick_tools(full_tools, asked, named)  # 每輪工具數上限（docs/adr/0014）；預設只對本地／弱來源
+        skill_turn = None
+        if units:                                    # 這段對話之前讀說明書載入過的工具接在後面（只加不換；輪界才收）
+            tools, skill_turn = self._skill_turn(chat_id, user, units, tools, full_tools)
         soul = self.soul_block(user, chat_id, nonce, asked)
         alias = self.alias_block(user, chat_id, nonce, asked)
         unavailable = self.health_note(user, chat_id)
@@ -1690,7 +1739,81 @@ class AgentLoop:
             stop_words=self.stop_words(native), ledger=ledger, warned=[], typing=getattr(api, "typing", None),
             start=StartInfo(tools=len(tools), tools_all=len(full_tools), history=len(history), images=image_count,
                             files=len(files or ()), quote=quote is not None, native=native, chars=len(asked or ""),
-                            model=str(getattr(self.adapter, "name", "") or ""), prompt=text or ""))
+                            model=str(getattr(self.adapter, "name", "") or ""), prompt=text or ""),
+            skill=skill_turn, readable=[u.skill for u in units] if units else None)
+
+    # ── 讀說明書就載入工具（docs/adr/0056；agent.skill_load 關著＝下面都不會被叫）────────────────
+
+    def skill_mode(self, limit: int) -> bool:
+        """這一輪開不開：agent.skill_load（auto＝這一輪有每輪工具上限）。頻道 AI 不開（它的提示與工具是另一套）。"""
+        if self.turn_kind == kernel.TURN_ROOM:
+            return False
+        return skillload_mod.enabled(getattr(self, "agent", None), limit)
+
+    def skill_units(self, user, packs, skills) -> list:
+        """這個人看得到的可讀單位（私人工具已經被 visible_packs 濾掉）。出錯＝[]（照以前的 skill_read）。"""
+        from synox.agent import index as index_mod
+        try:
+            return skillload_mod.units(index_mod.visible_entries(self.app, user, packs), skills)
+        except Exception:
+            logging.exception("[AGENT] skill units failed (falling back to plain skill_read)")
+            return []
+
+    def _skill_turn(self, chat_id: int, user, units, tools, full_tools):
+        """這一輪開始前：這段對話載入過的工具（Toolset）先對全集與上限收一次（輪界才收），再接在挑好的清單後面。"""
+        state = getattr(self._ctx, "budget", None)
+        limit = int(state.get("limit") or 0) if isinstance(state, dict) else 0
+        cap_tokens, cap_count = skillload_mod.session_cap(limit)
+        key = self.memory_key(chat_id, user)
+        toolset = self._toolsets.get(key)
+        if toolset is None:
+            toolset = self._toolsets[key] = skillload_mod.Toolset()
+        skillload_mod.log_dropped(toolset.prune(full_tools, cap_tokens, cap_count))
+        tools = skillload_mod.extend(tools, toolset.names(), full_tools)
+        return tools, SkillTurn(units=units, toolset=toolset, cap_tokens=cap_tokens, cap_count=cap_count)
+
+    def _skill_read(self, st: TurnState, call: ToolCall) -> Tuple[str, bool, bool]:
+        """skill_load 開著時的 skill_read：回說明＋把那個單位宣告的工具接在這一輪清單的最後（也記進這段對話的 Toolset）。
+        載入範圍只看宣告（資料）與全集（權限已過）；同一輪再讀同一份只回短句；一輪最多載入 PER_TURN_LOADS 次。"""
+        problem = gate4.check_skill_read(call.args)
+        if problem:
+            self._outcome("gate4")
+            return problem, False, False
+        sk = st.skill
+        name = str((call.args or {}).get("name", "")).strip()
+        topic = str((call.args or {}).get("topic") or "").strip()
+        unit = sk.unit(name)
+        if unit is None:
+            self._outcome("skill")
+            return skills_mod.read_skill(st.readable or [], name, topic or None), False, False
+        key = (unit.name, topic)
+        again = key in sk.read
+        loaded = sk.toolset.names() if sk.toolset is not None else [t.name for t in st.tools]
+        res = skillload_mod.plan(unit, topic, st.tools, st.full_tools, loaded=loaded,
+                                 cap_tokens=sk.cap_tokens, cap_count=sk.cap_count)
+        busy = bool(res.added) and sk.loads >= skillload_mod.PER_TURN_LOADS
+        if busy:
+            res = skillload_mod.LoadResult(already=res.already)
+        if res.added:
+            st.tools = list(st.tools) + res.added             # 只加不換：接在最後，不重排
+            sk.loads += 1
+            sk.dirty = True
+            if sk.toolset is not None:
+                sk.toolset.add(key, [t.name for t in res.added])
+            logging.info("[AGENT] skill load: %s%s added %d tool(s)", unit.name, f"/{topic}" if topic else "",
+                         len(res.added))
+        elif sk.toolset is not None and key in sk.toolset.loads:
+            sk.toolset.add(key, [])                           # 再讀一次＝最近用過
+        sk.read.add(key)
+        self._outcome("skill")
+        if again:
+            text = skillload_mod.again_text(unit, topic, res)
+        else:
+            body = skills_mod.read_skill([unit.skill], unit.name, topic or None)
+            text = skillload_mod.result_text(unit, body, res, sk.units)
+        if busy:
+            text += "\n" + skillload_mod.busy_text(unit)
+        return text, False, True
 
     def _step_model(self, api, chat_id: int, user, st: TurnState):
         """一步的「叫模型」：輪中額度（E06）、before_model、typing、_chat、三種錯誤（E07～E09）、_record、after_model。
@@ -1863,6 +1986,9 @@ class AgentLoop:
         keep = self.opt("keep_text") and sub is None
         st.current = (said or "").strip() if keep else ""      # 這一步跟工具呼叫一起寫的字（docs/adr/0054）
         ran = calls
+        # 這一步開始時給模型看的工具（docs/adr/0056）：同一則回覆裡先 skill_read(X) 再叫 X 的工具，後者模型其實沒看過規格，
+        # 照這份快照判斷「還沒載入」（下一步才叫得到）
+        offered_now = {t.name for t in st.tools} if st.skill is not None else set()
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
                 if sub is not None:
@@ -1901,8 +2027,19 @@ class AgentLoop:
                     if sub is not None and call.name not in sub.allowed:   # 子輪只叫得到給它的（只能收窄；給的仍經 decide）
                         self._outcome("denied")
                         result, carded, ok = f"沒有 {call.name} 這個工具（或你不能用）。", False, False
+                    elif st.skill is not None and call.name == skills_mod.SKILL_READ:
+                        result, carded, ok = self._skill_read(st, call)     # 讀說明書就載入工具（docs/adr/0056）
+                    elif st.skill is not None and call.name not in offered_now:
+                        # 還沒載入的工具不執行（模型沒看過它的參數格式）：用得到的才告訴它先讀哪一份；
+                        # 沒權限、私人、載入範圍外的＝跟沒有這個工具一樣，名字與歸屬都不透露（docs/adr/0056）
+                        self._outcome("denied")
+                        result, carded, ok = skillload_mod.not_loaded(
+                            call.name, st.skill.units, [t.name for t in st.full_tools]), False, False
                     else:
-                        result, carded, ok = self.call_tool(api, chat_id, user, call, st.skills)
+                        result, carded, ok = self.call_tool(api, chat_id, user, call,
+                                                            st.readable if st.readable is not None else st.skills)
+                        if st.skill is not None and st.skill.toolset is not None and ok:
+                            st.skill.toolset.touch(call.name)    # 最近用過（輪界要收的時候最後才收）
                 finally:
                     self._ctx.speak = None
                     self._phase(ctx, "idle")
@@ -1946,7 +2083,11 @@ class AgentLoop:
                 st.messages.append(Message(TOOL, wrapped, tool_call_id=call.id, name=call.name))
             else:
                 st.messages.append(Message(USER, textproto.result_message(call.name, wrapped)))
-        if len(st.tools) < len(st.full_tools) and toolpick.outside(ran, st.tools, st.full_tools):
+        if st.skill is not None:
+            if st.skill.dirty and not st.native:           # 文字協定的工具清單寫在系統提示裡：載入了新工具就重建
+                st.messages[0] = Message(SYSTEM, st.build_prompt(st.tools))
+            st.skill.dirty = False                         # skill_load 開著：沒有「退回全集」（沒載入的不執行）
+        elif len(st.tools) < len(st.full_tools) and toolpick.outside(ran, st.tools, st.full_tools):
             # 叫了清單外、但他有權的工具（call_tool 照常判斷與執行了）：下一步起給全部（退回機制，docs/adr/0014）
             logging.info("[AGENT] chat %s: AI called a tool outside the picked %d; offering all %d from now on",
                          chat_id, len(st.tools), len(st.full_tools))
@@ -2229,7 +2370,9 @@ class AgentLoop:
         if problem:
             return problem, False
         ctx.delegations += 1
-        tools, allow, held = delegate_mod.narrow(self, user, chat_id, st.full_tools, args.get("tools"))
+        # skill_load 開著（docs/adr/0056）：子輪只從父輪現在看得到的（已載入的）裡收窄，不從全集——沒載入的父輪自己也叫不到
+        parent_tools = st.tools if st.skill is not None else st.full_tools
+        tools, allow, held = delegate_mod.narrow(self, user, chat_id, parent_tools, args.get("tools"))
         remaining = ctx.limits.steps - st.step
         usage = ctx.usage or {}
         used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
@@ -2329,7 +2472,8 @@ class AgentLoop:
             stop_words=self.stop_words(native), ledger=ledger, warned=[], typing=getattr(api, "typing", None),
             start=StartInfo(tools=len(picked), tools_all=len(offered), history=0, images=0, files=0, quote=False,
                             native=native, chars=len(asked), model=str(getattr(self.adapter, "name", "") or ""),
-                            prompt=task))
+                            prompt=task),
+            readable=parent.readable if skills else None)   # 子輪不載入工具（工具已經收窄），skill_read 只讀說明
 
     def _sub_body(self, api, chat_id: int, user, child: TurnContext, st: TurnState) -> None:
         """子輪的步驟：同一套 _parse_reply、_run_calls（出口由 ctx.kind 分流）；沒有閘門、不 say、不寫記憶。
@@ -2426,6 +2570,8 @@ class AgentLoop:
             return (skills_mod.read_skill(skills, name, (call.args or {}).get("topic")), False,
                     any(s.name == name for s in skills))
         node = tools_mod.node_for(registry, call.name)
+        if node is not None and skillload_mod.in_groups(node.path, [g for g in self.withheld().values() if g]):
+            node = None                                          # 私人工具不給這個來源（docs/adr/0056）：叫到了也當作沒有
         decision = self.decision(user, node, chat_id) if node is not None else None
         if decision is None:
             self._outcome("denied")
