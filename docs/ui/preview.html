@@ -8225,7 +8225,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       if (on) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
     });
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    if (view === "chat") { loadChats(); pollTimer = setInterval(poll, 2000); }
+    if (view === "chat") { loadChats(); pollTimer = setInterval(pollVisible, 2000); }
     if (view === "tools") { loadTools(); }
     if (view === "archive") { loadArchive(); }
     if (view === "settings") { loadSettings(); openStaged(); }
@@ -8492,6 +8492,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       if (n >= 120) { t.textContent = PEND.maybe; clearInterval(pend.timer); }
     }, 1000);
   }
+  // 分頁藏起來（切到別的分頁、視窗縮小）就不每 2 秒問一次；回來馬上補問一次
+  function pollVisible() { if (!document.hidden) { poll(); } }
+  document.addEventListener("visibilitychange", function () { if (pollTimer) { pollVisible(); } });
   function poll() {
     if (!current || !me) { return; }
     var id = current;
