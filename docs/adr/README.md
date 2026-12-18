@@ -87,5 +87,6 @@
 | [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 | [0056](0056-skill-read-loads-tools.md) | 讀說明書就載入它宣告的工具：`agent.skill_load`（auto＝有每輪工具上限的來源）、pack.json `agent` 的 `tools`／`also`／`not`／`confusable`／`remote` 與主題的 `tools`、清單只加不換（輪界才收）、沒載入的不執行、每次／每輪／整段對話的上限、載入範圍只看宣告；私人工具（`remote: false`）不給遠端來源，`agent.remote_skills` 明列才給；修訂 0014 決定 4 | 已實作（分支 `feat/skill-load-tools`；真模型待實測） |
 | [0058](0058-child-process-lifecycle.md) | 子程序與記憶體的一生：一本帳（`synox/procs.py`，`app.on_stop`＋atexit 全收）、會開孫程序的一律整棵樹開與收（Windows KILL_ON_JOB_CLOSE 的 Job Object，SYNOX 當掉也收）、`claude -p` 逾時也殺整棵樹、同時最多 4 個、`--no-session-persistence`；只有重開才放得掉的（移除／升級過的 Python 工具）列進「🔄 重新啟動」的原因；修訂 0051 §8 | 已實作第一批（分支 `claude/process-lifecycle`；Windows 真機待驗） |
+| [0059](0059-deferred-recovery-and-catch-up.md) | AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；選用的 ClaudeTimerResetter 免費用量查詢（`agent.deferred_usage_tool`）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

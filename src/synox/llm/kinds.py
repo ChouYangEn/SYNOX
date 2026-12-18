@@ -79,16 +79,69 @@ WAIT_KINDS = ("rate_limited", "quota_exhausted", "overloaded")
 _MAX_WAIT = 7 * 86400          # 超過一週的 Retry-After 當成沒給（不合理的值不照抄給人看）
 
 
-def retry_after_of(error) -> Optional[float]:
-    """例外帶的 Retry-After 秒數（ntu_easy_llm 的錯誤有 `.retry_after`；沒有就看 `.headers`）；沒有或不合理＝None。"""
-    value = getattr(error, "retry_after", None)
+# 沒有 Retry-After 時看的重置時間標頭（docs/adr/0059 §1）：Anthropic 的 anthropic-ratelimit-*-reset（RFC 3339 或 epoch 秒）
+RESET_HEADERS = ("anthropic-ratelimit-unified-reset", "anthropic-ratelimit-requests-reset",
+                 "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset",
+                 "anthropic-ratelimit-output-tokens-reset")
+
+
+def _header(headers, name: str):
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    value = headers.get(name)
     if value is None:
-        headers = getattr(error, "headers", None)
-        if headers is not None and hasattr(headers, "get"):
-            value = headers.get("Retry-After") or headers.get("retry-after")
+        value = headers.get(name.lower()) if name != name.lower() else headers.get(name.title())
+    return value
+
+
+def _until(value, now: float) -> Optional[float]:
+    """標頭的「到什麼時候」→ 還有幾秒：數字（秒數；很大的當 epoch）、HTTP 日期（Retry-After 的另一種寫法）、RFC 3339。"""
+    if value is None:
+        return None
+    text = str(value).strip()
     try:
-        seconds = float(value)
-    except (TypeError, ValueError):
+        number = float(text)
+    except ValueError:
+        number = None
+    if number is not None:
+        return number - now if number > 1e9 else number
+    from datetime import datetime
+    from email.utils import parsedate_to_datetime
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        when = None
+    if when is None:
+        try:
+            when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if when.tzinfo is None:
+        return None
+    return when.timestamp() - now
+
+
+def retry_after_of(error, now: Optional[float] = None) -> Optional[float]:
+    """例外帶的「多久之後再試」秒數：ntu_easy_llm 的 `.retry_after` → `.headers` 的 Retry-After（秒數或 HTTP 日期）→
+    Anthropic 的 anthropic-ratelimit-*-reset（取最晚的那個：哪一種用完了不知道，等最晚的才確定都回來）。
+    沒有或不合理（負的、超過一週、NaN）＝None。"""
+    import time
+    now = time.time() if now is None else float(now)
+    value = getattr(error, "retry_after", None)
+    headers = getattr(error, "headers", None)
+    if value is None:
+        value = _header(headers, "Retry-After")
+    seconds = None
+    if value is not None:
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            seconds = _until(value, now)
+    if seconds is None:
+        resets = [_until(_header(headers, name), now) for name in RESET_HEADERS]
+        resets = [r for r in resets if r is not None and 0 <= r <= _MAX_WAIT]
+        seconds = max(resets) if resets else None
+    if seconds is None:
         return None
     return seconds if 0 <= seconds <= _MAX_WAIT else None       # NaN 比較都是 False → None
 

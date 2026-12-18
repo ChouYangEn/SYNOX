@@ -15,6 +15,8 @@ Runtime loop（docs/adr/0001 §1、§2）：一條排程執行緒＋登記的任
   做完時的 next_hint 會看到新的）。
 - fn(ctx) 回字串（或 None）＝ok；丟例外＝failed。ctx.log(line) 寫日誌尾巴。
 - 逾時：超過 timeout 標 failed（算一次失敗）；那次執行晚回來的結果丟掉（generation 對不上）。上一次沒結束不開下一次。
+  **逾時的那條執行緒還在跑（Python 沒辦法強制停一條執行緒）＝也不開下一次**（`straggler`，docs/adr/0059 §5）：
+  不然一個卡死的任務（例如 AI 一直不回）每個間隔就多留一條停不掉的執行緒，越積越多。它真的回來了才照常排下一次。
 - 失敗退避：下一次＝min(間隔, RETRY_BASE × 2^(n-1))；連續 NOTIFY_AFTER 次通知擁有者一次、退避拉長到 max(間隔, LONG_BACKOFF)
   （登記時給 max_backoff 的任務最多等那麼久，例如系統提醒 60 秒）；
   成功歸零（通知過的話說一聲「恢復了」）。例外、逾時、回報失敗全部算失敗。
@@ -152,6 +154,7 @@ class Task:
         self.generation = 0
         self.before_run = "idle"              # 開始跑之前的 state（做完時當作 prev，判斷「從失敗恢復」用）
         self.cause: Optional[Cause] = None    # 這一次執行是哪一串連動叫的（沒有＝排程或手動）
+        self.straggler: Optional[int] = None  # 判逾時、但那條執行緒還沒回來的那一次（generation）；回來之前不開新的一次
         self.log: Deque[str] = deque(maxlen=LOG_LINES)
         self.lock = threading.Lock()
 
@@ -412,6 +415,7 @@ class RuntimeLoop:
             timed_out = None
             with task.lock:
                 if task.running_since is not None and now - task.running_since > task.timeout:
+                    task.straggler = task.generation      # 那條執行緒還在跑：回來之前不開新的
                     task.generation += 1
                     task.running_since = None
                     timed_out = (task.before_run, task.cause)
@@ -423,6 +427,9 @@ class RuntimeLoop:
             with task.lock:
                 due = (task.fn is not None and task.next_due is not None and task.running_since is None
                        and now >= task.next_due)
+                if due and task.straggler is not None:
+                    due = False                           # 上一次逾時的還沒回來：不疊一條新的；回來時會叫醒排程
+                    task.next_due = now + min(task.interval or RETRY_BASE, RETRY_BASE)
             if due:
                 self.run_now(task.id, manual=False)
                 started.append(task.id)
@@ -436,8 +443,8 @@ class RuntimeLoop:
             return False
         cause = cause or current_cause()
         with task.lock:
-            if task.running_since is not None:
-                return False
+            if task.running_since is not None or task.straggler is not None:
+                return False                      # 還在跑，或上一次逾時的那條還沒回來
             now = self._clock()
             task.running_since = now
             task.generation += 1
@@ -459,6 +466,14 @@ class RuntimeLoop:
             logging.exception("[RUNTIME] task %s failed", task.id)
             result, error = None, f"{type(e).__name__}: {e}"
         now = self._clock()
+        with task.lock:
+            late = gen != task.generation or task.running_since is None
+            if late and task.straggler == gen:
+                task.straggler = None                     # 逾時的那條終於回來了：之後可以照常開新的一次
+                task.add_log("逾時的那一次終於結束了（結果不算）")
+        if late:
+            self._wake.set()
+            return                                        # 已經判逾時了：晚回來的結果不算
         hint = self._hint(task, now) if error is None else None
         with task.lock:
             if gen != task.generation or task.running_since is None:

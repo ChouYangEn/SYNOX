@@ -49,12 +49,14 @@ AUTO, ASK, NOTIFY = "auto", "ask", "notify"
 MODES = (AUTO, ASK, NOTIFY)
 WAITING, ASKED, RUNNING = "waiting", "asked", "running"
 STATES = (WAITING, ASKED, RUNNING)
-CHANNELS = ("telegram", "discord", "web")       # 之後送得到的地方；終端機沒有（不排）
+CHANNELS = ("telegram", "discord", "web", "multi")   # 之後送得到的地方；終端機沒有（不排）。multi＝主動通知的管子
+                                                     # （有 Discord 時的 app.home；排程到點跑的 /ai 走它，docs/adr/0059 §3）
 NEWER, STALE, INTERRUPTED = "newer", "stale", "interrupted"   # 改成先問的原因（之後又說了別的｜排太久｜重跑到一半被中斷）
 FAILED_AGAIN = "failed"                          # 自動重跑那一輪又失敗（留成先問）
 
 DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask_after_min": 60, "deferred_max_jobs": 20,
             "deferred_claude_retries": 2}
+USAGE_TOOL_KEY = "deferred_usage_tool"           # 選用：ClaudeTimerResetter 的資料夾（docs/adr/0059 §2）；沒寫＝不用
 BACKOFF_MIN = (2, 5, 15, 30, 60)                 # 探測失敗的退避（分鐘），之後每 60 分鐘
 JITTER = 0.2
 STUCK_S = 45 * 60                                # 放出去的那一件超過這麼久沒收尾＝當作卡住（一輪 6 步 × Claude Code 每步最長 180 秒，要比它長）
@@ -169,9 +171,15 @@ def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
     return minutes * 60.0 * (1 + JITTER * (2 * rand() - 1))
 
 
+KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0059 §1）
+EXPIRES_MAX_H = 8 * 24                           # 延長的期限最多幾小時（週額度最長 7 天，多留一天）
+JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0059 §1：額度一回來就要做）
+
+
 def jitter(seconds: float, rand: Callable[[], float] = random.random) -> float:
-    """retry_after 之後再多等一點點（0～10%，至少 5 秒），不要大家同一秒擠上去。"""
-    return max(0.0, float(seconds)) + max(5.0, float(seconds) * 0.1 * rand())
+    """retry_after 之後再多等一點點（0～10%，至少 5 秒、最多 2 分鐘），不要大家同一秒擠上去。
+    （以前沒有上限：5 小時的重置會晚到 30 分鐘才看。）"""
+    return max(0.0, float(seconds)) + max(5.0, min(JITTER_MAX_S, float(seconds) * 0.1 * rand()))
 
 
 # ── 資料 ─────────────────────────────────────────────────────────────
@@ -182,7 +190,7 @@ class Job:
     person: int
     key: str                # dm｜thread:<段>｜chat:<id>
     chat_id: int
-    channel: str            # telegram｜discord｜web
+    channel: str            # telegram｜discord｜web｜multi（排程的 /ai，0059）
     bot: str                # 收訊的 bot 名字（Discord；Telegram／網頁是 ""）
     text: str               # 記進記憶的那句；notify 是替身字（不含附件內容）
     mode: str               # auto｜ask｜notify
@@ -756,6 +764,9 @@ def reply_api(app, job: Job):
     if job.channel == "discord":
         entry = ((getattr(app, "extras", {}) or {}).get("discord_entries") or {}).get(job.bot)
         return getattr(entry, "channel", None)
+    if job.channel == "multi":                   # 排程到點跑的 /ai（有 Discord 時）：照樣經主動通知的管子
+        home = getattr(app, "home", None)
+        return home if getattr(home, "channel_name", "") == "multi" else None
     if job.channel == "web":
         ui = (getattr(app, "extras", {}) or {}).get("synox_web")
         thread = thread_of(job.key)
@@ -807,6 +818,10 @@ class Releaser:
         self.unclear = 0                          # 連續幾次探測結果看不懂（到 UNKNOWN_LIMIT 才當成要修）
         self.paused: Optional[dict] = None        # 來源要修：{"kind", "since", "notified": set(人)}；句子全部留著
         self._source = None                       # 上次看到的來源指紋（換了＝退避、暫停歸零，立刻探測）
+        self.last_probe: Optional[dict] = None    # 上一次探測：{"at", "result"}（給畫面；不含錯誤原文）
+        folder = self.agent.get(USAGE_TOOL_KEY)
+        from synox.llm.claude_usage import UsageTool
+        self.usage = UsageTool(folder if isinstance(folder, str) else "")   # 選用的免費用量查詢（docs/adr/0059 §2）
         self._lock = threading.Lock()
         self._ticking = threading.Lock()          # 同時只有一個 tick（runtime 逾時後下一次 tick 不會跟還沒回來的那次一起放）
 
@@ -837,7 +852,16 @@ class Releaser:
         due = now + (jitter(wait, self._rand) if wait is not None else backoff(0, self._rand))
         return Job(id="d" + secrets.token_hex(4), person=int(person), key=key, chat_id=int(chat_id), channel=channel,
                    bot=str(getattr(bot, "name", "") or "") if channel == "discord" else "", text=text, mode=mode,
-                   kind=kind or "unknown", created=now, due=due, done=list(done), expires=now + self.hours * 3600.0)
+                   kind=kind or "unknown", created=now, due=due, done=list(done),
+                   expires=self.expires_for(now, due if wait is not None else None))
+
+    def expires_for(self, created: float, known_due: Optional[float], current: float = 0.0) -> float:
+        """期限：說那句之後 deferred_hours 小時；**知道幾點恢復而且比期限晚**（週額度）＝延到恢復後再 KEEP_AFTER_RESET 秒，
+        最多 EXPIRES_MAX_H 小時（docs/adr/0059 §1）。不然週額度要等三天的事，一天後就被收掉了。只會延長、不會縮短。"""
+        base = max(created + self.hours * 3600.0, current)
+        if known_due is not None:
+            base = max(base, min(known_due + KEEP_AFTER_RESET, created + EXPIRES_MAX_H * 3600.0))
+        return base
 
     def poke(self) -> None:
         """排了新的：runtime 任務馬上重算下一次（next_hint）。"""
@@ -878,6 +902,8 @@ class Releaser:
         self.next_probe_at = now + delay
         job.tries += 1
         job.due = max(job.due, self.next_probe_at)
+        if wait is not None:                      # 知道幾點恢復（例如週額度）：期限至少到那之後（只延長）
+            job.expires = self.expires_for(job.created, job.due, job.expires)
         self.store.update(job)
 
     def _reset_probe(self) -> None:
@@ -960,14 +986,22 @@ class Releaser:
         health = aicall.health_of(self.app)
         until = health.until()
         if health.is_down() and until is not None and until > now:
-            self.next_probe_at = until + max(5.0, (until - now) * 0.05 * self._rand())
+            self.next_probe_at = until + max(5.0, min(JITTER_MAX_S, (until - now) * 0.05 * self._rand()))
             job.due = max(job.due, self.next_probe_at)
+            job.expires = self.expires_for(job.created, job.due, job.expires)
             self.store.update(job)
             self.hurry = False
             return "waiting"
         if loop is None or getattr(loop, "adapter", None) is None:
             self._probe_failed(job, now, None)
             return "no-ai"
+        if self.usage.enabled and self.is_claude(loop.adapter):
+            usage = self.usage.check()            # 免費：不經過模型。問不到＝照常探測
+            if usage is not None and usage.limited:
+                self.unclear = 0
+                self._probe_failed(job, now, usage.wait)
+                self._probed(now, "usage-limited")
+                return "usage-limited"
         error, crashed = None, False
         try:
             aicall.call(self.app, aicall.PROBE, lambda: self._probe(loop.adapter))
@@ -976,6 +1010,7 @@ class Releaser:
         except Exception as e:
             logging.exception("[AGENT] deferred probe crashed")
             error, crashed = LLMError(f"探測失敗：{type(e).__name__}", kind="unknown"), True
+        self._probed(now, "ok" if error is None else ("crashed" if crashed else aicall.kind_of(error)))
         if error is not None:
             verdict = UNCLEAR if crashed else self.classify(error)
             if verdict == TRANSIENT:
@@ -996,6 +1031,53 @@ class Releaser:
         self.hurry = True
         self._release(claimed, now)
         return "released"
+
+    def _probed(self, now: float, result: str) -> None:
+        with self._lock:
+            self.last_probe = {"at": now, "result": result}
+
+    @staticmethod
+    def is_claude(adapter) -> bool:
+        """主要來源是這台的 Claude Code（訂閱）：用量工具只對它有意義。"""
+        from synox.llm.claude_code import ClaudeCodeAdapter
+        return isinstance(adapter, ClaudeCodeAdapter) or isinstance(getattr(adapter, "primary", None),
+                                                                    ClaudeCodeAdapter)
+
+    def view(self, owner: Optional[int] = None) -> dict:
+        """給網頁主控面板（GET /api/runtime/status 的 ai.deferred，docs/runtime-api.md）：只有件數、時間、種類；
+        句子只列擁有者**自己的**（owner），別人的只算件數。"""
+        from synox.runtime.loop import iso
+        now = self._clock()
+        jobs = self.store.jobs()
+        counts = {WAITING: 0, ASKED: 0, RUNNING: 0}
+        for j in jobs:                            # 跟 /ai_retry_list 一樣：先問的（含還沒問到的）算「等你決定」
+            counts[RUNNING if j.state == RUNNING else ASKED if (j.mode == ASK or j.state == ASKED) else WAITING] += 1
+        waiting = [j.due for j in jobs if j.state == WAITING and j.mode != ASK]
+        with self._lock:
+            paused = dict(self.paused) if self.paused is not None else None
+            next_probe, last = self.next_probe_at, dict(self.last_probe) if self.last_probe else None
+        eta = None
+        if waiting:
+            eta = max(min(waiting), next_probe) if next_probe > now else min(waiting)
+        mine = []
+        if owner:
+            for j in sorted((j for j in jobs if j.person == int(owner)), key=lambda j: j.created):
+                mine.append({"id": j.id, "label": lanes_mod.label_of(j.text), "created_at": iso(j.created),
+                             "state": RUNNING if j.state == RUNNING else ("asked" if (j.mode == ASK or j.state == ASKED)
+                                                                         else "waiting"),
+                             "mode": j.mode, "kind": j.kind, "due_at": iso(j.due) if j.state == WAITING else None,
+                             "expires_at": iso(j.expires) if j.expires else None, "channel": j.channel})
+        usage = None
+        if self.usage.enabled:
+            u = self.usage.last
+            usage = {"checked_at": iso(self.usage.last_at), "limited": u.limited if u else None,
+                     "percent": u.percent if u else None, "problem": self.usage.problem or None}
+        return {"saved": self.store.enabled, "total": len(jobs), "waiting": counts[WAITING], "asked": counts[ASKED],
+                "running": counts[RUNNING], "next_check_at": iso(eta) if eta is not None else None,
+                "paused": ({"kind": paused["kind"], "label": kinds.label_of(paused["kind"]),
+                            "since": iso(paused["since"])} if paused else None),
+                "last_probe": ({"at": iso(last["at"]), "result": last["result"]} if last else None),
+                "usage_tool": usage, "mine": mine}
 
     @staticmethod
     def _probe(adapter) -> None:

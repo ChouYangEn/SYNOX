@@ -59,12 +59,42 @@ _RATE_CODE = re.compile(r"(?<![\w.])429(?![\w.])")
 _OVERLOADED_CODE = re.compile(r"(?<![\w.])529(?![\w.])")
 _SERVER_CODE = re.compile(r"api error:\s*5\d\d(?!\d)")
 _RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
+# 週額度等「別天才重置」的寫法：「resets Dec 22, 9am」「resets Dec 22 at 9:30am」（docs/adr/0059 §1；字樣【待實測】）
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_RESETS_DATE = re.compile(r"resets?\s+(?:on\s+)?(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*"
+                          r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
+# 訊息後面括號裡的時區：「resets 3pm (Asia/Taipei)」；讀不到時區資料（Windows 沒裝 tzdata）＝當本機時間
+_TZ = re.compile(r"\(\s*([A-Za-z]+(?:/[A-Za-z0-9_+\-]+)+|UTC)\s*\)")
 _EPOCH = re.compile(r"limit reached\|(\d{9,11})")
+_HIT_LIMIT = re.compile(r"(?:hit|reached) your (?!rate)(?:[a-z0-9-]+ )?limit")   # 「You've hit your session limit · resets 3pm」【待實測】
+_MAX_RESET = 7 * 86400 + 3600
 
 
-def _reset_seconds(low: str, now: Optional[datetime] = None) -> Optional[float]:
-    """「resets 3:45pm」「resets 15:00」→ 到那個時間還有幾秒（本機時區；已經過了＝明天）；「limit reached|<epoch>」→ 到那時。
-    解析不了＝None。"""
+def _zone(text: str):
+    """訊息裡括號的時區 → tzinfo；沒有、不認得、這台沒有時區資料＝None（當本機時間）。"""
+    m = _TZ.search(text or "")
+    if not m:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(m.group(1))
+    except Exception:
+        return None
+
+
+def _hour(hour: int, half: str) -> Optional[int]:
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    return hour if 0 <= hour <= 23 else None
+
+
+def _reset_seconds(text: str, now: Optional[datetime] = None) -> Optional[float]:
+    """「resets 3:45pm」「resets 15:00」→ 到那個時間還有幾秒（已經過了＝明天）；「resets Dec 22, 9am」→ 到那一天那時
+    （已經過了＝明年）；「limit reached|<epoch>」→ 到那時。括號裡有時區（「(Asia/Taipei)」）就照那個時區算，
+    沒有＝本機時間。解析不了、超過一週多＝None。"""
+    low = str(text or "").lower()
     now = now or datetime.now()
     m = _EPOCH.search(low)
     if m:
@@ -72,21 +102,35 @@ def _reset_seconds(low: str, now: Optional[datetime] = None) -> Optional[float]:
             wait = float(m.group(1)) - now.timestamp()
         except (OverflowError, ValueError):
             return None
-        return wait if 0 <= wait <= 7 * 86400 else None
+        return wait if 0 <= wait <= _MAX_RESET else None
+    zone = _zone(str(text or ""))
+    here = now
+    if zone is not None:
+        here = (now if now.tzinfo is not None else now.astimezone()).astimezone(zone)
+    m = _RESETS_DATE.search(low)
+    if m:
+        month = _MONTHS.index(m.group(1)[:3]) + 1
+        day, hour, minute = int(m.group(2)), _hour(int(m.group(3)), (m.group(5) or "").lower()), int(m.group(4) or 0)
+        if hour is None or minute > 59:
+            return None
+        try:
+            at = here.replace(month=month, day=day, hour=hour, minute=minute, second=0, microsecond=0)
+            if at <= here:
+                at = at.replace(year=at.year + 1)
+        except ValueError:
+            return None
+        wait = at.timestamp() - here.timestamp()          # 時間戳相減：跨日光節約也對
+        return wait if 0 <= wait <= _MAX_RESET else None
     m = _RESETS.search(low)
     if not m:
         return None
-    hour, minute, half = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
-    if half:
-        if not 1 <= hour <= 12:
-            return None
-        hour = hour % 12 + (12 if half == "pm" else 0)
-    if hour > 23 or minute > 59:
+    hour, minute = _hour(int(m.group(1)), (m.group(3) or "").lower()), int(m.group(2) or 0)
+    if hour is None or minute > 59:
         return None
-    at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if at <= now:
+    at = here.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at <= here:
         at += timedelta(days=1)
-    return (at - now).total_seconds()
+    return at.timestamp() - here.timestamp()
 
 
 def classify(returncode: int, data: dict, stderr: str, *, now: Optional[datetime] = None) -> Tuple[str, Optional[float]]:
@@ -97,21 +141,22 @@ def classify(returncode: int, data: dict, stderr: str, *, now: Optional[datetime
     from synox.llm import kinds
     data = data if isinstance(data, dict) else {}
     result = str(data.get("result") or "")
-    low = (result + "\n" + str(stderr or "")[-400:]).lower()
+    raw = result + "\n" + str(stderr or "")[-400:]
+    low = raw.lower()
     for key in _STATUS_KEYS:
         status = data.get(key)
         if isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 600:
             kind = kinds.http_kind(status, result)
-            wait = _reset_seconds(low, now) if kind in ("quota_exhausted", "rate_limited") else None
+            wait = _reset_seconds(raw, now) if kind in ("quota_exhausted", "rate_limited") else None
             return kind, wait
     if any(w in low for w in _AUTH):
         return "auth_invalid", None
-    if any(w in low for w in _QUOTA_TEXT):
-        return "quota_exhausted", _reset_seconds(low, now)
+    if any(w in low for w in _QUOTA_TEXT) or _HIT_LIMIT.search(low):
+        return "quota_exhausted", _reset_seconds(raw, now)
     if any(w in low for w in _RATE) or _RATE_CODE.search(low):
-        return "rate_limited", _reset_seconds(low, now)
+        return "rate_limited", _reset_seconds(raw, now)
     if _LIMIT_REACHED in low:
-        return "quota_exhausted", _reset_seconds(low, now)
+        return "quota_exhausted", _reset_seconds(raw, now)
     if any(w in low for w in _OVERLOADED) or _OVERLOADED_CODE.search(low):
         return "overloaded", None
     if any(w in low for w in _SERVER) or _SERVER_CODE.search(low):

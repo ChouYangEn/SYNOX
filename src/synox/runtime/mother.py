@@ -47,6 +47,7 @@ class Verdict:
     soul_lines: List[str] = field(default_factory=list)
     raw: str = ""
     called: bool = False                       # 真的叫了 AI
+    skipped: bool = False                      # AI 已知暫時不能用，這次沒叫（心跳不把這次的快照當成「看過了」，docs/adr/0059 §3）
 
 
 def parse_reply(text: str) -> Verdict:
@@ -228,7 +229,7 @@ class MotherSession:
             until = health.until()
             if health.is_down() and until is not None and until > self._clock():
                 logging.info("[MOTHER] patrol skipped: the AI is known to be unavailable for now")
-                return Verdict()
+                return Verdict(skipped=True)
         self.running = True
         try:
             nonce = delimit.new_nonce()

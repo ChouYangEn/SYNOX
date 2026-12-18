@@ -65,6 +65,35 @@ def test_resets_time_becomes_seconds():
     assert wait == pytest.approx(600, abs=1)
 
 
+def test_weekly_reset_with_a_date_becomes_seconds():
+    """週額度：「resets Dec 22, 9am」帶日期（docs/adr/0059 §1）；已經過了的日期＝明年；不合理的日期＝None。"""
+    kind, wait = classify(1, err("Weekly limit reached ∙ resets Dec 6, 9am"), "", now=NOW)
+    assert kind == "quota_exhausted"
+    assert wait == pytest.approx((datetime(2026, 12, 6, 9, 0) - NOW).total_seconds())
+    _kind, wait = classify(1, err("weekly limit ∙ resets Dec 5 at 9:30pm"), "", now=NOW)
+    assert wait == pytest.approx((datetime(2026, 12, 5, 21, 30) - NOW).total_seconds())
+    _kind, wait = classify(1, err("weekly limit ∙ resets Feb 30, 9am"), "", now=NOW)
+    assert wait is None
+    _kind, wait = classify(1, err("weekly limit ∙ resets Dec 1, 9am"), "", now=NOW)
+    assert wait is None                                   # 那是明年＝超過一週，當成不知道
+
+
+def test_reset_time_zone_in_brackets_is_used():
+    pytest.importorskip("zoneinfo")
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo("Asia/Taipei")
+    except Exception:
+        pytest.skip("這台沒有時區資料")
+    now = datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc)          # 台北 14:00
+    _kind, wait = classify(1, err("You've hit your limit · resets 3pm (Asia/Taipei)"), "", now=now)
+    assert wait == pytest.approx(3600)
+    _kind, wait = classify(1, err("You've hit your limit · resets 3pm (Nowhere/Atlantis)"), "",
+                           now=datetime(2026, 12, 4, 14, 0))
+    assert wait == pytest.approx(3600)                    # 不認得的時區＝當本機時間
+
+
 # ── adapter：字一個都不改，只多種類 ──────────────────────────────────
 
 class Done:

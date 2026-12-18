@@ -235,3 +235,43 @@ def test_no_channel_means_no_receipt(make_bot, owner, monkeypatch):
     bot.say(owner, "/remind_add 08:00 吃藥")
     assert "沒有任何地方可以叫你" in bot.last(owner) and "排好了" not in bot.last(owner)
     assert bot.app.extras["synox_schedule_store"].items() == []
+
+
+def test_schedule_command_missed_too_long_is_told_not_silently_skipped(make_bot, owner):
+    """晚超過 LATE_MAX_MIN 分鐘（電腦睡著、SYNOX 沒開）：不自動補跑，但明說一次、附上要傳的指令（docs/adr/0059 §3）。"""
+    from synox.schedule.runner import LATE_MAX_MIN
+    bot = make_bot()
+    bot.say(owner, "/money 50 早餐")
+    bot.say(owner, "/schedule_add 08:00 /money_month")
+    runner = _runner(bot)
+    day = datetime.now() + timedelta(days=1)
+    late = day.replace(hour=8, minute=0, second=0, microsecond=0) + timedelta(minutes=LATE_MAX_MIN + 5)
+    assert runner.tick(late) == []
+    text = bot.last(owner)
+    assert "沒有跑到" in text and "/money_month" in text and "共 50 元" not in text
+    n = len(bot.texts(owner))
+    assert runner.tick(late + timedelta(minutes=10)) == []          # 同一天只說一次
+    assert len(bot.texts(owner)) == n
+    nxt = day.replace(hour=8, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    assert len(runner.tick(nxt)) == 1                                # 隔天照常準時跑
+    assert "共 50 元" in bot.last(owner)
+
+
+def test_schedule_one_shot_past_its_day_is_told_and_removed(make_bot, owner):
+    bot = make_bot()
+    day = datetime.now() + timedelta(days=1)
+    bot.say(owner, f"/schedule_add 08:00 /money_month date={day.strftime('%Y-%m-%d')}")
+    runner = _runner(bot)
+    assert runner.tick(day.replace(hour=9, minute=30) + timedelta(days=1)) == []
+    assert "沒有跑到" in bot.last(owner) and "/money_month" in bot.last(owner)
+    bot.say(owner, "/schedule_list")
+    assert "還沒有排程" in bot.last(owner)
+
+
+def test_schedule_command_a_little_late_still_runs(make_bot, owner):
+    bot = make_bot()
+    bot.say(owner, "/money 50 早餐")
+    bot.say(owner, "/schedule_add 08:00 /money_month")
+    day = datetime.now() + timedelta(days=1)
+    assert len(_runner(bot).tick(day.replace(hour=8, minute=30, second=0, microsecond=0))) == 1
+    assert "共 50 元" in bot.last(owner)
