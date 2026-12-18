@@ -492,3 +492,31 @@ def test_real_sdk_server(make_bot, tmp_path, bots):
     bot.app.tasks.wait(30)
     assert bot.last(OWNER_ID) == "刪了 7 天前的"                             # SDK 的 confirmed() 從 _meta 拿到 token
     assert _pool(bot).started == 1
+
+
+def test_reaper_thread_ends_when_the_pool_is_empty_and_comes_back():
+    """沒有 MCP 程序時回收執行緒不留著空轉；下一次開程序再開一條。假的 session，不開子程序。"""
+    from synox.packs import mcp as mcp_mod
+
+    class FakeSession:
+        alive, busy, last_used, fingerprint = True, 0, 0.0, ""
+
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    now = [0.0]
+    pool = mcp_mod.McpPool(clock=lambda: now[0], idle=10, reap_every=0.01)
+    first = pool.session(("p", 1), FakeSession)
+    reaper = pool._reaper
+    assert reaper is not None and reaper.is_alive()
+    now[0] = 100.0                                          # 閒置超過：收掉，執行緒跟著結束
+    reaper.join(5)
+    assert first.closed and pool.keys() == [] and not reaper.is_alive() and pool._reaper is None
+    now[0] = 200.0
+    second = pool.session(("p", 1), FakeSession)            # 再用：再開一條
+    assert pool._reaper is not None and pool._reaper.is_alive() and pool.keys() == [("p", 1)]
+    pool.close_all()
+    assert second.closed

@@ -522,11 +522,16 @@ class McpPool:
             self._reaper.start()
 
     def _reap_loop(self) -> None:
+        """全部收掉了就結束這條執行緒（下一次開程序時 _ensure_reaper 再開），沒有 MCP 程序時不用每 30 秒醒一次。"""
         while not self._stop.wait(self.reap_every):
             try:
                 self.reap()
             except Exception:
                 logging.exception("[MCP] reap failed")
+            with self._lock:
+                if not self._sessions:
+                    self._reaper = None
+                    return
 
 
 def pool_of(app) -> McpPool:
