@@ -1,7 +1,8 @@
 """
 網頁的「🔄 重新啟動 SYNOX」（左下角的使用者選單、聊天通道的黃色提示）。只有擁有者。
 
-    GET  /api/settings/restart      現況：能不能自己重開（看 SYNOX 是怎麼開的）、要不要重開（改了要重開才生效的設定）
+    GET  /api/settings/restart      現況：能不能自己重開（看 SYNOX 是怎麼開的）、要不要重開（改了要重開才生效的設定、
+                                    只有重開才放得掉的記憶體）、children＝現在開著的子程序每一種幾個（docs/adr/0058）
     POST /api/settings/restart      {"confirm": true}：重新啟動（CSRF、Origin 在 server._route 驗過；手機驗證器照
                                     guard/stepup.py 的 /api/settings/ 規則）
     GET  /alive                     （不用登入）{"ok": true, "boot": "<這次開機的隨機代號>"}：網頁等 SYNOX 回來用的；
@@ -204,10 +205,12 @@ def app_stopper(app) -> Callable[[], None]:
 
 
 def reasons_of(web) -> List[str]:
-    """要重開才生效的事（白話）：目前是聊天通道的設定。"""
+    """要重開才生效的事（白話）：聊天通道的設定、只有重開才放得掉的記憶體（synox/procs.note_restart）。"""
     out = []
     for name in sorted(getattr(web, "_channels_changed", ()) or ()):
         out.append(TEXT.get("reason_" + name, name))
+    from synox import procs                          # 只有重開才放得掉的記憶體（docs/adr/0058 §6）
+    out.extend(procs.restart_reasons())
     return out
 
 
@@ -226,7 +229,9 @@ def route(web, user, method: str, path: str, body: bytes) -> tuple:
         return denied
     r = web.restarter
     if method == "GET":
-        return _json(200, {**r.status(reasons_of(web)), "boot": web.boot_id, "version": __version__})
+        from synox import procs                      # 現在開著的子程序（每一種幾個；docs/adr/0058）
+        return _json(200, {**r.status(reasons_of(web)), "boot": web.boot_id, "version": __version__,
+                           "children": procs.counts()})
     if method != "POST":
         return _json(405, {"error": "只收 GET、POST。"})
     try:

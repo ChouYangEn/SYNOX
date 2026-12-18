@@ -948,15 +948,35 @@ def remove(name: str, packs_dir: str, now=None, data_dir: Optional[str] = None) 
     return dest
 
 
+RESTART_KEY = "python_packs"
+RESTART_TEXT = "移除或更新過的工具（{names}）舊版的程式還留在記憶體裡，重新啟動才會放掉"
+_LEFT_IN_MEMORY: set = set()             # 這次執行中卸不掉的 Python 工具名字（重開就清掉）
+
+
+def _note_left_in_memory(before: dict, after) -> None:
+    """重新載入之後：之前載入過、現在不見了或換了版本的 Python 工具＝舊的程式碼、它 import 的套件、它開的執行緒
+    還在這個程序裡（Python 沒辦法安全地卸載）。記下來，網頁的「🔄 重新啟動」會亮小點並列出原因（docs/adr/0058 §6）。"""
+    now = {p.manifest.name: p.manifest.version for p in after or () if p.manifest.kind == "python"}
+    left = sorted(name for name, version in before.items() if now.get(name) != version)
+    if not left:
+        return
+    from synox import procs
+    _LEFT_IN_MEMORY.update(left)
+    procs.note_restart(RESTART_KEY, RESTART_TEXT.format(names="、".join(sorted(_LEFT_IN_MEMORY))))
+
+
 def reload(app, config, vault, dirs) -> loader.LoadReport:
     """在跑著的 app 上重新載入全部 pack：拿掉現在每個 pack 的群組，再跑一次 loader。
     限制：pack 自己 bind_callback 的按鈕前綴拿不掉（registry 沒有解除綁定），那種 pack 重新載入會失敗、記在報告裡。"""
     packs = app.extras.setdefault("synox_packs", [])
+    before = {}
     for pack in list(packs):
         loader._drop_group(app.registry, pack.manifest.group)
         if pack.manifest.kind == "python":
             loader.pkgload.forget(pack.manifest.name)   # sys.modules 裡 synox_pack_<名字> 與子模組全部清掉
+            before[pack.manifest.name] = pack.manifest.version
     packs.clear()
     report = loader.load_all(app, config, vault, dirs=dirs)
+    _note_left_in_memory(before, app.extras.get("synox_packs", []))
     logging.info("[PACKS] reloaded: %s", ", ".join(f"{i.name}={i.status}" for i in report.items))
     return report
