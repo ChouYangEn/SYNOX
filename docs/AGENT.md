@@ -359,6 +359,11 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     真的解不開才改名 `.corrupt-<時間>`；鎖忙不改名、下次再讀（讀不到的人不寫）；太新不讀不寫；任何錯誤都不往外丟。卡片結果每人各自最多 `wake.KEEP_RESULTS` 份。
     版本 `MEMORY` 鏈（不進 `DATA_FILES`，讀時升級）。
 33. **一輪一張不響的狀態卡＋送出順序**（[adr/0050](adr/0050-turn-delivery-status-card.md)，`agent/turnout.py`、`statuscard.py`）：`agent.status_card`（**預設關**；只有寫了才放進 `agent` 區塊）。開著、通道撐得住（`statuscard.support`：telegram／discord 要 `edit_message_text`＋`delete_message`，web 要 `retract_message`）、**私訊**（`chat_id` 就是這個人）、人話或叫醒的主輪、不是頻道 AI，`_open_turn` 才給 `ctx.card`＋`ctx.outbox`；其他一律 `None`＝**整輪跟以前一字不差**（送的字、順序、響不響、記憶；`tests/test_status_card.py` 逐情境比對）。**一輪裡要送給人的東西一律經 `say`／`_emit`／`_emit_call`／`ApprovalDesk.request(outbox=…)`／`CaptureApi(outbox=…)`**（新的出口照做，不要直接 `api.send_message`），送出匣在 `_close_turn` 裡、狀態卡收掉（`on_turn_end`）之後才 flush；flush 之後才登記的當場送。每一則的字不變，只改順序與響不響（面板、提醒不響；錯誤響；答案或只有核准卡時核准卡響）。只延後 cli／mcp 工具的面板與宣告過的卡（`announce_card` 之後那一則，排成核准卡）；SYNOX 自己的指令與 python 工具的面板照舊當場送（可能之後拿 message id 改）。卡上只放人話（不放工具名、參數、步數、turn id）；開卡在這一輪的執行緒送一次（不響），之後改卡在卡自己的執行緒、`MIN_EDIT_GAP`＝5 秒、照 `retry_after`，**改卡永遠不擋這一輪**；叫停時卡上換字、按鈕換〔⏹ 強制停〕，不另送「⏹ 收到」；Telegram 不響一律 `post("sendMessage", disable_notification)`（vendor 的 `send_message(quiet=)` 不是不響）、配對過的擁有者換成真的聊天 id。
+34. **送給 AI 的請求省 token**（[adr/0057](adr/0057-llm-context-efficiency.md)，`agent/prompt.with_turn_note`、`llm/efficiency.py`）：`agent.stable_prefix`（有 `agent` 區塊而沒寫＝開；
+    `AgentLoop(agent=None)`／頻道 AI＝關）。開著時**系統提示只放第 1～5 層、多輪逐字相同**——任何「這一輪才有」的東西（時間、nonce、soul、狀態、這一輪挑到的筆記）
+    一律接在這一輪使用者那一則的後面，不准再放回系統提示或工具說明（會讓本地 KV 前綴重用與雲端提示快取每輪全部失效）；對話記憶只記原話。關掉＝跟以前一字不差。
+    `llm.prompt_cache`（auto＝只有 Anthropic API 來源送 `cache_control`）、`llm.keep_alive`（auto＝不送）、本地 Qwen3 系列關思考（`llm.think: true` 不關）：
+    伺服器回 400 而且提到我們補的欄位＝拿掉再送**一次**；使用者在 `source_options` 寫了的不蓋。工具結果 auto 上限：有預算（設定或伺服器回報）3000、沒有 12000。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；

@@ -7,6 +7,11 @@
 
 ## 待測
 
+- [ ] 2026-12-18 · 本地 9B 模型的記憶體與重算量，改前改後各量一次（ADR 0057）· 同一台電腦、同一個模型與 context（例如 Qwen3.5 9B、Ollama 或 LM Studio），先在 `config.json` 寫 `"agent": {"stable_prefix": false}` 連續問 5 句要用工具的話，記下每一句的回覆時間、`ollama ps`／工作管理員的記憶體、伺服器 log 的 prompt 處理量（Ollama 的 `prompt_eval_count`、llama.cpp 的 `n_past`／cache hit、LM Studio 的開發者記錄）；再改回預設（拿掉那一行）重做 · 預設時第 2 句起每句要重算的 token 明顯變少（只剩新的那句與上一輪的回答）、回得比較快；記憶體峰值不會比較高；把數字記下來交回
+- [ ] 2026-12-18 · LM Studio／llama.cpp 上的 Qwen3.5 不再先思考（ADR 0057）· `kind=local`（server 選 lmstudio 或 other）或 `kind=source` 的 `local/lmstudio`，模型 Qwen3.5 9B，問一句簡單的話 · 回覆沒有長時間的「思考」、伺服器記錄裡請求帶 `chat_template_kwargs`；LM Studio 若回 400 說不認得，SYNOX 會自己拿掉再送（log 有 `rejected chat_template_kwargs`），那就記下來：LM Studio 要在模型設定裡關思考
+- [ ] 2026-12-18 · Anthropic 提示快取真的命中（ADR 0057）· `kind=anthropic`（或來源 `remote/api_key/anthropic`）真金鑰，連續問兩句要用工具的話（間隔不到 5 分鐘），開 SYNOX 的 log（DEBUG）或 Anthropic 主控台的用量 · 第二句起 `cache_read` 大於 0（log 的 usage 有 `cache_read`）；把 `llm.prompt_cache` 設成 `"off"` 時沒有
+- [ ] 2026-12-18 · 小模型照樣守本輪規則（ADR 0057）· 本地小模型、預設設定（本輪規則在你那句話後面），問「明天早上 8 點提醒我繳費」與一句沒有工具做得到的事 · 照樣有排程回執才說「會提醒」、做不到就說做不到，時間唸回絕對時間；跟 `stable_prefix: false` 比沒有變差
+
 - [ ] 2026-12-07 · 本地小模型讀說明書就叫得到工具（ADR 0056）· 接本機的小模型（例如 9B 級、`kind=local`），`config.json` 不用改（`agent.skill_load` 預設 auto）；私訊說「午餐花了 120」· AI 先讀記帳的說明書、下一步就叫記帳工具、記好之後照實回；同一段對話再說「咖啡 80」時不用再讀說明書就直接記
 - [ ] 2026-12-07 · LLOP（context 小的分享來源）同上（ADR 0056）· 接 LLOP，問一件要用某個工具、但這句話跟工具說明字面不像的事（例如「幫我把剛剛那筆刪掉」）· AI 會讀對的說明書再叫工具，不會用文字硬答或說「工具不能做」；log 有 `skill load: … added N tool(s)`
 - [ ] 2026-12-07 · 容易搞混的工具會先問（ADR 0056）· 裝兩個寫了同一個 `agent.confusable` 的工具（例如筆記與記事板），說一句兩邊都說得通的話（「幫我記一下：下週交報告」）· AI 讀了其中一份後，要嘛選對、要嘛先問你要記在哪裡；不會兩邊都寫
