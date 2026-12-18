@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0059，下一份是 **0060**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0060，下一份是 **0061**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -88,6 +88,7 @@
 | [0056](0056-skill-read-loads-tools.md) | 讀說明書就載入它宣告的工具：`agent.skill_load`（auto＝有每輪工具上限的來源）、pack.json `agent` 的 `tools`／`also`／`not`／`confusable`／`remote` 與主題的 `tools`、清單只加不換（輪界才收）、沒載入的不執行、每次／每輪／整段對話的上限、載入範圍只看宣告；私人工具（`remote: false`）不給遠端來源，`agent.remote_skills` 明列才給；修訂 0014 決定 4 | 已實作（分支 `feat/skill-load-tools`；真模型待實測） |
 | [0057](0057-llm-context-efficiency.md) | 送給 AI 的請求省 token、省記憶體：穩定開頭（`agent.stable_prefix`：第 6、7 層與這一輪的狀態接在這一輪使用者那一則後面，系統提示＋工具說明＋對話紀錄多輪逐字相同）、Anthropic 提示快取（`llm.prompt_cache`）、沒有預算時工具結果也有 12000 字上限、Ollama 留存時間（`llm.keep_alive`）、本地 Qwen3 系列在 OpenAI 相容伺服器與 `kind=source` 也關思考；誰負責什麼（快取不會讓 context 變短） | 已實作（分支 `claude/llm-context-efficiency`；真機待實測） |
 | [0058](0058-child-process-lifecycle.md) | 子程序與記憶體的一生：一本帳（`synox/procs.py`，`app.on_stop`＋atexit 全收）、會開孫程序的一律整棵樹開與收（Windows KILL_ON_JOB_CLOSE 的 Job Object，SYNOX 當掉也收）、`claude -p` 逾時也殺整棵樹、同時最多 4 個、`--no-session-persistence`；只有重開才放得掉的（移除／升級過的 Python 工具）列進「🔄 重新啟動」的原因；修訂 0051 §8 | 已實作第一批（分支 `claude/process-lifecycle`；Windows 真機待驗） |
-| [0059](0059-deferred-recovery-and-catch-up.md) | AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；選用的 ClaudeTimerResetter 免費用量查詢（`agent.deferred_usage_tool`）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
+| [0059](0059-deferred-recovery-and-catch-up.md) | AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；免費的用量查詢（§2 已被 0060 取代）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
+| [0060](0060-quota-oracle-hook.md) | 工具提供的額度查詢（quota oracle）接點：pack.json `quota.sources`＋`pack.quota_oracle(fn)`（SDK 0.2.6、只收 kind=python）、只問載入成功且有鎖的工具、系統來源＋45 秒逾時、不疊執行緒、回的只當資料；說用完了＝晚點再試，說還有＝仍要真的探測，最多 6 小時一定真的探測；取代 0059 §2 | 已實作（分支 `claude/quota-oracle-hook`；真機待驗） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

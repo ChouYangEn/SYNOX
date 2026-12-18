@@ -56,7 +56,6 @@ FAILED_AGAIN = "failed"                          # 自動重跑那一輪又失�
 
 DEFAULTS = {"deferred": True, "deferred_hours": 24, "deferred_ask_after_min": 60, "deferred_max_jobs": 20,
             "deferred_claude_retries": 2}
-USAGE_TOOL_KEY = "deferred_usage_tool"           # 選用：ClaudeTimerResetter 的資料夾（docs/adr/0059 §2）；沒寫＝不用
 BACKOFF_MIN = (2, 5, 15, 30, 60)                 # 探測失敗的退避（分鐘），之後每 60 分鐘
 JITTER = 0.2
 STUCK_S = 45 * 60                                # 放出去的那一件超過這麼久沒收尾＝當作卡住（一輪 6 步 × Claude Code 每步最長 180 秒，要比它長）
@@ -819,9 +818,9 @@ class Releaser:
         self.paused: Optional[dict] = None        # 來源要修：{"kind", "since", "notified": set(人)}；句子全部留著
         self._source = None                       # 上次看到的來源指紋（換了＝退避、暫停歸零，立刻探測）
         self.last_probe: Optional[dict] = None    # 上一次探測：{"at", "result"}（給畫面；不含錯誤原文）
-        folder = self.agent.get(USAGE_TOOL_KEY)
-        from synox.llm.claude_usage import UsageTool
-        self.usage = UsageTool(folder if isinstance(folder, str) else "")   # 選用的免費用量查詢（docs/adr/0059 §2）
+        from synox.agent.quota import Oracles
+        self.quota = Oracles(app, clock=lambda: self._clock())   # 工具提供的額度查詢（docs/adr/0060）；沒有工具＝不問
+        self.quota_skip_since: Optional[float] = None   # 從什麼時候開始靠額度查詢跳過真的探測（最多 quota.MAX_SKIP_S）
         self._lock = threading.Lock()
         self._ticking = threading.Lock()          # 同時只有一個 tick（runtime 逾時後下一次 tick 不會跟還沒回來的那次一起放）
 
@@ -995,13 +994,9 @@ class Releaser:
         if loop is None or getattr(loop, "adapter", None) is None:
             self._probe_failed(job, now, None)
             return "no-ai"
-        if self.usage.enabled and self.is_claude(loop.adapter):
-            usage = self.usage.check()            # 免費：不經過模型。問不到＝照常探測
-            if usage is not None and usage.limited:
-                self.unclear = 0
-                self._probe_failed(job, now, usage.wait)
-                self._probed(now, "usage-limited")
-                return "usage-limited"
+        if self._quota_says_wait(job, now, loop.adapter):
+            return "quota-limited"
+        self.quota_skip_since = None              # 這一次照常真的探測
         error, crashed = None, False
         try:
             aicall.call(self.app, aicall.PROBE, lambda: self._probe(loop.adapter))
@@ -1036,12 +1031,37 @@ class Releaser:
         with self._lock:
             self.last_probe = {"at": now, "result": result}
 
-    @staticmethod
-    def is_claude(adapter) -> bool:
-        """主要來源是這台的 Claude Code（訂閱）：用量工具只對它有意義。"""
-        from synox.llm.claude_code import ClaudeCodeAdapter
-        return isinstance(adapter, ClaudeCodeAdapter) or isinstance(getattr(adapter, "primary", None),
-                                                                    ClaudeCodeAdapter)
+    def _quota_says_wait(self, job: Job, now: float, adapter) -> bool:
+        """探測之前問工具提供的額度查詢（docs/adr/0060）。True＝它說用完了：這次不叫 AI，等到它說的恢復時間
+        （＋最多 2 分鐘；不知道幾點＝照退避），算一次探測失敗（期限照 §1 延長）。
+        False＝沒有工具、問不到、說還有額度、或已經連續靠它跳過真的探測 MAX_SKIP_S 了：呼叫端照常做真的探測。"""
+        from synox.agent import quota
+        if not self.quota.available(adapter):
+            return False
+        if self.quota_skip_since is not None and now - self.quota_skip_since >= quota.MAX_SKIP_S:
+            logging.info("[AGENT] deferred: quota oracle kept saying 'limited'; probing for real anyway")
+            return False
+        answer = self.quota.ask(adapter)          # 不經過模型；問不到＝None
+        if answer is None or not answer.limited:
+            return False
+        if self.quota_skip_since is None:
+            self.quota_skip_since = now
+        wait = answer.wait
+        left = quota.MAX_SKIP_S - (now - self.quota_skip_since)
+        if wait is not None:
+            wait = max(0.0, min(wait, left))      # 最晚到「一定要真的探測」那一刻
+        self.unclear = 0
+        self._probe_failed(job, now, wait)
+        cap = now + max(0.0, left)
+        if wait is None and self.next_probe_at > cap:   # 不知道幾點：照退避，但也不超過「一定要真的探測」那一刻
+            self.next_probe_at = cap
+            job.due = max(now, min(job.due, cap))
+            self.store.update(job)
+        if answer.wait is not None and answer.wait > (wait or 0.0):   # 真的要等很久（週額度）：期限照它說的延（只延長、最多 8 天）
+            job.expires = self.expires_for(job.created, now + answer.wait, job.expires)
+            self.store.update(job)
+        self._probed(now, "quota-limited")
+        return True
 
     def view(self, owner: Optional[int] = None) -> dict:
         """給網頁主控面板（GET /api/runtime/status 的 ai.deferred，docs/runtime-api.md）：只有件數、時間、種類；
@@ -1067,17 +1087,13 @@ class Releaser:
                                                                          else "waiting"),
                              "mode": j.mode, "kind": j.kind, "due_at": iso(j.due) if j.state == WAITING else None,
                              "expires_at": iso(j.expires) if j.expires else None, "channel": j.channel})
-        usage = None
-        if self.usage.enabled:
-            u = self.usage.last
-            usage = {"checked_at": iso(self.usage.last_at), "limited": u.limited if u else None,
-                     "percent": u.percent if u else None, "problem": self.usage.problem or None}
+        quota_view = self.quota.view(iso)
         return {"saved": self.store.enabled, "total": len(jobs), "waiting": counts[WAITING], "asked": counts[ASKED],
                 "running": counts[RUNNING], "next_check_at": iso(eta) if eta is not None else None,
                 "paused": ({"kind": paused["kind"], "label": kinds.label_of(paused["kind"]),
                             "since": iso(paused["since"])} if paused else None),
                 "last_probe": ({"at": iso(last["at"]), "result": last["result"]} if last else None),
-                "usage_tool": usage, "mine": mine}
+                "quota": quota_view, "mine": mine}
 
     @staticmethod
     def _probe(adapter) -> None:

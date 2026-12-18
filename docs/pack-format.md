@@ -60,6 +60,7 @@
 | `web.app` | | **完整的網頁畫面（工具服務，ADR 0024）**：只給 kind=python。擁有者在 SYNOX 開服務之後，在另一個本機位址（`127.0.0.2`）上看這個工具自己的畫面。規則見下面「完整網頁畫面（`web.app`）」與 [docs/tool-apps.md](tool-apps.md) |
 | `web.api` | | 面板能打的資料：`["GET /summary"]`（只支援 GET，名字小寫英數字）。pack 在 `install` 裡用 `pack.web_route("summary", fn)` 掛，`fn(user)` 回可以轉 JSON 的東西（**只回這個人自己的**：用 `pack.store.of(user)`）。沒宣告的 route 掛了也打不到 |
 | `health.check` | | **建議寫**：`{"check": "<這個 pack 的一個唯讀指令名>"}`。工具連續失敗被暫停、冷卻到了，SYNOX 用它**重新檢查**（不叫 AI；過了才放回 AI 的工具清單）。一定要是唯讀、不用填參數的指令：kind=cli 是 `cli.commands` 裡 `effect: READ`、沒有沒預設值的必填欄位、不是 `background`／`confirm`；kind=mcp 是 `tools_allow` 裡 `mcp.effects` 寫 `READ` 的工具；kind=python 寫指令名（執行時再確認是 READ）。安裝時寫錯＝拒裝；已裝的寫壞了＝當作沒寫（沒有自我檢查的工具冷卻結束後放回清單試用一次，每天最多 4 次）。見 [tool-health.md](tool-health.md) |
+| `quota.sources` | | 選填，只給 kind=python（SDK 0.2.6 起）：這個工具提供**額度查詢**——某個 AI 來源（`claude_code`、`anthropic`、`openai`、`gemini`、`openai_compat`、`local`）的額度用完了沒、幾點恢復。例：`"quota": {"sources": ["claude_code"]}`，再在 `install` 裡 `pack.quota_oracle(fn)` 登記。AI 叫不動、延後佇列要探測之前，SYNOX 先問它；說用完了＝晚點再試（最多 6 小時一定真的試一次），說還有＝照樣真的試。安裝時寫錯＝拒裝；載入時寫壞的＝當作沒寫。見 [sdk.md](sdk.md)「額度查詢」、[adr/0060](adr/0060-quota-oracle-hook.md) |
 
 面板範例：SYNOX 工具庫的 `packs/money/panel.html`（這個月的總額＋預算條，打相對網址 `fetch("api/summary")`；不要帶 `credentials`，面板沒有 cookie）。
 面板是 pack 自己的 HTML＋JS，SYNOX 把它隔開：它只看得到自己 pack 在 `web.api` 宣告的資料，不能代替你在網頁上做事。畫面裡的字和按鈕是作者寫的，不是 SYNOX 的。
@@ -696,7 +697,7 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
 ```
 
 - **第 1 關**：`theme` 的格式；`tokens.light`、`tokens.dark` 都要給齊核心 12 色；slot 名字要在合約裡、檔案在 pack 裡；
-  不能寫 `python`、`cli`、`commands`、`mcp`、`runtime`、`env`、`capabilities`、`web`、`auth`、`health`、`storage`、`group`、`surfaces`、`data`、`skill`、`callers`、`stepup`；
+  不能寫 `python`、`cli`、`commands`、`mcp`、`runtime`、`env`、`capabilities`、`web`、`auth`、`health`、`quota`、`storage`、`group`、`surfaces`、`data`、`skill`、`callers`、`stepup`；
   `requires` 只能有 `synox`。
 - **第 2 關**：只能有 `pack.json`、`.svg`、`.html`、`.css`、`.woff2`、說明文字；每個 SVG／HTML／CSS 過消毒（`synox/theme/sanitize.py`：
   `<script>`、事件屬性、`javascript:`、外部網址、`@import`、`<foreignObject>`…＝拒）；字型要真的是 woff2。

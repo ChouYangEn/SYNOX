@@ -224,7 +224,7 @@
     unknown: { tone: "idle", label: "還沒叫過" }
   };
   var AI_ITEM = { waiting: "等 AI 恢復", asked: "等你決定（聊天裡有卡片，或打 /ai_retry_list）", running: "正在重跑" };
-  var PROBE_RESULT = { ok: "叫得動", "usage-limited": "額度還沒重置（用量工具說的，沒有花一次 AI）",
+  var PROBE_RESULT = { ok: "叫得動", "quota-limited": "額度還沒恢復（額度查詢工具說的，沒有花一次 AI）",
                        crashed: "探測本身出錯" };
 
   function aiView(ai, now) {
@@ -244,12 +244,12 @@
     var probe = q.last_probe && typeof q.last_probe === "object" ?
       when(q.last_probe.at, now, "") + "：" + (PROBE_RESULT[q.last_probe.result] || ("叫不動（" + q.last_probe.result + "）")) : "";
     var usage = "";
-    if (q.usage_tool && typeof q.usage_tool === "object") {
-      var u = q.usage_tool;
-      usage = u.problem ? "用量工具問不到：" + u.problem + "（照一般方式探測）" :
-        u.limited === true ? "用量工具：額度用完了" + (u.percent !== null && u.percent !== undefined ? "（" + u.percent + "%）" : "") :
-        u.limited === false ? "用量工具：還有額度" + (u.percent !== null && u.percent !== undefined ? "（用了 " + u.percent + "%）" : "") :
-        "用量工具：還沒問過";
+    if (q.quota && typeof q.quota === "object") {
+      var u = q.quota, who = u.tool ? String(u.tool) : "額度查詢";
+      usage = u.problem ? who + " 問不到：" + u.problem + "（照一般方式探測）" :
+        u.limited === true ? who + "：額度用完了" + (u.percent !== null && u.percent !== undefined ? "（" + u.percent + "%）" : "") :
+        u.limited === false ? who + "：還有額度" + (u.percent !== null && u.percent !== undefined ? "（用了 " + u.percent + "%）" : "") :
+        who + "：還沒問過";
     }
     return {
       tone: hs.tone, label: hs.label, why: why, eta: eta,

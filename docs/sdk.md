@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.5`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.6`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.6 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.5 加了：kind=python 工具的回覆可以帶圖：`kit.send_image`／`kit.edit_image`／`kit.can_show_images`（見下面「回覆帶圖」；只加不改）。
 0.2.4 加了：`Ok(message, data, ai=…)`／`reply_ok(..., ai=…)`，信封多一個選填的 `"ai"`（只給 AI 的結構化結果，見下面「給 AI 的結構化結果」；只加不改）。
 0.2.3 加了：`caller()`／`require_human()`（誰叫的）、工具服務的 `pack.app_read`／`app_action`／`app_export`、`kit.check_values`／`AppError`／`Download`／`csv_bytes`、`synox-sdk init --kind python --app`（只加不改；見 [tool-apps.md](tool-apps.md)）。
@@ -57,6 +58,31 @@ SYNOX 安裝時（第 1、2 關）、載入時、doctor 都會對這台的 `SDK_
 只**加**新 API、舊的照舊能用（例如 0.2.1 的 `fail()`）：0.x 升最後一段（PATCH），`requires.sdk` 的範圍不變（`>=0.2,<0.3` 的工具照樣裝得上）；
 1.x 以後升 MINOR。用了新 API 的工具帶著自己那一份 `synox_sdk.py`（單檔版），所以不用另外要求這台的 SDK 版本。
 工具庫（SYNOX_Libs）打包前也檢查每個工具都寫了、而且跟打包用的 SYNOX 相容（設計見 SYNOX_Libs 的 `docs/adr/0001-tool-library-and-sdk-dependency.md`）。
+
+## 額度查詢（kind=python，0.2.6 起）
+
+AI 叫不動（額度用完、限流…）時，SYNOX 把那句排起來、定時試 AI 恢復了沒（[adr/0053](adr/0053-deferred-ai-work.md)）。
+知道「某個 AI 來源的額度幾點恢復」的工具可以告訴它，讓它不白試、恢復一到就接著做（[adr/0060](adr/0060-quota-oracle-hook.md)）：
+
+```json
+"quota": {"sources": ["claude_code"]}
+```
+
+```python
+def install(app, pack):
+    def oracle(user):                       # user＝擁有者；設定照常從 pack.store.of(user) 讀
+        ...                                 # 要開外部程式：app.jobs.run(…, timeout=30)（argv 陣列、逾時殺整棵樹）
+        return {"limited": True, "wait_s": 5400, "percent": 100}
+    register = getattr(pack, "quota_oracle", None)   # 舊版 SYNOX 沒有：照舊能裝、只是不提供
+    if register is not None:
+        register(oracle)
+```
+
+- 回的 dict 只讀 `limited`（布林，必填）、`wait_s`（秒，0～8 天）或 `reset_at`（帶時區的 ISO 8601／epoch 秒）、`percent`（0～100）；
+  其他鍵忽略，**字串不會顯示、不會給 AI**。不知道就回 `{"limited": false}` 或丟例外（＝SYNOX 照原本的方式試）。
+- SYNOX 用系統的身分、在另一條執行緒叫，**45 秒**逾時（你自己開的程式逾時要更短）；逾時那一次還沒回來之前不會再叫。
+- 說「用完了」只會讓 SYNOX 晚一點再試；說「還有」它仍會真的試一次才接著做；連續靠你跳過真的試最多 6 小時。
+- 只有這次載入成功（擁有者經安裝頁裝的、啟用、檔案沒被改過）而且宣告了這個來源的工具會被問；pack.json 沒宣告就叫 `pack.quota_oracle` ＝ `ValueError`。
 
 ## 回覆帶圖（kind=python，0.2.5 起）
 
