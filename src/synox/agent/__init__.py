@@ -144,6 +144,10 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
     app.extras["synox_budget"] = budget
     app.extras["synox_agent"] = None
     set_adapter(app, adapter, config)                # 同一個函式也給網頁設定頁「存起來」用：換了立刻生效，不用重開
+    from synox import procs
+    on_stop = getattr(app, "on_stop", None)
+    if isinstance(on_stop, list):                    # 關 SYNOX：還在跑的 claude（與帳本上其他子程序）整棵樹收掉（docs/adr/0058）
+        on_stop.append(lambda _app: procs.kill_all("shutdown"))
 
     def cur() -> Optional[AgentLoop]:               # 指令每次都看現在的（設定頁可能剛換過 AI 來源）
         return app.extras.get("synox_agent")
