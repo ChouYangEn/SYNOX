@@ -3037,7 +3037,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
  * 下半部 mount() 才畫畫面。文字一律 textContent。
  *
  * API（全部擁有者才能叫；非 GET 帶 X-SYNOX-CSRF，跟 app.html 的 api() 一樣）：
- *   GET  /api/runtime/status              {heartbeat, mother, tasks, activator}
+ *   GET  /api/runtime/status              {heartbeat, mother, tasks, activator, ai}（ai：docs/adr/0059，沒有＝那張卡藏起來）
  *   POST /api/runtime/heartbeat           {enabled?, interval_min?} → 新的 heartbeat
  *   POST /api/runtime/heartbeat/run-now   → {ok, message}
  *   POST /api/runtime/mother/reset-memory → {ok}
@@ -3249,6 +3249,57 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   }
 
   // 畫面要顯示的字（純資料，好測）
+  // AI 狀態與排著等它恢復的事（docs/adr/0059 §4；舊後端、agent.deferred 關著＝沒有 ai，回 null 藏起那張卡）
+  var AI_HEALTH = {
+    ok: { tone: "ok", label: "叫得動" },
+    down: { tone: "bad", label: "現在叫不動" },
+    unknown: { tone: "idle", label: "還沒叫過" }
+  };
+  var AI_ITEM = { waiting: "等 AI 恢復", asked: "等你決定（聊天裡有卡片，或打 /ai_retry_list）", running: "正在重跑" };
+  var PROBE_RESULT = { ok: "叫得動", "usage-limited": "額度還沒重置（用量工具說的，沒有花一次 AI）",
+                       crashed: "探測本身出錯" };
+
+  function aiView(ai, now) {
+    if (!ai || typeof ai !== "object") { return null; }
+    var h = ai.health && typeof ai.health === "object" ? ai.health : {};
+    var q = ai.deferred && typeof ai.deferred === "object" ? ai.deferred : {};
+    function n(v) { var x = parseInt(v, 10); return isNaN(x) || x < 0 ? 0 : x; }
+    var hs = AI_HEALTH[h.state] || AI_HEALTH.unknown;
+    var why = h.state === "down" ? (h.label || h.kind || "原因不明") : "";
+    var eta = h.state === "down" && h.until ? when(h.until, now, "") : "";
+    var total = n(q.total), waiting = n(q.waiting), asked = n(q.asked), running = n(q.running);
+    var parts = [waiting ? waiting + " 件等 AI 恢復" : "", asked ? asked + " 件等你決定" : "",
+                 running ? running + " 件正在重跑" : ""].filter(Boolean);
+    var paused = q.paused && typeof q.paused === "object" ?
+      "AI 來源要修（" + (q.paused.label || q.paused.kind || "原因不明") + "）：排著的都先留著，每小時再看一次；" +
+      "到〔設定〕修好或換來源後會馬上再看。" : "";
+    var probe = q.last_probe && typeof q.last_probe === "object" ?
+      when(q.last_probe.at, now, "") + "：" + (PROBE_RESULT[q.last_probe.result] || ("叫不動（" + q.last_probe.result + "）")) : "";
+    var usage = "";
+    if (q.usage_tool && typeof q.usage_tool === "object") {
+      var u = q.usage_tool;
+      usage = u.problem ? "用量工具問不到：" + u.problem + "（照一般方式探測）" :
+        u.limited === true ? "用量工具：額度用完了" + (u.percent !== null && u.percent !== undefined ? "（" + u.percent + "%）" : "") :
+        u.limited === false ? "用量工具：還有額度" + (u.percent !== null && u.percent !== undefined ? "（用了 " + u.percent + "%）" : "") :
+        "用量工具：還沒問過";
+    }
+    return {
+      tone: hs.tone, label: hs.label, why: why, eta: eta,
+      brief: total ? "排著 " + total + " 件：" + parts.join("、") : "沒有排著的事。",
+      alert: !!paused || h.state === "down",
+      next: total && waiting ? when(q.next_check_at, now, "等排上") : "",
+      paused: paused,
+      unsaved: q.saved === false && total > 0,
+      probe: probe, usage: usage,
+      mine: objects(q.mine).map(function (m) {
+        return { label: String(m.label || ""), said: when(m.created_at, now, ""),
+                 state: AI_ITEM[m.state] || AI_ITEM.waiting,
+                 due: m.state === "waiting" && m.due_at ? when(m.due_at, now, "") : "",
+                 expires: m.expires_at ? when(m.expires_at, now, "") : "" };
+      })
+    };
+  }
+
   function viewModel(status, now) {
     var s = normalizeStatus(status);
     var hb = s.heartbeat, mo = s.mother;
@@ -3286,7 +3337,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
                  tone: st.tone, label: st.label, last: when(t.last_run_at, now, "還沒跑過"),
                  message: t.last_message || "" };
       }),
-      activator: activatorView(s.activator, s.tasks, now)
+      activator: activatorView(s.activator, s.tasks, now),
+      ai: aiView(status && status.ai, now)
     };
   }
 
@@ -3613,6 +3665,22 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     tasks.appendChild(tSummary); tasks.appendChild(tList);
     body.appendChild(tasks);
 
+    // AI 狀態與排著的事（docs/adr/0059）：後端沒有這塊就整張藏起來
+    var aiCard = card("🤖", "AI 狀態與排著的事", "AI 叫不動（額度用完、限流、斷線）時，交代的事會先排著，" +
+      "AI 一恢復就自動重跑（還沒動手的）或問你要不要接著做（做到一半的）。在聊天打 /ai_retry_list 可以看、可以取消。");
+    aiCard.classList.add("hidden");
+    var aiLine = el("div", "ctl-state");
+    var aiWhy = stat("原因"), aiEta = stat("預計恢復"), aiNext = stat("下一次看"), aiProbe = stat("上次探測");
+    var aiStats = el("div", "ctl-stats");
+    [aiWhy, aiEta, aiNext, aiProbe].forEach(function (x) { aiStats.appendChild(x.row); });
+    var aiBrief = el("p", "ctl-summary");
+    var aiPaused = el("p", "alert hidden", "");
+    var aiUnsaved = el("p", "muted hidden", "沒有保管箱：排著的只在記憶體，SYNOX 重開就沒了。");
+    var aiUsage = el("p", "muted hidden", "");
+    var aiMine = el("ul", "ctl-tasks");
+    [aiLine, aiStats, aiBrief, aiPaused, aiUnsaved, aiUsage, aiMine].forEach(function (x) { aiCard.appendChild(x); });
+    body.appendChild(aiCard);
+
     // 連動（docs/adr/0004）：後端沒有這塊就整張藏起來
     var act = card("🔗", "連動", "一件事做完就馬上接著做下一件（例如：日記圖片做好了 → 問你要不要打卡）。" +
       "會繞回自己、太頻繁、一直失敗的規則會自己暫停，在這裡看原因、按「重設」。");
@@ -3746,6 +3814,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       swInput: swInput, swText: swText, interval: interval, saveInterval: saveInterval,
       hbNext: hbNext.value, hbLast: hbLast.value, hbResult: hbResult.value, runNow: runNow, hbMsg: hbMsg,
       tSummary: tSummary, tList: tList,
+      aiCard: aiCard, aiLine: aiLine, aiWhy: aiWhy, aiEta: aiEta, aiNext: aiNext, aiProbe: aiProbe, aiBrief: aiBrief,
+      aiPaused: aiPaused, aiUnsaved: aiUnsaved, aiUsage: aiUsage, aiMine: aiMine,
       act: act, aSummary: aSummary, aPaused: aPaused, aPausedText: aPausedText, aResume: aResume, aRules: aRules,
       aPendHead: aPendHead, aPending: aPending, aPendRow: aPendRow, aRunPending: aRunPending, aRejected: aRejected,
       aEventsBox: aEventsBox, aEvents: aEvents, aMsg: aMsg,
@@ -3784,6 +3854,38 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     clear(d.tList);
     v.tasks.forEach(function (t) { d.tList.appendChild(taskRow(t)); });
     renderActivator(v.activator);
+    renderAi(v.ai);
+  }
+
+  function renderAi(a) {
+    var d = ui.dom;
+    d.aiCard.classList.toggle("hidden", !a);
+    if (!a) { return; }
+    clear(d.aiLine);
+    d.aiLine.appendChild(badge(a.tone, a.label));
+    [[d.aiWhy, a.why], [d.aiEta, a.eta], [d.aiNext, a.next], [d.aiProbe, a.probe]].forEach(function (p) {
+      p[0].row.classList.toggle("hidden", !p[1]);
+      p[0].value.textContent = p[1];
+    });
+    d.aiBrief.textContent = a.brief;
+    d.aiBrief.classList.toggle("alert", a.alert);
+    d.aiPaused.classList.toggle("hidden", !a.paused);
+    d.aiPaused.textContent = a.paused;
+    d.aiUnsaved.classList.toggle("hidden", !a.unsaved);
+    d.aiUsage.classList.toggle("hidden", !a.usage);
+    d.aiUsage.textContent = a.usage;
+    clear(d.aiMine);
+    a.mine.forEach(function (m) {
+      var li = el("li", "ctl-task");
+      var head = el("div", "ctl-task-head");
+      var main = el("span", "ctl-task-main");
+      main.appendChild(el("span", "ctl-task-name", "「" + m.label + "」"));
+      main.appendChild(el("span", "ctl-task-meta", "你 " + m.said + " 說的・" + m.state +
+        (m.due ? "・" + m.due + "再看" : "") + (m.expires ? "・" + m.expires + "前有效" : "")));
+      head.appendChild(main);
+      li.appendChild(head);
+      d.aiMine.appendChild(li);
+    });
   }
 
   function renderActivator(a) {
@@ -4281,7 +4383,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
   var api = {
     // 純函式（tests/js/test_control.js）
     taskState: taskState, motherState: motherState, ruleStatus: ruleStatus, relative: relative, when: when,
-    normalizeActivator: normalizeActivator, activatorView: activatorView,
+    normalizeActivator: normalizeActivator, activatorView: activatorView, aiView: aiView,
     validateInterval: validateInterval, resultText: resultText, normalizeStatus: normalizeStatus,
     viewModel: viewModel, humanError: humanError, makeClient: makeClient, canSee: canSee,
     normalizeNotes: normalizeNotes, notesModel: notesModel, forgetSummary: forgetSummary, habitsModel: habitsModel,
