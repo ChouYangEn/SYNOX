@@ -84,7 +84,7 @@ class FakeServer:
         self.server_address = address
         FakeServer.made.append(address)
 
-    def serve_forever(self):
+    def serve_forever(self, poll_interval=0.5):
         pass
 
     def shutdown(self):
