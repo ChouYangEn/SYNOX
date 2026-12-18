@@ -33,6 +33,8 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
               "glance": {"route": "today",       選用：工具摘要卡由這個 route 回答（字串＝只有 route）；
                          "actions": ["checkin"]}}  卡片上可以按的自己的指令（白名單；packs/glance.py、ADR 0060）
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
+      "quota": {"sources": ["claude_code"]}      選填（kind=python）：這個工具提供「額度查詢」——AI 來源的額度用完了沒、
+                                                 幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0066）
       "warnings": [{"code": "vendor_no_security_guarantee",   選填：標記警告（packs/packwarn.py、ADR 0041）；
                     "text": "官方不保證安全",                 列表、安裝報告、/help、doctor、給 AI 的清單都顯示；
                     "advice": "建議在 docker 或 sandbox 執行"}],  第一次啟用要擁有者確認（--accept-warning <code>）
@@ -326,6 +328,8 @@ class Manifest:
     stage_declared: bool = False
     # 工具健康的自我檢查（選填；{"check": "<這個 pack 的一個唯讀指令名>"}，docs/tool-health.md）
     health: dict = field(default_factory=dict)
+    # 額度查詢（選填；{"sources": ["claude_code", …]}，ADR 0066、agent/quota.py）：沒寫或寫壞了（載入時）＝{}
+    quota: dict = field(default_factory=dict)
     # 指令的白話說明與範例（選填；最上層的 help 區塊＋cli 的 commands[].plain／examples，synox/helpui/examples.py）
     help: dict = field(default_factory=dict)
     # 範圍（ADR 0025 §3，只能收緊）：哪些指令只收誰叫（human／remote／ai／schedule／system）、哪些一定要先解鎖
@@ -779,6 +783,28 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
                 problems += _field_doc_problems(where, f)
         out.append({**c, "effect": effect or "READ"})
     return out
+
+
+QUOTA_SOURCES = ("claude_code", "anthropic", "openai", "gemini", "openai_compat", "local")   # 跟 agent/quota.py 同一份
+
+
+def quota_problem(raw: dict, kind) -> "tuple[dict, str]":
+    """pack.json 的 quota（選填，ADR 0066）：{"sources": ["claude_code", …]}——這個工具提供「額度查詢」，
+    延後佇列（agent/deferred.py）探測之前先問它「那個 AI 來源的額度用完了沒、幾點恢復」。
+    只收 kind=python（install 裡用 pack.quota_oracle(fn) 登記函式）；sources 是 QUOTA_SOURCES 裡的名字、不重複、不空。
+    回 (整理過的 quota, 問題)；沒寫＝({}, "")。"""
+    if "quota" not in raw:
+        return {}, ""
+    value = raw.get("quota")
+    if not isinstance(value, dict) or set(value) - {"sources"}:
+        return {}, 'quota 要是 {"sources": ["claude_code"]}（這個工具能查哪些 AI 來源的額度）'
+    if kind != "python":
+        return {}, f"quota（額度查詢）只給 kind=python 的工具（現在是 {kind}）"
+    sources = value.get("sources")
+    if (not isinstance(sources, list) or not sources or len(set(map(str, sources))) != len(sources)
+            or any(s not in QUOTA_SOURCES for s in sources)):
+        return {}, f"quota.sources 要是不重複、不空的清單，只能寫 {'、'.join(QUOTA_SOURCES)}"
+    return {"sources": list(sources)}, ""
 
 
 def health_problem(raw: dict, kind, cli: dict) -> "tuple[dict, str]":
@@ -1716,6 +1742,14 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
     health, health_bad = health_problem(raw, kind, cli)
     if health_bad and strict:                  # 新欄位：安裝時說清楚；載入時壞的當作沒寫（只是少了自我檢查）
         problems.append(health_bad)
+    quota, quota_bad = quota_problem(raw, kind)
+    if quota_bad:                              # 新欄位：安裝時拒；載入時壞的當作沒寫（只是沒有額度查詢，記 log）
+        if strict:
+            problems.append(quota_bad)
+        else:
+            logging.warning("[PACKS] %s: quota ignored: %s", name, quota_bad)
+    if quota:
+        extra["quota"] = quota
     from synox.helpui import examples as help_examples
     help_block, help_bad = help_examples.from_manifest(
         raw, kind, cli.get("commands") if kind == "cli" and isinstance(cli.get("commands"), list) else [], strict)

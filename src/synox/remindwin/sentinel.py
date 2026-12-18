@@ -124,9 +124,12 @@ class Sentinel:
         return got.timestamp() if got is not None else None
 
     def sleep_for(self, now: Optional[float] = None, step_s: float = STEP_S) -> float:
-        """主迴圈這一步睡幾秒：平常 step_s；引擎下一件事比那更早＝睡到那時候（最少 0.02 秒）。"""
+        """主迴圈這一步睡幾秒：平常 step_s；引擎下一件事比那更早＝睡到那時候（最少 0.02 秒）。
+        沒拿到鎖（主程式開著）：下一次試鎖之前 step 什麼都不做，直接睡到那時候（最多 LOCK_TRY_S），不用每 2 秒醒一次。"""
         now = self.clock() if now is None else now
-        if self.lock.held and self.next_wake is not None:
+        if not self.lock.held:
+            return max(step_s, min(LOCK_TRY_S, self.next_lock_try - now))
+        if self.next_wake is not None:
             return max(0.02, min(step_s, self.next_wake - now))
         return step_s
 

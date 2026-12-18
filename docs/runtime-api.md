@@ -116,6 +116,40 @@
 
 事件與待處理**沒有任務訊息**（訊息可能有個人資料，只在記憶體）。
 
+### `ai`（AI 狀態與排著等它恢復的事，[adr/0065](adr/0065-deferred-recovery-and-catch-up.md)）
+
+2026-12-18 起；`agent.deferred` 關著（沒有延後佇列）或舊後端＝**沒有這個鍵**，前端當作沒有這一塊。
+
+```json
+"ai": {
+  "health": {"state": "down", "kind": "quota_exhausted", "label": "額度用完",
+             "until": "2026-12-18T17:00:00+08:00", "since": "2026-12-18T14:02:11+08:00"},
+  "deferred": {
+    "saved": true, "total": 2, "waiting": 1, "asked": 1, "running": 0,
+    "next_check_at": "2026-12-18T17:01:40+08:00",
+    "paused": null,
+    "last_probe": {"at": "2026-12-18T14:30:00+08:00", "result": "quota-limited"},
+    "quota": {"tool": "⏱ 額度工具", "checked_at": "2026-12-18T14:30:00+08:00", "limited": true, "percent": 100, "problem": null},
+    "mine": [{"id": "d0a1b2c3", "label": "幫我整理這週的…", "created_at": "2026-12-18T14:02:00+08:00",
+              "state": "waiting", "mode": "auto", "kind": "quota_exhausted",
+              "due_at": "2026-12-18T17:01:40+08:00", "expires_at": "2026-12-19T14:02:00+08:00", "channel": "telegram"}]
+  }
+}
+```
+
+| 欄位 | 說明 |
+|---|---|
+| `health.state` | `"ok"`（上一次叫 AI 成功）｜`"down"`（上一次是可排的錯：額度、限流、過載、逾時、連不上）｜`"unknown"`（還沒叫過、或剛換來源） |
+| `health.kind`、`label` | `down` 時的錯誤種類與短標籤；其他＝`null` |
+| `health.until` | 知道幾點恢復時（訊息裡的「resets …」、Retry-After、重置標頭）；不知道＝`null` |
+| `deferred.total`、`waiting`、`asked`、`running` | 全部人排著的件數：等 AI 恢復／等人決定（做到一半、排太久）／正在重跑。**只有件數，沒有別人的句子** |
+| `deferred.next_check_at` | 下一次看 AI 恢復了沒（探測）的時間；沒有在等的＝`null` |
+| `deferred.paused` | AI 來源要修（金鑰、模型名…）＝`{"kind", "label", "since"}`：排著的全部留著、每小時再看一次；沒有＝`null` |
+| `deferred.last_probe.result` | `"ok"`｜`"quota-limited"`（額度查詢工具說還沒恢復，沒有叫 AI）｜`"crashed"`｜錯誤種類 |
+| `deferred.quota` | 問過工具提供的額度查詢（[adr/0066](adr/0066-quota-oracle-hook.md)）才有：`tool`（工具的標題）、`checked_at`、`limited`、`percent`、`problem`（上一次問不到的原因，SYNOX 自己的字）；沒有這種工具、或主要來源不是它宣告的＝`null` |
+| `deferred.mine[]` | **擁有者自己**排著的（句子只到前幾個字的標籤）；`state`：`waiting`｜`asked`｜`running` |
+| `deferred.saved` | `false`＝沒有保管箱，排著的只在記憶體（重開就沒了） |
+
 ## `POST /api/runtime/activator/rules/<id>/reset`
 
 解除一條規則的暫停（連同連續失敗數、這一小時的次數）。`<id>` 跟 `rules[].id` 一樣（`[a-z0-9._-]`，最多 128 字）。body 可以是 `{}`。

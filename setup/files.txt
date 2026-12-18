@@ -91,6 +91,10 @@ docs/adr/0059-ask-user-buttons.md
 docs/adr/0060-pack-glance-cards.md
 docs/adr/0061-agenda-and-pack-automation.md
 docs/adr/0062-one-synox-per-computer.md
+docs/adr/0063-llm-context-efficiency.md
+docs/adr/0064-child-process-lifecycle.md
+docs/adr/0065-deferred-recovery-and-catch-up.md
+docs/adr/0066-quota-oracle-hook.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -285,6 +289,7 @@ src/synox/agent/loop.py
 src/synox/agent/media.py
 src/synox/agent/memory_store.py
 src/synox/agent/prompt.py
+src/synox/agent/quota.py
 src/synox/agent/quote.py
 src/synox/agent/room.py
 src/synox/agent/said.py
@@ -362,6 +367,7 @@ src/synox/llm/base.py
 src/synox/llm/claude_code.py
 src/synox/llm/context_window.py
 src/synox/llm/easy_llm.py
+src/synox/llm/efficiency.py
 src/synox/llm/factory.py
 src/synox/llm/fake.py
 src/synox/llm/kinds.py
@@ -420,6 +426,7 @@ src/synox/present/tables.py
 src/synox/present/telegram.py
 src/synox/present/web.py
 src/synox/present/width.py
+src/synox/procs.py
 src/synox/remindwin/__init__.py
 src/synox/remindwin/__main__.py
 src/synox/remindwin/launcher.py

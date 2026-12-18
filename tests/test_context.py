@@ -129,6 +129,11 @@ def test_settings():
     assert context.result_chars({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
     assert context.result_chars({"tool_result_chars": 500}) == 500
     assert context.result_chars({"context_size": 8192, "tool_result_chars": 0}) == 0
+    # loop 截工具結果用的（docs/adr/0063）：auto 沒預算也有上限；伺服器回報的預算算數；明寫的 0 還是不限
+    assert context.result_cap({}) == context.OPEN_RESULT_CHARS
+    assert context.result_cap({}, budget=8192) == context.DEFAULT_RESULT_CHARS
+    assert context.result_cap({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
+    assert context.result_cap({"tool_result_chars": 0}) == 0 and context.result_cap({"tool_result_chars": 500}) == 500
     cfg = SynoxConfig.from_dict({"owner_id": 1, "llm": {"kind": "openai", "context_size": 16384,
                                                         "tool_result_chars": "2000"}}, require_token=False)
     assert cfg.llm["context_size"] == 16384 and cfg.llm["tool_result_chars"] == 2000
@@ -184,6 +189,23 @@ def test_loop_caps_long_tool_results(make_bot, owner):
     assert tool_msg.content.startswith("⟦SYNOX-TOOL-") and tool_msg.content.rstrip().endswith("⟧")
     texts = bot.texts()
     assert texts[-2] == "記好了" and "note__add" in texts[-1] and "context 預算" in texts[-1]
+
+
+def test_cloud_sources_without_a_budget_still_cap_huge_tool_results(make_bot, owner):
+    """auto 而沒有 context 預算（雲端、Claude Code）：工具結果上限 OPEN_RESULT_CHARS，不再整段原樣重送；
+    伺服器回報的預算（沒設 llm.context_size 的本地來源）也算預算＝3000（docs/adr/0063）。"""
+    bot = make_bot(["好"])
+    loop = bot.app.extras["synox_agent"]
+    huge = "頭" + "長" * (context.OPEN_RESULT_CHARS + 5000) + "尾"
+    call = ToolCall("web__fetch", {}, "c1")
+    loop._ctx.budget = {"limit": 0, "start": None, "soul": "", "stats": {}, "source": "server"}
+    out = loop._cap(call, huge)
+    assert "（省略" in out and len(out) < context.OPEN_RESULT_CHARS + 100 and out.startswith("頭") and out.endswith("尾")
+    assert loop._ctx.budget["stats"]["capped"] == ["web__fetch"]
+    loop._ctx.budget = {"limit": 8192, "start": None, "soul": "", "stats": {}, "source": "server"}
+    assert len(loop._cap(call, huge)) < context.DEFAULT_RESULT_CHARS + 100
+    loop._ctx.budget = None
+    assert loop._cap(call, "短") == "短"
 
 
 def test_local_truncation_warning_does_not_fire_after_fit(make_bot, owner):

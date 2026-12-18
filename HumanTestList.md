@@ -7,6 +7,18 @@
 
 ## 待測
 
+- [ ] 2026-12-18 · Claude Code 不留下沒收的程式（ADR 0064）· Windows、npm 裝的 Claude Code 當 AI 來源；連開 5 段新對話各問一句，開著工作管理員「詳細資料」看 `node.exe`／`claude.exe` · 只在 AI 回話那幾秒出現、回完就消失，數量不隨對話數累積
+- [ ] 2026-12-18 · SYNOX 被結束時 Claude Code 跟著結束（ADR 0064）· AI 正在回話時，在工作管理員直接結束 SYNOX 的 `python.exe` · 對應的 `node.exe`／`claude.exe` 幾秒內一起消失；下次開 SYNOX 照常
+- [ ] 2026-12-18 · Claude Code 不再留對話紀錄（ADR 0064）· 記下 `%USERPROFILE%\.claude\projects\` 底下 SYNOX 工作資料夾（名字含 `claude_workspace`）裡的 `.jsonl` 數量，跟 AI 聊幾句 · 數量不變；log 沒有「does not know --no-session-persistence」（有的話＝Claude Code 太舊，更新它）
+- [ ] 2026-12-18 · 移除或更新工具後提示重開（ADR 0064）· 在工具頁移除或更新一個 Python 工具 · 網頁左下角選單的「重新啟動」亮小點，對話框列出「移除或更新過的工具（名字）…重新啟動才會放掉」，按了會重開
+- [ ] 2026-12-18 · 週額度、5 小時額度用完的實際字樣與重置時間（ADR 0065 §1）· AI 來源選 Claude Code，額度用完時在 Telegram 問一句不用工具的話；記下 `claude -p` 印的那一行（有沒有日期、括號時區）；打 `/ai_retry_list`、網頁主控頁看「AI 狀態與排著的事」· 列表寫的「約 N 分鐘／小時後再看」跟訊息裡的重置時間差不到幾分鐘；主控頁「預計恢復」是那個時間；重置後 2～3 分鐘內收到「🔁 AI 恢復了，重跑…」
+- [ ] 2026-12-18 · 工具提供的額度查詢（ADR 0066）· AI 來源選 Claude Code；裝一個宣告了「額度查詢」（pack.json `quota`）的工具並照它的說明設定好；額度用完時問一句 · 沒有跳出黑色視窗；主控頁「上次探測」寫「額度還沒恢復（額度查詢工具說的…）」、「<工具名>：額度用完了（100%）」；恢復後照常重跑。把工具停用：主控頁沒有那一行、照舊每段時間真的探測一次；工具設定故意弄壞：主控頁寫「<工具名> 問不到：…」，其他照舊
+- [ ] 2026-12-18 · 錯過的排程會說（ADR 0065 §3）· `/schedule_add <兩分鐘後> /help`，馬上關掉 SYNOX（或讓電腦睡著）超過一小時再開 · 收到「⏰ 排程「HH:MM /help」沒有跑到…要現在做的話，直接傳：/help」只有一則；`/schedule_list` 還在（每天的）；一次性的（`date=`）那種會從清單消失
+- [ ] 2026-12-18 · 主控頁「AI 狀態與排著的事」卡的樣子（ADR 0065 §4）· 淺色、深色、手機寬度各看一次；有排著的與沒有排著的各看一次 · 字不擠、不溢出；別人排的句子看不到，只看得到件數
+- [ ] 2026-12-18 · 本地 9B 模型的記憶體與重算量，改前改後各量一次（ADR 0063）· 同一台電腦、同一個模型與 context（例如 Qwen3.5 9B、Ollama 或 LM Studio），先在 `config.json` 寫 `"agent": {"stable_prefix": false}` 連續問 5 句要用工具的話，記下每一句的回覆時間、`ollama ps`／工作管理員的記憶體、伺服器 log 的 prompt 處理量（Ollama 的 `prompt_eval_count`、llama.cpp 的 `n_past`／cache hit、LM Studio 的開發者記錄）；再改回預設（拿掉那一行）重做 · 預設時第 2 句起每句要重算的 token 明顯變少（只剩新的那句與上一輪的回答）、回得比較快；記憶體峰值不會比較高；把數字記下來交回
+- [ ] 2026-12-18 · LM Studio／llama.cpp 上的 Qwen3.5 不再先思考（ADR 0063）· `kind=local`（server 選 lmstudio 或 other）或 `kind=source` 的 `local/lmstudio`，模型 Qwen3.5 9B，問一句簡單的話 · 回覆沒有長時間的「思考」、伺服器記錄裡請求帶 `chat_template_kwargs`；LM Studio 若回 400 說不認得，SYNOX 會自己拿掉再送（log 有 `rejected chat_template_kwargs`），那就記下來：LM Studio 要在模型設定裡關思考
+- [ ] 2026-12-18 · Anthropic 提示快取真的命中（ADR 0063）· `kind=anthropic`（或來源 `remote/api_key/anthropic`）真金鑰，連續問兩句要用工具的話（間隔不到 5 分鐘），開 SYNOX 的 log（DEBUG）或 Anthropic 主控台的用量 · 第二句起 `cache_read` 大於 0（log 的 usage 有 `cache_read`）；把 `llm.prompt_cache` 設成 `"off"` 時沒有
+- [ ] 2026-12-18 · 小模型照樣守本輪規則（ADR 0063）· 本地小模型、預設設定（本輪規則在你那句話後面），問「明天早上 8 點提醒我繳費」與一句沒有工具做得到的事 · 照樣有排程回執才說「會提醒」、做不到就說做不到，時間唸回絕對時間；跟 `stable_prefix: false` 比沒有變差
 - [ ] 2026-12-18 · 一台電腦一份 SYNOX：第二次下載交棒（ADR 0062）· 真的 Windows：桌面一份 SYNOX 開著 → 新的 ZIP 解到「下載」→ 點 Setup.bat → 按 Enter · 原本那一份更新到新版並自己重開，設定、資料、工具都在；「下載」裡那份被刪；桌面捷徑仍指原本那一份
 - [ ] 2026-12-18 · 兩份都裝了時打開登入連結（ADR 0062）· 桌面、下載各有一份，桌面那份開著；點下載那份的 Open-SYNOX.bat · 說出另一份在哪個資料夾、問要不要關掉它改開這一份；選「是」之後打開的登入連結能登入
 - [ ] 2026-12-18 · 套件換到一半自動修好（ADR 0062）· 關掉 SYNOX；把 .venv 裡 cryptography 的一個 .pyd 改名；點 Start.bat · 開之前自己重裝 cryptography，SYNOX 正常開起來，沒有 `ImportError: cannot import name 'fernet'`

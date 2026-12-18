@@ -128,6 +128,7 @@ def web_origin(session: Session) -> "guard_origin.Origin":
 
 HOST = "127.0.0.1"                    # 只綁這個；要對外由營運者自己架反向代理＋TLS（docs/security.md）。
 #                                       唯一的例外是 SYNOX 自己的容器（bind_host，docs/docker.md「為什麼容器裡綁 0.0.0.0 是安全的」）
+SERVE_POLL_S = 2.0                    # 收請求的執行緒多久看一次「要不要關」（標準函式庫預設 0.5 秒；關網頁本來就在背景收，常駐時少醒幾次）
 CONTAINER_ENV = "SYNOX_IN_CONTAINER"  # 映像檔（Dockerfile）設成 1
 BIND_ENV = "SYNOX_WEB_BIND"           # 容器裡才收：0.0.0.0（讓宿主經 compose 發佈到宿主 127.0.0.1 的埠連進來）
 CONTAINER_BIND_HOSTS = (HOST, "0.0.0.0")
@@ -135,7 +136,8 @@ CONTAINER_BIND_HOSTS = (HOST, "0.0.0.0")
 KEEP_LLM_KEYS = ("completion_guard", "verify_retries", "summarize_on_limit", "think",
                  "max_tools", "tool_result_chars", "prompt_tail", "sampling", "options",   # 0013～0019
                  "vision", "vision_model", "vision_limits",                               # 0021
-                 "waterfall")                    # 0046：換主要來源不洗掉備援（備援在自己的那一塊改）
+                 "waterfall",                    # 0046：換主要來源不洗掉備援（備援在自己的那一塊改）
+                 "prompt_cache", "keep_alive")   # 0063
 # 「真的在容器裡」的證據（任一個存在就算）：Docker 的 /.dockerenv、podman 的 /run/.containerenv、
 # SYNOX 映像檔自己放的 /etc/synox/container。光有環境變數不夠：怕有人在一般電腦上照抄容器的環境變數
 CONTAINER_MARKERS = ("/.dockerenv", "/run/.containerenv", "/etc/synox/container")
@@ -420,7 +422,8 @@ class WebUI:
         # 送到別的資料夾的 SYNOX（那邊不認得 → 「登入連結不能用」；synox/instances.py）
         from synox import instances
         instances.write_alive(self.config.data_dir, self.boot_id, self.port)
-        self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="WebUI")
+        self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": SERVE_POLL_S},
+                                        daemon=True, name="WebUI")
         self._thread.start()
         if host != HOST:
             logging.info("[WEB] 容器模式：綁容器裡的 %s:%s；宿主那一邊只該發佈到 127.0.0.1（docs/docker.md）",

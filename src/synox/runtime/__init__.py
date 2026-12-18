@@ -79,11 +79,39 @@ class Runtime:
             out["activator"] = self.activator.view()
         if self.keep_awake is not None:
             out["keep_awake"] = self.keep_awake.view()
+        ai = ai_status(self.loop.app)
+        if ai is not None:
+            out["ai"] = ai
         return out
 
     def mother_last_active(self) -> Optional[float]:
         self.mother.memory()                   # 第一次讀記憶時順便拿到上一次的時間（重開之後）
         return self.mother.last_active_at
+
+
+def ai_status(app) -> Optional[dict]:
+    """GET /api/runtime/status 的 ai（docs/adr/0065 §4、docs/runtime-api.md）：AI 現在能不能用、排著等它恢復的事。
+    agent.deferred 關著（沒有延後佇列）＝None（前端當作沒有這一塊）。讀壞了只記 log，不弄壞整個狀態。"""
+    try:
+        from synox.agent import aicall, deferred
+        rel = deferred.of(app)
+        if rel is None:
+            return None
+        from synox.runtime.loop import iso
+        snap = aicall.health_of(app).snapshot()
+        health = {"state": snap.get("state"), "kind": snap.get("kind") or None,
+                  "label": kinds_label(snap.get("kind")), "until": iso(snap.get("until")), "since": iso(snap.get("since"))}
+        return {"health": health, "deferred": rel.view(getattr(app, "owner_id", None))}
+    except Exception:
+        logging.exception("[RUNTIME] cannot read the AI status")
+        return None
+
+
+def kinds_label(kind) -> Optional[str]:
+    if not kind:
+        return None
+    from synox.llm import kinds
+    return kinds.label_of(str(kind))
 
 
 def install(app, config, vault=None, *, config_path: str = "") -> Runtime:

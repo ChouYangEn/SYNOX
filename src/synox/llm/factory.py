@@ -95,12 +95,15 @@ def _make_one(config, llm: dict, vault=None, *, session=None, opener=None) -> Op
         return LocalAdapter(s["model"], server=s["server"], base_url=s["base_url"], context_size=s["context_size"],
                             timeout=s["timeout"], max_total_timeout=s["max_total_timeout"], tools=s["tools"],
                             max_tokens=max_tokens, opener=opener, sampling=s["sampling"], options=s["options"],
-                            vision=vision, api_key=resolve_secret(s.get("api_key", ""), vault))
+                            vision=vision, api_key=resolve_secret(s.get("api_key", ""), vault),
+                            keep_alive=s.get("keep_alive"), think=llm.get("think"))
     if kind in ("openai", "anthropic", "gemini", "openai_compat"):     # API 金鑰的來源都經 ntu_easy_llm
         from synox.llm.easy_llm import EasyLLMAdapter
+        from synox.llm.efficiency import prompt_cache_on
         return EasyLLMAdapter(kind, resolve_secret(llm.get("api_key", ""), vault), llm.get("model", ""),
                               base_url=llm.get("base_url") or "", tools=llm.get("tools", True),
-                              max_tokens=max_tokens, timeout=easy_timeout(llm), session=session, vision=vision)
+                              max_tokens=max_tokens, timeout=easy_timeout(llm), session=session, vision=vision,
+                              prompt_cache=prompt_cache_on(llm, kind))
     if kind == "claude_code":
         from synox.llm.claude_code import ClaudeCodeAdapter
         workdir = os.path.join(config.data_dir, "claude_workspace") if hasattr(config, "data_dir") else ""

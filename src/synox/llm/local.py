@@ -5,6 +5,10 @@
      "context_size": 8192, "timeout": 450, "max_total_timeout": 1800, "tools": true, "max_tokens": 1024}
 
 - server：ollama（預設，原生 /api/chat）｜vllm｜lmstudio｜other（後三種走 OpenAI 相容的 /v1/chat/completions）。
+- keep_alive（docs/adr/0063）：只有 ollama 送；auto／沒寫＝不送（Ollama 的預設 5 分鐘或 OLLAMA_KEEP_ALIVE），
+  "0"＝回完就卸載（最省記憶體、下一句要重新載入），"30m"／"-1"＝留著（回得快、一直佔記憶體）。
+  關思考：ollama 送 think=false（llm.think=true 才不送）；其他三種遇到 Qwen3 系列（llm.sampling 的判斷）送
+  chat_template_kwargs.enable_thinking=false，伺服器回 400 不認得就拿掉再送。
 - context_size：ollama 用 options.num_ctx 帶過去；0（沒填）＝SYNOX 照這台的記憶體自己選 8192～16384（docs/adr/0055，
   num_ctx()）；其他三種客戶端設不了，忽略（probe 會說明），一次能讀多長改用唯讀偵測（detect_context()）。
 - timeout：**無進展逾時**（秒；0＝自動 450）。每一次 socket 讀取最多等這麼久——第一個字出來之前也算（CPU 上長提示要很久），
@@ -140,6 +144,9 @@ def validate(llm: dict) -> dict:
     if not isinstance(out.get("api_key", ""), str):
         raise ValueError('llm.api_key 要是文字（伺服器有開驗證才要填；可以寫 "vault:名稱" 或 "env:環境變數"）。')
     out["api_key"] = (out.get("api_key") or "").strip()
+    if "keep_alive" in out:                           # docs/adr/0063：沒寫＝不出現（不送，照 Ollama 的預設）
+        from synox.llm.efficiency import parse_keep_alive
+        out["keep_alive"] = parse_keep_alive(out["keep_alive"])
     return out
 
 
@@ -294,7 +301,8 @@ class LocalAdapter(ChatAdapter):
                  timeout: float = 0, max_total_timeout: float = DEFAULT_MAX_TOTAL, tools: bool = True,
                  max_tokens: int = 1024, opener: Optional[Opener] = None, clock: Optional[Callable[[], float]] = None,
                  sampling: str = "auto", options: Optional[dict] = None, vision: str = "auto", api_key: str = "",
-                 auto_context: bool = True, ram: Optional[Callable[[], tuple]] = None):
+                 auto_context: bool = True, ram: Optional[Callable[[], tuple]] = None, keep_alive=None,
+                 think=None):
         if server not in SERVERS:
             raise LLMError(f"不認得的本地模型伺服器 {server}（只能是 {'、'.join(SERVERS)}）。")
         self.server = server
@@ -322,7 +330,12 @@ class LocalAdapter(ChatAdapter):
         self._auto_at: Optional[float] = None         # 上次試著選的時間（連不上就 30 秒後再試）
         self._ctx_asked_at: Optional[float] = None   # Ollama 上次問 /api/ps 的時間（問不到時 30 秒後再問）
         self._loaded_at: Optional[float] = None      # loaded_context() 上次問伺服器的時間
-        self._think = True                            # 送 think=false；伺服器不認得就拿掉再試一次
+        self._think = think is not True              # 送 think=false；伺服器不認得就拿掉再試一次（llm.think=true＝不送）
+        # docs/adr/0063：Ollama 的 keep_alive（llm.keep_alive；auto＝不送，照 Ollama 的預設 5 分鐘／OLLAMA_KEEP_ALIVE）；
+        # OpenAI 相容伺服器上的 Qwen3 系列關思考（chat_template_kwargs；伺服器不認得就拿掉再試一次）
+        from synox.llm import efficiency
+        self.keep_alive = efficiency.keep_alive_value(keep_alive)
+        self._no_think_kwargs = efficiency.no_think(self.model, self.sampling, think)
         self.last_warning = ""
         self.vision = vision if vision in ("auto", "on", "off") else "auto"
         self.supports_vision = self.vision == "on"
@@ -622,6 +635,8 @@ class LocalAdapter(ChatAdapter):
             body["options"]["stop"] = list(stop)
         if self._think:
             body["think"] = False                    # 關掉推理輸出（CPU 上太慢；測試紀錄）
+        if self.keep_alive is not None:
+            body["keep_alive"] = self.keep_alive     # 模型閒置多久才從記憶體卸載（docs/adr/0063）
         if tools:
             body["tools"] = [tool_schema(t) for t in tools]
         start = self._clock()
@@ -681,8 +696,18 @@ class LocalAdapter(ChatAdapter):
         for key in OPENAI_SAMPLING:                     # 自己在 llm.options 寫了才送（沒寫＝伺服器／模型預設）
             if key in self.options:
                 body[key] = self.options[key]
+        if self._no_think_kwargs:                      # Qwen3 系列：關思考（docs/adr/0063；llama.cpp／vLLM 的模板參數）
+            from synox.llm.efficiency import NO_THINK_BODY
+            body.update({k: dict(v) for k, v in NO_THINK_BODY.items()})
         start = self._clock()
-        resp = self._open_or_raise(self._request("/v1/chat/completions", body, "POST"), self.timeout)
+        try:
+            resp = self._open_or_raise(self._request("/v1/chat/completions", body, "POST"), self.timeout)
+        except _HTTPProblem as p:
+            if self._no_think_kwargs and p.status == 400 and "chat_template_kwargs" in (p.body or "").lower():
+                self._no_think_kwargs = False          # 伺服器不認得：拿掉再試一次，之後都不送
+                logging.warning("[LLM] local: %s rejected chat_template_kwargs; sending again without it", self._where())
+                return self._chat_openai(messages, tools, warnings, stop, limit)
+            raise
         reasoned = False
         cut = ""
         text: List[str] = []

@@ -700,6 +700,32 @@ def test_bind_failure_keeps_bot_running(make_bot, owner, monkeypatch):
     assert "沒有在跑" in bot.last(owner)
 
 
+def test_web_server_wakes_up_less_often_while_idle(make_bot, monkeypatch):
+    """收請求的執行緒用 SERVE_POLL_S（不是標準函式庫的 0.5 秒）；假的 server，不開埠。"""
+    import threading
+    served = threading.Event()
+    seen = {}
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            self.server_address = address
+
+        def serve_forever(self, poll_interval=0.5):
+            seen["poll"] = poll_interval
+            served.set()
+
+        def shutdown(self):
+            pass
+
+        def server_close(self):
+            pass
+    monkeypatch.setattr(web_server, "_Server", FakeServer)
+    ui = ui_of(make_bot(raw={"web": {"port": 8831}}))
+    assert ui.start() is True
+    assert served.wait(5) and seen["poll"] == web_server.SERVE_POLL_S > 0.5
+    ui.stop()
+
+
 def test_port_already_in_use_is_a_bind_failure(make_bot):
     """Windows 的 SO_REUSEADDR 會讓第二支綁上同一個埠還說成功（登入連結被送到別支 SYNOX）：要失敗。"""
     import socket

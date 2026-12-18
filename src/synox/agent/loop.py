@@ -1623,8 +1623,9 @@ class AgentLoop:
                         soul_dropped=result.soul_dropped, over=result.over)
 
     def _cap(self, call: ToolCall, result: str) -> str:
-        """工具結果的上限（llm.tool_result_chars；auto＝有 context 預算時 3000 字）：保頭尾，寫 log、記下來給這一輪的提醒。"""
-        cap = context_mod.result_chars(self.llm)
+        """工具結果的上限（llm.tool_result_chars；auto＝有 context 預算時 3000 字、沒有時 12000 字，docs/adr/0063）：
+        保頭尾，寫 log、記下來給這一輪的提醒。"""
+        cap = context_mod.result_cap(self.llm, self._budget_limit())
         if not cap or len(result or "") <= cap:
             return result
         logging.warning("[AGENT] tool result of %s capped: %d -> %d chars (llm.tool_result_chars)", call.name,
@@ -1633,6 +1634,14 @@ class AgentLoop:
         if state is not None:
             state["stats"].setdefault("capped", []).append(call.name)
         return context_mod.cap_result(result, cap)
+
+    def _budget_limit(self) -> int:
+        """這一輪的 context 預算（_turn 開頭算好的；沒有＝0）。"""
+        state = getattr(self._ctx, "budget", None) or {}
+        try:
+            return int(state.get("limit") or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def _budget_note(self, api, chat_id: int) -> None:
         state = getattr(self._ctx, "budget", None)
@@ -1772,19 +1781,25 @@ class AgentLoop:
         else:
             had_images = bool(images)
 
+        stable = self.opt("stable_prefix")          # 穩定開頭（docs/adr/0063）：會變的層接在這一則使用者訊息後面
+
+        def volatile(offered) -> list:
+            # 6＝使用者偏好與自己取的指令名稱（資料，不是指令）；這一輪的狀態（暫時不能用的工具、圖裡的字是資料，
+            # docs/adr/0021）；7＝本輪規則＋時間在最後一行
+            return [prompt_mod.preferences(soul, alias),
+                    prompt_mod.status(unavailable, [vision.PROMPT_NOTE] if had_images else []),
+                    self.turn_layer(offered, nonce)]
+
         def build_prompt(offered) -> str:
-            # 七層（agent/prompt.py）：1～5 層＝system_prompt（1～4 層多輪逐字相同）；6＝使用者偏好與自己取的指令名稱
-            # （資料，不是指令）；這一輪的狀態（暫時不能用的工具、圖裡的字是資料，docs/adr/0021）；7＝本輪規則＋時間在最後一行
-            return prompt_mod.join(
-                self.system_prompt(skills, offered, native, user, nonce),
-                prompt_mod.preferences(soul, alias),
-                prompt_mod.status(unavailable, [vision.PROMPT_NOTE] if had_images else []),
-                self.turn_layer(offered, nonce))
+            # 七層（agent/prompt.py）：1～5 層＝system_prompt（1～4 層多輪逐字相同）；穩定開頭關著才接 6、狀態、7
+            head = self.system_prompt(skills, offered, native, user, nonce)
+            return head if stable else prompt_mod.join(head, *volatile(offered))
 
         self._ensure(self.memory_key(chat_id, user))     # 存檔（docs/adr/0049）：第一次碰到這個人才讀檔
         history = self.history.get(self.memory_key(chat_id, user), [])   # 只讀：不替忘掉的段重建空項目
+        sent = prompt_mod.with_turn_note(asked, *volatile(tools)) if stable else asked
         messages = [Message(SYSTEM, build_prompt(tools))] + \
-            self._expand(history, nonce) + [Message(USER, asked, images=images)]
+            self._expand(history, nonce) + [Message(USER, sent, images=images)]
         self._ctx.budget.update(start=len(messages) - 1, soul=soul)
         guard = bool(commands) and self.guard_on()       # 閘門只在有工具的對話開（docs/adr/0008）
         promise = claims_mod.promise_on(self.llm)       # 未來承諾：所有 AI 來源、有沒有工具都看（ADR 0029 §3.2）
@@ -2289,7 +2304,7 @@ class AgentLoop:
                     began: float, outcome: str = "") -> None:
         """組 ToolInfo、叫 after_tool。組的時候出錯（怪的 result、參數）只記 log：不能把原本不會壞的輪變成 crash。"""
         try:
-            cap = context_mod.result_chars(self.llm)
+            cap = context_mod.result_cap(self.llm, self._budget_limit())
             text = result if isinstance(result, str) else ("" if result is None else str(result))
             info = ToolInfo(
                 step=st.step + 1, tool=call.name, shape=arg_shape(call.args),

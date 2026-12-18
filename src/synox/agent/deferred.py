@@ -49,7 +49,8 @@ AUTO, ASK, NOTIFY = "auto", "ask", "notify"
 MODES = (AUTO, ASK, NOTIFY)
 WAITING, ASKED, RUNNING = "waiting", "asked", "running"
 STATES = (WAITING, ASKED, RUNNING)
-CHANNELS = ("telegram", "discord", "web")       # 之後送得到的地方；終端機沒有（不排）
+CHANNELS = ("telegram", "discord", "web", "multi")   # 之後送得到的地方；終端機沒有（不排）。multi＝主動通知的管子
+                                                     # （有 Discord 時的 app.home；排程到點跑的 /ai 走它，docs/adr/0065 §3）
 NEWER, STALE, INTERRUPTED = "newer", "stale", "interrupted"   # 改成先問的原因（之後又說了別的｜排太久｜重跑到一半被中斷）
 FAILED_AGAIN = "failed"                          # 自動重跑那一輪又失敗（留成先問）
 
@@ -169,9 +170,15 @@ def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
     return minutes * 60.0 * (1 + JITTER * (2 * rand() - 1))
 
 
+KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0065 §1）
+EXPIRES_MAX_H = 8 * 24                           # 延長的期限最多幾小時（週額度最長 7 天，多留一天）
+JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0065 §1：額度一回來就要做）
+
+
 def jitter(seconds: float, rand: Callable[[], float] = random.random) -> float:
-    """retry_after 之後再多等一點點（0～10%，至少 5 秒），不要大家同一秒擠上去。"""
-    return max(0.0, float(seconds)) + max(5.0, float(seconds) * 0.1 * rand())
+    """retry_after 之後再多等一點點（0～10%，至少 5 秒、最多 2 分鐘），不要大家同一秒擠上去。
+    （以前沒有上限：5 小時的重置會晚到 30 分鐘才看。）"""
+    return max(0.0, float(seconds)) + max(5.0, min(JITTER_MAX_S, float(seconds) * 0.1 * rand()))
 
 
 # ── 資料 ─────────────────────────────────────────────────────────────
@@ -182,7 +189,7 @@ class Job:
     person: int
     key: str                # dm｜thread:<段>｜chat:<id>
     chat_id: int
-    channel: str            # telegram｜discord｜web
+    channel: str            # telegram｜discord｜web｜multi（排程的 /ai，0065）
     bot: str                # 收訊的 bot 名字（Discord；Telegram／網頁是 ""）
     text: str               # 記進記憶的那句；notify 是替身字（不含附件內容）
     mode: str               # auto｜ask｜notify
@@ -756,6 +763,9 @@ def reply_api(app, job: Job):
     if job.channel == "discord":
         entry = ((getattr(app, "extras", {}) or {}).get("discord_entries") or {}).get(job.bot)
         return getattr(entry, "channel", None)
+    if job.channel == "multi":                   # 排程到點跑的 /ai（有 Discord 時）：照樣經主動通知的管子
+        home = getattr(app, "home", None)
+        return home if getattr(home, "channel_name", "") == "multi" else None
     if job.channel == "web":
         ui = (getattr(app, "extras", {}) or {}).get("synox_web")
         thread = thread_of(job.key)
@@ -807,6 +817,10 @@ class Releaser:
         self.unclear = 0                          # 連續幾次探測結果看不懂（到 UNKNOWN_LIMIT 才當成要修）
         self.paused: Optional[dict] = None        # 來源要修：{"kind", "since", "notified": set(人)}；句子全部留著
         self._source = None                       # 上次看到的來源指紋（換了＝退避、暫停歸零，立刻探測）
+        self.last_probe: Optional[dict] = None    # 上一次探測：{"at", "result"}（給畫面；不含錯誤原文）
+        from synox.agent.quota import Oracles
+        self.quota = Oracles(app, clock=lambda: self._clock())   # 工具提供的額度查詢（docs/adr/0066）；沒有工具＝不問
+        self.quota_skip_since: Optional[float] = None   # 從什麼時候開始靠額度查詢跳過真的探測（最多 quota.MAX_SKIP_S）
         self._lock = threading.Lock()
         self._ticking = threading.Lock()          # 同時只有一個 tick（runtime 逾時後下一次 tick 不會跟還沒回來的那次一起放）
 
@@ -837,7 +851,16 @@ class Releaser:
         due = now + (jitter(wait, self._rand) if wait is not None else backoff(0, self._rand))
         return Job(id="d" + secrets.token_hex(4), person=int(person), key=key, chat_id=int(chat_id), channel=channel,
                    bot=str(getattr(bot, "name", "") or "") if channel == "discord" else "", text=text, mode=mode,
-                   kind=kind or "unknown", created=now, due=due, done=list(done), expires=now + self.hours * 3600.0)
+                   kind=kind or "unknown", created=now, due=due, done=list(done),
+                   expires=self.expires_for(now, due if wait is not None else None))
+
+    def expires_for(self, created: float, known_due: Optional[float], current: float = 0.0) -> float:
+        """期限：說那句之後 deferred_hours 小時；**知道幾點恢復而且比期限晚**（週額度）＝延到恢復後再 KEEP_AFTER_RESET 秒，
+        最多 EXPIRES_MAX_H 小時（docs/adr/0065 §1）。不然週額度要等三天的事，一天後就被收掉了。只會延長、不會縮短。"""
+        base = max(created + self.hours * 3600.0, current)
+        if known_due is not None:
+            base = max(base, min(known_due + KEEP_AFTER_RESET, created + EXPIRES_MAX_H * 3600.0))
+        return base
 
     def poke(self) -> None:
         """排了新的：runtime 任務馬上重算下一次（next_hint）。"""
@@ -878,6 +901,8 @@ class Releaser:
         self.next_probe_at = now + delay
         job.tries += 1
         job.due = max(job.due, self.next_probe_at)
+        if wait is not None:                      # 知道幾點恢復（例如週額度）：期限至少到那之後（只延長）
+            job.expires = self.expires_for(job.created, job.due, job.expires)
         self.store.update(job)
 
     def _reset_probe(self) -> None:
@@ -960,14 +985,18 @@ class Releaser:
         health = aicall.health_of(self.app)
         until = health.until()
         if health.is_down() and until is not None and until > now:
-            self.next_probe_at = until + max(5.0, (until - now) * 0.05 * self._rand())
+            self.next_probe_at = until + max(5.0, min(JITTER_MAX_S, (until - now) * 0.05 * self._rand()))
             job.due = max(job.due, self.next_probe_at)
+            job.expires = self.expires_for(job.created, job.due, job.expires)
             self.store.update(job)
             self.hurry = False
             return "waiting"
         if loop is None or getattr(loop, "adapter", None) is None:
             self._probe_failed(job, now, None)
             return "no-ai"
+        if self._quota_says_wait(job, now, loop.adapter):
+            return "quota-limited"
+        self.quota_skip_since = None              # 這一次照常真的探測
         error, crashed = None, False
         try:
             aicall.call(self.app, aicall.PROBE, lambda: self._probe(loop.adapter))
@@ -976,6 +1005,7 @@ class Releaser:
         except Exception as e:
             logging.exception("[AGENT] deferred probe crashed")
             error, crashed = LLMError(f"探測失敗：{type(e).__name__}", kind="unknown"), True
+        self._probed(now, "ok" if error is None else ("crashed" if crashed else aicall.kind_of(error)))
         if error is not None:
             verdict = UNCLEAR if crashed else self.classify(error)
             if verdict == TRANSIENT:
@@ -996,6 +1026,74 @@ class Releaser:
         self.hurry = True
         self._release(claimed, now)
         return "released"
+
+    def _probed(self, now: float, result: str) -> None:
+        with self._lock:
+            self.last_probe = {"at": now, "result": result}
+
+    def _quota_says_wait(self, job: Job, now: float, adapter) -> bool:
+        """探測之前問工具提供的額度查詢（docs/adr/0066）。True＝它說用完了：這次不叫 AI，等到它說的恢復時間
+        （＋最多 2 分鐘；不知道幾點＝照退避），算一次探測失敗（期限照 §1 延長）。
+        False＝沒有工具、問不到、說還有額度、或已經連續靠它跳過真的探測 MAX_SKIP_S 了：呼叫端照常做真的探測。"""
+        from synox.agent import quota
+        if not self.quota.available(adapter):
+            return False
+        if self.quota_skip_since is not None and now - self.quota_skip_since >= quota.MAX_SKIP_S:
+            logging.info("[AGENT] deferred: quota oracle kept saying 'limited'; probing for real anyway")
+            return False
+        answer = self.quota.ask(adapter)          # 不經過模型；問不到＝None
+        if answer is None or not answer.limited:
+            return False
+        if self.quota_skip_since is None:
+            self.quota_skip_since = now
+        wait = answer.wait
+        left = quota.MAX_SKIP_S - (now - self.quota_skip_since)
+        if wait is not None:
+            wait = max(0.0, min(wait, left))      # 最晚到「一定要真的探測」那一刻
+        self.unclear = 0
+        self._probe_failed(job, now, wait)
+        cap = now + max(0.0, left)
+        if wait is None and self.next_probe_at > cap:   # 不知道幾點：照退避，但也不超過「一定要真的探測」那一刻
+            self.next_probe_at = cap
+            job.due = max(now, min(job.due, cap))
+            self.store.update(job)
+        if answer.wait is not None and answer.wait > (wait or 0.0):   # 真的要等很久（週額度）：期限照它說的延（只延長、最多 8 天）
+            job.expires = self.expires_for(job.created, now + answer.wait, job.expires)
+            self.store.update(job)
+        self._probed(now, "quota-limited")
+        return True
+
+    def view(self, owner: Optional[int] = None) -> dict:
+        """給網頁主控面板（GET /api/runtime/status 的 ai.deferred，docs/runtime-api.md）：只有件數、時間、種類；
+        句子只列擁有者**自己的**（owner），別人的只算件數。"""
+        from synox.runtime.loop import iso
+        now = self._clock()
+        jobs = self.store.jobs()
+        counts = {WAITING: 0, ASKED: 0, RUNNING: 0}
+        for j in jobs:                            # 跟 /ai_retry_list 一樣：先問的（含還沒問到的）算「等你決定」
+            counts[RUNNING if j.state == RUNNING else ASKED if (j.mode == ASK or j.state == ASKED) else WAITING] += 1
+        waiting = [j.due for j in jobs if j.state == WAITING and j.mode != ASK]
+        with self._lock:
+            paused = dict(self.paused) if self.paused is not None else None
+            next_probe, last = self.next_probe_at, dict(self.last_probe) if self.last_probe else None
+        eta = None
+        if waiting:
+            eta = max(min(waiting), next_probe) if next_probe > now else min(waiting)
+        mine = []
+        if owner:
+            for j in sorted((j for j in jobs if j.person == int(owner)), key=lambda j: j.created):
+                mine.append({"id": j.id, "label": lanes_mod.label_of(j.text), "created_at": iso(j.created),
+                             "state": RUNNING if j.state == RUNNING else ("asked" if (j.mode == ASK or j.state == ASKED)
+                                                                         else "waiting"),
+                             "mode": j.mode, "kind": j.kind, "due_at": iso(j.due) if j.state == WAITING else None,
+                             "expires_at": iso(j.expires) if j.expires else None, "channel": j.channel})
+        quota_view = self.quota.view(iso)
+        return {"saved": self.store.enabled, "total": len(jobs), "waiting": counts[WAITING], "asked": counts[ASKED],
+                "running": counts[RUNNING], "next_check_at": iso(eta) if eta is not None else None,
+                "paused": ({"kind": paused["kind"], "label": kinds.label_of(paused["kind"]),
+                            "since": iso(paused["since"])} if paused else None),
+                "last_probe": ({"at": iso(last["at"]), "result": last["result"]} if last else None),
+                "quota": quota_view, "mine": mine}
 
     @staticmethod
     def _probe(adapter) -> None:
