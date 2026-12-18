@@ -81,6 +81,25 @@ def test_only_one_engine_lock_and_it_frees_on_release(tmp_path):
     assert desk.popup_lock_at(str(tmp_path)).free()
 
 
+def test_engine_beat_is_written_at_most_every_beat_every_s(tmp_path):
+    """每 5 秒一輪的 beat 不用每次都寫檔：BEAT_EVERY_S 內只寫一次（仍遠小於判斷卡住的 STAMP_STALE_S）。"""
+    now = [1000.0]
+    lock = desk.FileEngineLock(os.path.join(str(tmp_path), "engine.lock"), clock=lambda: now[0])
+    assert desk.BEAT_EVERY_S < desk.STAMP_STALE_S / 2
+    assert lock.try_acquire(desk.WHO_APP)
+    writes = []
+    real = lock._write_stamp
+    lock._write_stamp = lambda: (writes.append(now[0]), real())
+    for _ in range(5):
+        now[0] += 5
+        lock.beat()
+    assert writes == []
+    now[0] += desk.BEAT_EVERY_S
+    lock.beat()
+    assert writes == [now[0]] and lock.holder().beat == now[0]
+    lock.release()
+
+
 class FakeEngine:
     def __init__(self):
         self.ticks = 0

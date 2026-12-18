@@ -51,6 +51,7 @@ POLL_WIN_S = 1.0                          # 視窗看 to_win
 POLL_ENGINE_S = 5.0                       # 引擎看 from_win（報告的「5 秒內讀到」）
 SHOWN_TIMEOUT_S = 60.0                    # 寫了 show 之後這麼久沒有 shown＝desktop 這次 FAILED(no_window)，照 RetryPolicy 重試（重開視窗）
 YIELD_WAIT_S = 15.0                       # 主程式送出 yield.request 後最多等這麼久；拿不到鎖就先不跑引擎，下一輪再試
+BEAT_EVERY_S = 30.0                       # beat 最多每幾秒真的寫進檔一次（每 5 秒一輪不用每次都寫；要遠小於 STAMP_STALE_S）
 STAMP_STALE_S = 120.0                     # engine.lock 內容的 beat 多久沒更新算「卡住」（健康檢查用；誰是引擎看 OS 鎖，不看這個）
 
 # 視窗上的按鈕（ShowCard.buttons 的值）
@@ -471,7 +472,10 @@ class FileEngineLock(FileLock):
 
     def beat(self) -> None:
         if self.held and self.stamp is not None:
-            self.stamp.beat = self.clock()
+            now = self.clock()
+            if 0 <= now - self.stamp.beat < BEAT_EVERY_S:
+                return                                   # 剛寫過：不用每一輪都寫檔
+            self.stamp.beat = now
             self._write_stamp()
 
     def release(self) -> None:
@@ -590,7 +594,7 @@ __all__ = ["BTN_ACK", "BTN_DONE", "BTN_RESCHEDULE_PICK", "BTN_RESCHEDULE_TOMORRO
            "BTN_SNOOZE_15", "BTN_SNOOZE_60", "BTN_SNOOZE_TYPED", "CloseCard", "DAILY_BUTTONS", "DEFAULT_BUTTONS",
            "MISSED_BUTTONS", "SNOOZE_BUTTONS",
            "DeskAction", "ENGINE_LOCK", "EngineLock", "EngineStamp", "FOLDER", "FROM_WIN", "POLL_ENGINE_S",
-           "POLL_WIN_S", "POPUP_LOCK", "SENTINEL_LOCK", "SHOWN_TIMEOUT_S", "STAMP_STALE_S", "ShowCard", "ShownAck", "TODO_SHOW", "TodoList",
+           "POLL_WIN_S", "POPUP_LOCK", "SENTINEL_LOCK", "SHOWN_TIMEOUT_S", "BEAT_EVERY_S", "STAMP_STALE_S", "ShowCard", "ShownAck", "TODO_SHOW", "TodoList",
            "SENTINEL_STARTUP_NAME", "Spool", "TO_WIN", "install_autostart", "remove_autostart", "VERSION", "WHO_APP", "WHO_SENTINEL", "YIELD_REQUEST", "YIELD_WAIT_S", "YieldRequest",
            "act_name", "close_name", "engine_lock_at", "from_dict", "is_temp", "make_token", "show_name",
            "shown_name", "spool_at", "to_dict", "todos_name", "token_ok",
