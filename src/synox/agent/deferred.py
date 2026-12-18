@@ -1050,8 +1050,8 @@ class Releaser:
         now = self._clock()
         jobs = self.store.jobs()
         counts = {WAITING: 0, ASKED: 0, RUNNING: 0}
-        for j in jobs:
-            counts[j.state if j.state in counts else WAITING] += 1
+        for j in jobs:                            # 跟 /ai_retry_list 一樣：先問的（含還沒問到的）算「等你決定」
+            counts[RUNNING if j.state == RUNNING else ASKED if (j.mode == ASK or j.state == ASKED) else WAITING] += 1
         waiting = [j.due for j in jobs if j.state == WAITING and j.mode != ASK]
         with self._lock:
             paused = dict(self.paused) if self.paused is not None else None

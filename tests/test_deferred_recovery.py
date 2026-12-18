@@ -220,3 +220,11 @@ def test_known_long_reset_extends_the_expiry(setup, owner):
     assert s.rel.tick() == "probe-failed"
     (left,) = s.rel.store.jobs(owner)
     assert left.expires >= left.due + deferred.KEEP_AFTER_RESET - 1
+
+
+def test_view_counts_ask_items_as_waiting_for_you(setup, owner):
+    from synox.agent.deferred import ASK
+    s = setup()
+    _add(s, owner, mode=ASK, text="做到一半的")
+    v = s.rel.view(owner)
+    assert v["asked"] == 1 and v["waiting"] == 0 and v["mine"][0]["state"] == "asked"
