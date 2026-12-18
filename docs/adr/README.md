@@ -86,5 +86,6 @@
 | [0054](0054-agent-loop-a-pack.md) | 一輪的幾個小改（前身專案 agent loop 的 A 包）：工具呼叫前寫的字不掉、停在核准卡那一輪先說話再出卡、使用者原話裡偽造的分隔符不交給 AI（E21）、未知例外只給固定一句、系統提示多答案的兩條要求、AI 發的卡過期記進 AI 記憶；loop 清理；`agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired` | 已實作（分支 `feat/agent-loop-a-pack`） |
 | [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 | [0056](0056-skill-read-loads-tools.md) | 讀說明書就載入它宣告的工具：`agent.skill_load`（auto＝有每輪工具上限的來源）、pack.json `agent` 的 `tools`／`also`／`not`／`confusable`／`remote` 與主題的 `tools`、清單只加不換（輪界才收）、沒載入的不執行、每次／每輪／整段對話的上限、載入範圍只看宣告；私人工具（`remote: false`）不給遠端來源，`agent.remote_skills` 明列才給；修訂 0014 決定 4 | 已實作（分支 `feat/skill-load-tools`；真模型待實測） |
+| [0059](0059-deferred-recovery-and-catch-up.md) | AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；選用的 ClaudeTimerResetter 免費用量查詢（`agent.deferred_usage_tool`）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。
