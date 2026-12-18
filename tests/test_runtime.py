@@ -172,7 +172,7 @@ def test_loop_timeout_marks_failed_and_ignores_late_result(tmp_path):
 
 
 def test_loop_does_not_pile_threads_on_a_stuck_task(tmp_path):
-    """逾時的那一次還沒回來（執行緒停不掉）：不開新的一次；回來之後才照常排（docs/adr/0059 §5）。"""
+    """逾時的那一次還沒回來（執行緒停不掉）：不開新的一次；回來之後才照常排（docs/adr/0065 §5）。"""
     clock = Clock()
     pending = []
     loop = RuntimeLoop(FakeApp(), clock=clock, spawn=lambda fn, name: pending.append(fn),
@@ -585,7 +585,7 @@ def test_api_status_shape(api):
     status, data = client.get("/api/runtime/status")
     assert status == 200
     assert set(data) == {"heartbeat", "mother", "tasks", "activator", "keep_awake", "ai"}  # activator：連動（docs/adr/0004）
-    assert data["ai"]["health"]["state"] == "unknown"                                    # ai：docs/adr/0059 §4
+    assert data["ai"]["health"]["state"] == "unknown"                                    # ai：docs/adr/0065 §4
     assert data["ai"]["deferred"]["total"] == 0 and data["ai"]["deferred"]["mine"] == []
     assert {"enabled", "interval_min", "last_run_at", "next_run_at", "last_result"} <= set(data["heartbeat"])
     assert set(data["mother"]) == {"state", "ai", "last_active_at", "soul_updated_at"}

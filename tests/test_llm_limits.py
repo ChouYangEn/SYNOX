@@ -54,7 +54,7 @@ def test_retry_after_from_attribute_or_header():
 
 
 def test_retry_after_http_date_and_reset_headers():
-    """Retry-After 的 HTTP 日期寫法、Anthropic 的 anthropic-ratelimit-*-reset（docs/adr/0059 §1）。"""
+    """Retry-After 的 HTTP 日期寫法、Anthropic 的 anthropic-ratelimit-*-reset（docs/adr/0065 §1）。"""
     from datetime import datetime, timezone
     now = datetime(2026, 10, 21, 7, 0, tzinfo=timezone.utc).timestamp()
     assert kinds.retry_after_of(FakeEasyError(headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}),

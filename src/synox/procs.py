@@ -1,5 +1,5 @@
 """
-SYNOX 開的子程序與「要重開才放得掉」的東西：一本帳（docs/adr/0058）。
+SYNOX 開的子程序與「要重開才放得掉」的東西：一本帳（docs/adr/0064）。
 
     spawn_tree(argv, popen=None, **kw)  開一個子程序，連它底下會開的整棵樹一起管：
                                         Windows＝先 suspended 開 → 放進 KILL_ON_JOB_CLOSE 的 Job Object → 放行

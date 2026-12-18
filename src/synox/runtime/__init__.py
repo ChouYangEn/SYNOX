@@ -85,7 +85,7 @@ class Runtime:
 
 
 def ai_status(app) -> Optional[dict]:
-    """GET /api/runtime/status 的 ai（docs/adr/0059 §4、docs/runtime-api.md）：AI 現在能不能用、排著等它恢復的事。
+    """GET /api/runtime/status 的 ai（docs/adr/0065 §4、docs/runtime-api.md）：AI 現在能不能用、排著等它恢復的事。
     agent.deferred 關著（沒有延後佇列）＝None（前端當作沒有這一塊）。讀壞了只記 log，不弄壞整個狀態。"""
     try:
         from synox.agent import aicall, deferred

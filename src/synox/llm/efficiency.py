@@ -1,5 +1,5 @@
 """
-送給 AI 的請求怎麼省 token、省記憶體（docs/adr/0057）：純函式＋設定檢查，各 adapter 自己叫。不 import agent（invariant 2）。
+送給 AI 的請求怎麼省 token、省記憶體（docs/adr/0063）：純函式＋設定檢查，各 adapter 自己叫。不 import agent（invariant 2）。
 
     parse_prompt_cache(v)           llm.prompt_cache：auto（預設）｜on｜off
     prompt_cache_on(llm, where)     這個來源要不要開 Anthropic 的提示快取（auto＝Anthropic API 的來源才開）
@@ -13,7 +13,7 @@
                                     kind=source 時替 ntu_easy_llm 的 profile 補上面幾個（使用者自己寫了的不蓋）
     rejected(err, keys)             伺服器是不是因為我們補的欄位回 400（是＝拿掉再送一次）
 
-誰負責什麼（白話，細節在 ADR 0057）：
+誰負責什麼（白話，細節在 ADR 0063）：
 - 雲端的提示快取（Anthropic 要客戶端標記；OpenAI 自動）與本地伺服器的 KV 前綴重用，都只省「重算」的時間與錢，
   **不會讓 context 變短**；context 一輪一輪變長是 agent 自己要管的（對話輪數上限、工具結果上限、context 預算）。
 - 快取接不接得上看「開頭是不是逐字相同」：agent.stable_prefix 讓系統提示＋工具說明＋對話紀錄多輪不變。

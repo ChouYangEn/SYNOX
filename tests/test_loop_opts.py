@@ -1,4 +1,4 @@
-"""config 的 agent 區塊多的五個開關（docs/adr/0054）＋穩定開頭 stable_prefix（0057）：只有寫了才放進來、寫錯＝預設＋一句；AgentLoop.opt 的規則。"""
+"""config 的 agent 區塊多的五個開關（docs/adr/0054）＋穩定開頭 stable_prefix（0063）：只有寫了才放進來、寫錯＝預設＋一句；AgentLoop.opt 的規則。"""
 
 import pytest
 
@@ -8,7 +8,7 @@ from synox.config import AGENT_LOOP_DEFAULTS, DEFAULT_AGENT, parse_agent
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
-KEYS = ("keep_text", "forged_marks", "plain_errors", "answer_rules", "note_expired", "stable_prefix")   # 最後一個：0057
+KEYS = ("keep_text", "forged_marks", "plain_errors", "answer_rules", "note_expired", "stable_prefix")   # 最後一個：0063
 
 
 def test_the_keys_and_defaults():

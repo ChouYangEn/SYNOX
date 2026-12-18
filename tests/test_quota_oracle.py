@@ -1,4 +1,4 @@
-"""額度查詢的接點（docs/adr/0060，agent/quota.py）：工具在 pack.json 宣告 quota、install 裡 pack.quota_oracle(fn) 登記，
+"""額度查詢的接點（docs/adr/0066，agent/quota.py）：工具在 pack.json 宣告 quota、install 裡 pack.quota_oracle(fn) 登記，
 延後佇列探測 AI 之前先問它。全部假的：假時鐘、假工具（暫存資料夾裡的 kind=python pack）、假 AI；不執行外部程式、不連網、不開埠。"""
 
 import json

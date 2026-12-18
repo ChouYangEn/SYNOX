@@ -98,7 +98,7 @@ class Proc:
         self.popen = popen
         self.job = job
         self.log_path = log_path
-        self.token: Optional[int] = None          # synox/procs.py 帳本上的號碼（spawn 登記；kill 拿掉，docs/adr/0058）
+        self.token: Optional[int] = None          # synox/procs.py 帳本上的號碼（spawn 登記；kill 拿掉，docs/adr/0064）
 
     @property
     def pid(self) -> int:

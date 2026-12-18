@@ -1,4 +1,4 @@
-# ADR 0058：子程序與記憶體的一生（誰開、誰收、什麼時候收）
+# ADR 0064：子程序與記憶體的一生（誰開、誰收、什麼時候收）
 
 - 日期：2026-12-18
 - 狀態：已實作第一批（分支 `claude/process-lifecycle`；Windows 真機待驗，見文末）
@@ -6,7 +6,7 @@
 - 程式：`src/synox/procs.py`（新）、`src/synox/llm/claude_code.py`、`src/synox/packs/mcp.py`（登記帳本）、`src/synox/web/remote/tunnel.py`（登記帳本）、
   `src/synox/agent/__init__.py`（`app.on_stop` 收全部）、`src/synox/packs/admin.py`（`reload` 記下卸不掉的 Python 工具）、`src/synox/web/restart.py`（原因、`children`）
 - 測試：`tests/test_process_lifecycle.py`（新）、`tests/test_web_restart.py`（多一條）、`tests/conftest.py`（每個測試清帳本）
-- 文件：[AGENT.md](../AGENT.md) invariant 34、Map、「跟 SDK 的差異」
+- 文件：[AGENT.md](../AGENT.md) invariant 36、Map、「跟 SDK 的差異」
 
 ## 背景
 

@@ -955,7 +955,7 @@ _LEFT_IN_MEMORY: set = set()             # 這次執行中卸不掉的 Python �
 
 def _note_left_in_memory(before: dict, after) -> None:
     """重新載入之後：之前載入過、現在不見了或換了版本的 Python 工具＝舊的程式碼、它 import 的套件、它開的執行緒
-    還在這個程序裡（Python 沒辦法安全地卸載）。記下來，網頁的「🔄 重新啟動」會亮小點並列出原因（docs/adr/0058 §6）。"""
+    還在這個程序裡（Python 沒辦法安全地卸載）。記下來，網頁的「🔄 重新啟動」會亮小點並列出原因（docs/adr/0064 §6）。"""
     now = {p.manifest.name: p.manifest.version for p in after or () if p.manifest.kind == "python"}
     left = sorted(name for name, version in before.items() if now.get(name) != version)
     if not left:

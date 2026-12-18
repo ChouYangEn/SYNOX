@@ -357,7 +357,7 @@ def test_app_page_wires_the_menu(owner_restart):
 
 
 def test_status_lists_children_and_restart_only_memory(owner_restart):
-    """docs/adr/0058：GET 帶現在開著的子程序（每一種幾個）；只有重開才放得掉的記憶體讓小點亮起來、列在原因裡。"""
+    """docs/adr/0064：GET 帶現在開著的子程序（每一種幾個）；只有重開才放得掉的記憶體讓小點亮起來、列在原因裡。"""
     from types import SimpleNamespace
 
     from synox import procs

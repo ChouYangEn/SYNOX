@@ -47,7 +47,7 @@ class Verdict:
     soul_lines: List[str] = field(default_factory=list)
     raw: str = ""
     called: bool = False                       # 真的叫了 AI
-    skipped: bool = False                      # AI 已知暫時不能用，這次沒叫（心跳不把這次的快照當成「看過了」，docs/adr/0059 §3）
+    skipped: bool = False                      # AI 已知暫時不能用，這次沒叫（心跳不把這次的快照當成「看過了」，docs/adr/0065 §3）
 
 
 def parse_reply(text: str) -> Verdict:

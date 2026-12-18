@@ -1,5 +1,5 @@
 """
-額度查詢（quota oracle）的接點（docs/adr/0060）：延後佇列（agent/deferred.py）要探測 AI 之前，先問「有沒有工具知道
+額度查詢（quota oracle）的接點（docs/adr/0066）：延後佇列（agent/deferred.py）要探測 AI 之前，先問「有沒有工具知道
 那個 AI 來源的額度用完了沒、幾點恢復」。核心不認得任何一個外部程式；知道怎麼查的是工具（pack）。
 
     pack.json   "quota": {"sources": ["claude_code"]}          宣告（manifest.quota_problem；只收 kind=python）

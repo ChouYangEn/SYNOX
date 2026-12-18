@@ -50,7 +50,7 @@ MODES = (AUTO, ASK, NOTIFY)
 WAITING, ASKED, RUNNING = "waiting", "asked", "running"
 STATES = (WAITING, ASKED, RUNNING)
 CHANNELS = ("telegram", "discord", "web", "multi")   # 之後送得到的地方；終端機沒有（不排）。multi＝主動通知的管子
-                                                     # （有 Discord 時的 app.home；排程到點跑的 /ai 走它，docs/adr/0059 §3）
+                                                     # （有 Discord 時的 app.home；排程到點跑的 /ai 走它，docs/adr/0065 §3）
 NEWER, STALE, INTERRUPTED = "newer", "stale", "interrupted"   # 改成先問的原因（之後又說了別的｜排太久｜重跑到一半被中斷）
 FAILED_AGAIN = "failed"                          # 自動重跑那一輪又失敗（留成先問）
 
@@ -170,9 +170,9 @@ def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
     return minutes * 60.0 * (1 + JITTER * (2 * rand() - 1))
 
 
-KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0059 §1）
+KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0065 §1）
 EXPIRES_MAX_H = 8 * 24                           # 延長的期限最多幾小時（週額度最長 7 天，多留一天）
-JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0059 §1：額度一回來就要做）
+JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0065 §1：額度一回來就要做）
 
 
 def jitter(seconds: float, rand: Callable[[], float] = random.random) -> float:
@@ -189,7 +189,7 @@ class Job:
     person: int
     key: str                # dm｜thread:<段>｜chat:<id>
     chat_id: int
-    channel: str            # telegram｜discord｜web｜multi（排程的 /ai，0059）
+    channel: str            # telegram｜discord｜web｜multi（排程的 /ai，0065）
     bot: str                # 收訊的 bot 名字（Discord；Telegram／網頁是 ""）
     text: str               # 記進記憶的那句；notify 是替身字（不含附件內容）
     mode: str               # auto｜ask｜notify
@@ -819,7 +819,7 @@ class Releaser:
         self._source = None                       # 上次看到的來源指紋（換了＝退避、暫停歸零，立刻探測）
         self.last_probe: Optional[dict] = None    # 上一次探測：{"at", "result"}（給畫面；不含錯誤原文）
         from synox.agent.quota import Oracles
-        self.quota = Oracles(app, clock=lambda: self._clock())   # 工具提供的額度查詢（docs/adr/0060）；沒有工具＝不問
+        self.quota = Oracles(app, clock=lambda: self._clock())   # 工具提供的額度查詢（docs/adr/0066）；沒有工具＝不問
         self.quota_skip_since: Optional[float] = None   # 從什麼時候開始靠額度查詢跳過真的探測（最多 quota.MAX_SKIP_S）
         self._lock = threading.Lock()
         self._ticking = threading.Lock()          # 同時只有一個 tick（runtime 逾時後下一次 tick 不會跟還沒回來的那次一起放）
@@ -856,7 +856,7 @@ class Releaser:
 
     def expires_for(self, created: float, known_due: Optional[float], current: float = 0.0) -> float:
         """期限：說那句之後 deferred_hours 小時；**知道幾點恢復而且比期限晚**（週額度）＝延到恢復後再 KEEP_AFTER_RESET 秒，
-        最多 EXPIRES_MAX_H 小時（docs/adr/0059 §1）。不然週額度要等三天的事，一天後就被收掉了。只會延長、不會縮短。"""
+        最多 EXPIRES_MAX_H 小時（docs/adr/0065 §1）。不然週額度要等三天的事，一天後就被收掉了。只會延長、不會縮短。"""
         base = max(created + self.hours * 3600.0, current)
         if known_due is not None:
             base = max(base, min(known_due + KEEP_AFTER_RESET, created + EXPIRES_MAX_H * 3600.0))
@@ -1032,7 +1032,7 @@ class Releaser:
             self.last_probe = {"at": now, "result": result}
 
     def _quota_says_wait(self, job: Job, now: float, adapter) -> bool:
-        """探測之前問工具提供的額度查詢（docs/adr/0060）。True＝它說用完了：這次不叫 AI，等到它說的恢復時間
+        """探測之前問工具提供的額度查詢（docs/adr/0066）。True＝它說用完了：這次不叫 AI，等到它說的恢復時間
         （＋最多 2 分鐘；不知道幾點＝照退避），算一次探測失敗（期限照 §1 延長）。
         False＝沒有工具、問不到、說還有額度、或已經連續靠它跳過真的探測 MAX_SKIP_S 了：呼叫端照常做真的探測。"""
         from synox.agent import quota

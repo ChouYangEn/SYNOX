@@ -35,7 +35,7 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                  "note_expired": true        一輪的幾個小改（工具呼叫前寫的字不掉、先說話再出卡、擋偽造的分隔符、
                                                未知例外只給固定一句、答案的兩條要求、卡過期記進 AI 記憶；docs/adr/0054）
                ＋ "stable_prefix": true      系統提示多輪逐字相同，這一輪才有的（時間、偏好、本輪規則）接在使用者那一則後面
-                                               （本地模型少重算、雲端提示快取接得上；docs/adr/0057）
+                                               （本地模型少重算、雲端提示快取接得上；docs/adr/0063）
                ＋ "subagents": false, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                  "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
                ＋ "persist_memory": true, "memory_days": 30   AI 對話記憶存進保管箱，重開 SYNOX 還記得；
@@ -412,7 +412,7 @@ def parse_llm_extras(llm: dict) -> dict:
         raise ConfigError(f"config.json：{e}")
     if "think" in llm and not isinstance(llm["think"], bool):
         raise ConfigError("config.json 的 llm.think 只能是 true 或 false。")
-    if "prompt_cache" in llm:                           # Anthropic 的提示快取（docs/adr/0057）：auto｜on｜off
+    if "prompt_cache" in llm:                           # Anthropic 的提示快取（docs/adr/0063）：auto｜on｜off
         from synox.llm.efficiency import parse_prompt_cache
         try:
             llm = {**llm, "prompt_cache": parse_prompt_cache(llm["prompt_cache"])}
@@ -562,7 +562,7 @@ def parse_agent(value) -> "tuple[dict, list]":
             else:
                 problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，"
                                 f"先用預設 {AGENT_DEFERRED_DEFAULTS[key]}。")
-    # 開發分支上短暫有過的鍵（沒發佈過）：額度查詢改成工具提供（docs/adr/0060）。照樣能啟動，只提醒一句、不用它
+    # 開發分支上短暫有過的鍵（沒發佈過）：額度查詢改成工具提供（docs/adr/0066）。照樣能啟動，只提醒一句、不用它
     if "deferred_usage_tool" in value:
         problems.append("config.json 的 agent.deferred_usage_tool 已經不用了（額度查詢改由工具提供，裝一個有「額度查詢」的工具就好），"
                         "這一項會被忽略，可以刪掉。")

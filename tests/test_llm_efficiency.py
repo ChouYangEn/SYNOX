@@ -1,4 +1,4 @@
-"""省 token、省記憶體的請求欄位（docs/adr/0057）：Anthropic 提示快取、Ollama keep_alive、本地 Qwen3 系列關思考、
+"""省 token、省記憶體的請求欄位（docs/adr/0063）：Anthropic 提示快取、Ollama keep_alive、本地 Qwen3 系列關思考、
 伺服器不認得時拿掉再送一次。假的 opener／session，不連網、不叫真的 AI。"""
 
 import json

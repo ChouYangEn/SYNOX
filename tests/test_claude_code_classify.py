@@ -66,7 +66,7 @@ def test_resets_time_becomes_seconds():
 
 
 def test_weekly_reset_with_a_date_becomes_seconds():
-    """週額度：「resets Dec 22, 9am」帶日期（docs/adr/0059 §1）；已經過了的日期＝明年；不合理的日期＝None。"""
+    """週額度：「resets Dec 22, 9am」帶日期（docs/adr/0065 §1）；已經過了的日期＝明年；不合理的日期＝None。"""
     kind, wait = classify(1, err("Weekly limit reached ∙ resets Dec 6, 9am"), "", now=NOW)
     assert kind == "quota_exhausted"
     assert wait == pytest.approx((datetime(2026, 12, 6, 9, 0) - NOW).total_seconds())

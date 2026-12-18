@@ -169,7 +169,7 @@ def from_easy_reply(reply) -> Reply:
 
 
 def cache_usage(reply) -> dict:
-    """提示快取讀到／寫進的 token（docs/adr/0057）：新版 ntu_easy_llm 的 Usage.cache_read_tokens／cache_write_tokens；
+    """提示快取讀到／寫進的 token（docs/adr/0063）：新版 ntu_easy_llm 的 Usage.cache_read_tokens／cache_write_tokens；
     舊版沒有這兩欄就看原始回覆（Anthropic 的 usage.cache_read_input_tokens／cache_creation_input_tokens）。都沒有＝{}。
     只給 log 與這一輪的統計看（用量檔照舊只記 input／output）。"""
     usage = getattr(reply, "usage", None)
@@ -265,7 +265,7 @@ class SourceAdapter(ChatAdapter):
                  max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = "",
                  context=None, fallback=None, fallback_keys: Sequence[str] = ()):
         self.inner = adapter
-        # 省 token 的欄位（docs/adr/0057：提示快取、關思考）伺服器不認得時：fallback() 給一個沒帶那些欄位的 adapter，
+        # 省 token 的欄位（docs/adr/0063：提示快取、關思考）伺服器不認得時：fallback() 給一個沒帶那些欄位的 adapter，
         # 換過去再送一次（只一次）；fallback_keys＝錯誤內文裡要看的字
         self.fallback = fallback
         self.fallback_keys = tuple(fallback_keys or ())
@@ -335,7 +335,7 @@ class SourceAdapter(ChatAdapter):
             if not self._overflowed(err):
                 raise
             out, send = self._resend_smaller(messages, use, stop, want, send, err)
-        if out.usage.get("cache_read") or out.usage.get("cache_write"):     # 提示快取（docs/adr/0057）：看得到有沒有命中
+        if out.usage.get("cache_read") or out.usage.get("cache_write"):     # 提示快取（docs/adr/0063）：看得到有沒有命中
             logging.info("[LLM] %s prompt cache: read=%d write=%d uncached input=%d", self.where,
                          out.usage.get("cache_read", 0), out.usage.get("cache_write", 0), out.usage.get("input", 0))
         if self.context is not None:
@@ -516,7 +516,7 @@ class EasyLLMAdapter(ChatAdapter):
         self.name = f"{label}（{self.model or '未指定模型'}）"
         self._native = None
         self._looked = False
-        # Anthropic 的提示快取（docs/adr/0057，llm.prompt_cache）：只有 kind=anthropic 才會是 True
+        # Anthropic 的提示快取（docs/adr/0063，llm.prompt_cache）：只有 kind=anthropic 才會是 True
         self.prompt_cache = bool(prompt_cache) and kind == "anthropic"
 
     def native(self) -> Optional[SourceAdapter]:
@@ -604,7 +604,7 @@ class EasyLLMAdapter(ChatAdapter):
         return from_easy_reply(reply)
 
     def _cache_kw(self, agent) -> dict:
-        """舊路的提示快取（docs/adr/0057）：這版 agent.chat 收 prompt_cache 就用它；只收 extra_body 就送 top-level 自動快取；
+        """舊路的提示快取（docs/adr/0063）：這版 agent.chat 收 prompt_cache 就用它；只收 extra_body 就送 top-level 自動快取；
         都不收（很舊的版本）或沒開＝{}（呼叫跟以前一字不差）。"""
         if not self.prompt_cache:
             return {}
@@ -693,7 +693,7 @@ def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto
     timeout = options.get("timeout")
     temperature = options.get("temperature")
     tools = options.get("tools")
-    sent_options, added = efficiency.source_options(s["source"], s["model"], llm, options)   # 省 token（0057）
+    sent_options, added = efficiency.source_options(s["source"], s["model"], llm, options)   # 省 token（0063）
     inner = native_adapter(s["source"], s["model"], base_url=s["base_url"], api_key=api_key, options=sent_options,
                            http=http, required=True)
 

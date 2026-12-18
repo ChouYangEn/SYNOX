@@ -89,7 +89,7 @@ class CloudflaredTunnel:
         except OSError:
             raise TunnelError("start")
         _RUNNING.append(self)
-        from synox import procs                  # 帳本（docs/adr/0058）：狀態看得到、關 SYNOX 時 kill_all 也收
+        from synox import procs                  # 帳本（docs/adr/0064）：狀態看得到、關 SYNOX 時 kill_all 也收
         self._token = procs.track("tunnel", "cloudflared", self.proc, kill=self.stop)
         threading.Thread(target=self._read, daemon=True, name="tunnel-output").start()
         if not self._found.wait(timeout):

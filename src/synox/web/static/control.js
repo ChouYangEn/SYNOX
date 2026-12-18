@@ -5,7 +5,7 @@
  * 下半部 mount() 才畫畫面。文字一律 textContent。
  *
  * API（全部擁有者才能叫；非 GET 帶 X-SYNOX-CSRF，跟 app.html 的 api() 一樣）：
- *   GET  /api/runtime/status              {heartbeat, mother, tasks, activator, ai}（ai：docs/adr/0059，沒有＝那張卡藏起來）
+ *   GET  /api/runtime/status              {heartbeat, mother, tasks, activator, ai}（ai：docs/adr/0065，沒有＝那張卡藏起來）
  *   POST /api/runtime/heartbeat           {enabled?, interval_min?} → 新的 heartbeat
  *   POST /api/runtime/heartbeat/run-now   → {ok, message}
  *   POST /api/runtime/mother/reset-memory → {ok}
@@ -217,7 +217,7 @@
   }
 
   // 畫面要顯示的字（純資料，好測）
-  // AI 狀態與排著等它恢復的事（docs/adr/0059 §4；舊後端、agent.deferred 關著＝沒有 ai，回 null 藏起那張卡）
+  // AI 狀態與排著等它恢復的事（docs/adr/0065 §4；舊後端、agent.deferred 關著＝沒有 ai，回 null 藏起那張卡）
   var AI_HEALTH = {
     ok: { tone: "ok", label: "叫得動" },
     down: { tone: "bad", label: "現在叫不動" },
@@ -633,7 +633,7 @@
     tasks.appendChild(tSummary); tasks.appendChild(tList);
     body.appendChild(tasks);
 
-    // AI 狀態與排著的事（docs/adr/0059）：後端沒有這塊就整張藏起來
+    // AI 狀態與排著的事（docs/adr/0065）：後端沒有這塊就整張藏起來
     var aiCard = card("🤖", "AI 狀態與排著的事", "AI 叫不動（額度用完、限流、斷線）時，交代的事會先排著，" +
       "AI 一恢復就自動重跑（還沒動手的）或問你要不要接著做（做到一半的）。在聊天打 /ai_retry_list 可以看、可以取消。");
     aiCard.classList.add("hidden");

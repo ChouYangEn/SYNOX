@@ -1578,7 +1578,7 @@ class AgentLoop:
         return result.messages
 
     def _cap(self, call: ToolCall, result: str) -> str:
-        """工具結果的上限（llm.tool_result_chars；auto＝有 context 預算時 3000 字、沒有時 12000 字，docs/adr/0057）：
+        """工具結果的上限（llm.tool_result_chars；auto＝有 context 預算時 3000 字、沒有時 12000 字，docs/adr/0063）：
         保頭尾，寫 log、記下來給這一輪的提醒。"""
         cap = context_mod.result_cap(self.llm, self._budget_limit())
         if not cap or len(result or "") <= cap:
@@ -1718,7 +1718,7 @@ class AgentLoop:
         else:
             had_images = bool(images)
 
-        stable = self.opt("stable_prefix")          # 穩定開頭（docs/adr/0057）：會變的層接在這一則使用者訊息後面
+        stable = self.opt("stable_prefix")          # 穩定開頭（docs/adr/0063）：會變的層接在這一則使用者訊息後面
 
         def volatile(offered) -> list:
             # 6＝使用者偏好與自己取的指令名稱（資料，不是指令）；這一輪的狀態（暫時不能用的工具、圖裡的字是資料，

@@ -10,7 +10,7 @@
 - command（/schedule_add）：以排程擁有者的身分造一則 Inbound 交給 dispatcher，via=ROUTINE——
   走的是跟打字一模一樣的指令路由與 authorize()（SDK invariant 1；建立時已經用 via=SCHEDULE 驗過）。
   一天只跑一次（last_run＝今天就跳過）；一次性的跑完就刪掉。這一輪不換資料格式。
-  晚了 LATE_MAX_MIN 分鐘以內照跑（補跑）；**晚更多（電腦睡著、SYNOX 沒開）不自動跑，但明說一次**（docs/adr/0059 §3）：
+  晚了 LATE_MAX_MIN 分鐘以內照跑（補跑）；**晚更多（電腦睡著、SYNOX 沒開）不自動跑，但明說一次**（docs/adr/0065 §3）：
   「排程 08:00 /x 沒有跑到…要現在做就傳 /x」，然後記成今天處理過（每天的）／從清單拿掉（一次性的）。
   以前是什麼都不說：每天的那次靜靜跳過，過了日期的一次性排程永遠留在清單裡、永遠不跑。
 - 提醒引擎連續失敗 ENGINE_ALERT_AFTER 次：直接通知「提醒引擎停了」（恢復時再說一聲）。

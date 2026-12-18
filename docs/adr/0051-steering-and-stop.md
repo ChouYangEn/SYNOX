@@ -3,7 +3,7 @@
 - 日期：2026-12-04
 - 狀態：已實作（分支 `feat/turn-steering`；狀態卡上的〔⏹ 停〕與「📥 收到 N 則補充」在 0050 的分支 `feat/turn-outbox` 接上；跟契約不一樣的地方見文末「實作備註」）。
   契約原本在分支 `docs/agent-new-capabilities-adr`（只有文件）
-- 被修訂：[0058](0058-child-process-lifecycle.md) 改了 §8 的「ABORT 沒設＝原本的 `subprocess.run` 一字不改」：正式執行一律 Popen＋整棵樹收
+- 被修訂：[0064](0064-child-process-lifecycle.md) 改了 §8 的「ABORT 沒設＝原本的 `subprocess.run` 一字不改」：正式執行一律 Popen＋整棵樹收
   （Windows 放進 Job Object），逾時也殺整棵樹；只有測試注入 runner 時才走舊的呼叫形狀。強制停的行為不變。
 - 基準：分支 `main`，commit `eea4589`（**已查證**，只讀：`src/synox/agent/loop.py`、`__init__.py`、`wake.py`、`approve.py`、`fallback_card.py`、
   `room.py`、`capture.py`、`delimit.py`、`src/synox/llm/claude_code.py`、`base.py`、`vendor/isdtelekit/host/app.py`（`TaskTracker`）、

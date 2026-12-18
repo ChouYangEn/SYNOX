@@ -79,7 +79,7 @@ WAIT_KINDS = ("rate_limited", "quota_exhausted", "overloaded")
 _MAX_WAIT = 7 * 86400          # 超過一週的 Retry-After 當成沒給（不合理的值不照抄給人看）
 
 
-# 沒有 Retry-After 時看的重置時間標頭（docs/adr/0059 §1）：Anthropic 的 anthropic-ratelimit-*-reset（RFC 3339 或 epoch 秒）
+# 沒有 Retry-After 時看的重置時間標頭（docs/adr/0065 §1）：Anthropic 的 anthropic-ratelimit-*-reset（RFC 3339 或 epoch 秒）
 RESET_HEADERS = ("anthropic-ratelimit-unified-reset", "anthropic-ratelimit-requests-reset",
                  "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset",
                  "anthropic-ratelimit-output-tokens-reset")

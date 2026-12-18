@@ -62,7 +62,7 @@ SYNOX 安裝時（第 1、2 關）、載入時、doctor 都會對這台的 `SDK_
 ## 額度查詢（kind=python，0.2.6 起）
 
 AI 叫不動（額度用完、限流…）時，SYNOX 把那句排起來、定時試 AI 恢復了沒（[adr/0053](adr/0053-deferred-ai-work.md)）。
-知道「某個 AI 來源的額度幾點恢復」的工具可以告訴它，讓它不白試、恢復一到就接著做（[adr/0060](adr/0060-quota-oracle-hook.md)）：
+知道「某個 AI 來源的額度幾點恢復」的工具可以告訴它，讓它不白試、恢復一到就接著做（[adr/0066](adr/0066-quota-oracle-hook.md)）：
 
 ```json
 "quota": {"sources": ["claude_code"]}

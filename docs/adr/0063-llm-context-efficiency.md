@@ -1,4 +1,4 @@
-# ADR 0057：送給 AI 的請求省 token、省記憶體——穩定開頭、提示快取、工具結果預設上限、Ollama 留存時間、本地 Qwen3 關思考（llm-context-efficiency）
+# ADR 0063：送給 AI 的請求省 token、省記憶體——穩定開頭、提示快取、工具結果預設上限、Ollama 留存時間、本地 Qwen3 關思考（llm-context-efficiency）
 
 - 日期：2026-12-18
 - 狀態：已實作（分支 `claude/llm-context-efficiency`；真機的快取命中與顯示卡記憶體待實測，見 `HumanTestList.md`）

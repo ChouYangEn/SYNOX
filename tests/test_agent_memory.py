@@ -353,7 +353,7 @@ def test_no_vault_means_no_file_and_no_folder(tmp_path, owner):
     bot.talk(owner, "嗨")
     bot.talk(owner, "我說了什麼")
     sent = [(role, text.split("\n\n" + prompt_mod.TURN_NOTE)[0]) for role, text in _sent(_loop(bot).adapter)]
-    assert sent == [(USER, "嗨"), (ASSISTANT, "好"), (USER, "我說了什麼")]   # 記憶體照舊（這裡是產品預設：本輪資訊接在最後一則，0057）
+    assert sent == [(USER, "嗨"), (ASSISTANT, "好"), (USER, "我說了什麼")]   # 記憶體照舊（這裡是產品預設：本輪資訊接在最後一則，0063）
     assert not os.path.exists(_folder(tmp_path))
 
 

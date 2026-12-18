@@ -116,7 +116,7 @@
 
 事件與待處理**沒有任務訊息**（訊息可能有個人資料，只在記憶體）。
 
-### `ai`（AI 狀態與排著等它恢復的事，[adr/0059](adr/0059-deferred-recovery-and-catch-up.md)）
+### `ai`（AI 狀態與排著等它恢復的事，[adr/0065](adr/0065-deferred-recovery-and-catch-up.md)）
 
 2026-12-18 起；`agent.deferred` 關著（沒有延後佇列）或舊後端＝**沒有這個鍵**，前端當作沒有這一塊。
 
@@ -146,7 +146,7 @@
 | `deferred.next_check_at` | 下一次看 AI 恢復了沒（探測）的時間；沒有在等的＝`null` |
 | `deferred.paused` | AI 來源要修（金鑰、模型名…）＝`{"kind", "label", "since"}`：排著的全部留著、每小時再看一次；沒有＝`null` |
 | `deferred.last_probe.result` | `"ok"`｜`"quota-limited"`（額度查詢工具說還沒恢復，沒有叫 AI）｜`"crashed"`｜錯誤種類 |
-| `deferred.quota` | 問過工具提供的額度查詢（[adr/0060](adr/0060-quota-oracle-hook.md)）才有：`tool`（工具的標題）、`checked_at`、`limited`、`percent`、`problem`（上一次問不到的原因，SYNOX 自己的字）；沒有這種工具、或主要來源不是它宣告的＝`null` |
+| `deferred.quota` | 問過工具提供的額度查詢（[adr/0066](adr/0066-quota-oracle-hook.md)）才有：`tool`（工具的標題）、`checked_at`、`limited`、`percent`、`problem`（上一次問不到的原因，SYNOX 自己的字）；沒有這種工具、或主要來源不是它宣告的＝`null` |
 | `deferred.mine[]` | **擁有者自己**排著的（句子只到前幾個字的標籤）；`state`：`waiting`｜`asked`｜`running` |
 | `deferred.saved` | `false`＝沒有保管箱，排著的只在記憶體（重開就沒了） |
 

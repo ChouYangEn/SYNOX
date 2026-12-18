@@ -49,7 +49,7 @@ def make_bot(tmp_path):
                 lock_packs=True):
         data = tmp_path / "data"
         raw = dict(raw or {})
-        # 穩定開頭（agent.stable_prefix，docs/adr/0057；產品預設開）：這裡預設關，讓既有測試照舊檢查「系統提示尾端是第 7 層、
+        # 穩定開頭（agent.stable_prefix，docs/adr/0063；產品預設開）：這裡預設關，讓既有測試照舊檢查「系統提示尾端是第 7 層、
         # 使用者那一則就是原話」。開著的版面與它跟記憶、插話、看圖、soul、context 預算的配合在 tests/test_stable_prefix.py；
         # 要開就在 raw 的 agent 寫 "stable_prefix": true。
         agent_block = dict(raw.get("agent") or {})
@@ -80,7 +80,7 @@ def _test_pack_dirs(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _clean_process_book():
-    """synox/procs.py 的帳本與「要重開才放得掉」是整個程序共用的：每個測試從空的開始、結束時清掉（docs/adr/0058）。"""
+    """synox/procs.py 的帳本與「要重開才放得掉」是整個程序共用的：每個測試從空的開始、結束時清掉（docs/adr/0064）。"""
     from synox import procs
     from synox.packs import admin
     procs.clear_restart()

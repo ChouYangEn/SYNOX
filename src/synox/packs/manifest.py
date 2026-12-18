@@ -32,7 +32,7 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
               "api": ["GET /summary"]}           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
       "quota": {"sources": ["claude_code"]}      選填（kind=python）：這個工具提供「額度查詢」——AI 來源的額度用完了沒、
-                                                 幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0060）
+                                                 幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0066）
       "warnings": [{"code": "vendor_no_security_guarantee",   選填：標記警告（packs/packwarn.py、ADR 0041）；
                     "text": "官方不保證安全",                 列表、安裝報告、/help、doctor、給 AI 的清單都顯示；
                     "advice": "建議在 docker 或 sandbox 執行"}],  第一次啟用要擁有者確認（--accept-warning <code>）
@@ -323,7 +323,7 @@ class Manifest:
     stage_declared: bool = False
     # 工具健康的自我檢查（選填；{"check": "<這個 pack 的一個唯讀指令名>"}，docs/tool-health.md）
     health: dict = field(default_factory=dict)
-    # 額度查詢（選填；{"sources": ["claude_code", …]}，ADR 0060、agent/quota.py）：沒寫或寫壞了（載入時）＝{}
+    # 額度查詢（選填；{"sources": ["claude_code", …]}，ADR 0066、agent/quota.py）：沒寫或寫壞了（載入時）＝{}
     quota: dict = field(default_factory=dict)
     # 指令的白話說明與範例（選填；最上層的 help 區塊＋cli 的 commands[].plain／examples，synox/helpui/examples.py）
     help: dict = field(default_factory=dict)
@@ -769,7 +769,7 @@ QUOTA_SOURCES = ("claude_code", "anthropic", "openai", "gemini", "openai_compat"
 
 
 def quota_problem(raw: dict, kind) -> "tuple[dict, str]":
-    """pack.json 的 quota（選填，ADR 0060）：{"sources": ["claude_code", …]}——這個工具提供「額度查詢」，
+    """pack.json 的 quota（選填，ADR 0066）：{"sources": ["claude_code", …]}——這個工具提供「額度查詢」，
     延後佇列（agent/deferred.py）探測之前先問它「那個 AI 來源的額度用完了沒、幾點恢復」。
     只收 kind=python（install 裡用 pack.quota_oracle(fn) 登記函式）；sources 是 QUOTA_SOURCES 裡的名字、不重複、不空。
     回 (整理過的 quota, 問題)；沒寫＝({}, "")。"""

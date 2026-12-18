@@ -100,7 +100,7 @@ def test_settings():
     assert context.result_chars({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
     assert context.result_chars({"tool_result_chars": 500}) == 500
     assert context.result_chars({"context_size": 8192, "tool_result_chars": 0}) == 0
-    # loop 截工具結果用的（docs/adr/0057）：auto 沒預算也有上限；伺服器回報的預算算數；明寫的 0 還是不限
+    # loop 截工具結果用的（docs/adr/0063）：auto 沒預算也有上限；伺服器回報的預算算數；明寫的 0 還是不限
     assert context.result_cap({}) == context.OPEN_RESULT_CHARS
     assert context.result_cap({}, budget=8192) == context.DEFAULT_RESULT_CHARS
     assert context.result_cap({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
@@ -164,7 +164,7 @@ def test_loop_caps_long_tool_results(make_bot, owner):
 
 def test_cloud_sources_without_a_budget_still_cap_huge_tool_results(make_bot, owner):
     """auto 而沒有 context 預算（雲端、Claude Code）：工具結果上限 OPEN_RESULT_CHARS，不再整段原樣重送；
-    伺服器回報的預算（沒設 llm.context_size 的本地來源）也算預算＝3000（docs/adr/0057）。"""
+    伺服器回報的預算（沒設 llm.context_size 的本地來源）也算預算＝3000（docs/adr/0063）。"""
     bot = make_bot(["好"])
     loop = bot.app.extras["synox_agent"]
     huge = "頭" + "長" * (context.OPEN_RESULT_CHARS + 5000) + "尾"

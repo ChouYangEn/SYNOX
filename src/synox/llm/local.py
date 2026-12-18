@@ -5,7 +5,7 @@
      "context_size": 8192, "timeout": 450, "max_total_timeout": 1800, "tools": true, "max_tokens": 1024}
 
 - server：ollama（預設，原生 /api/chat）｜vllm｜lmstudio｜other（後三種走 OpenAI 相容的 /v1/chat/completions）。
-- keep_alive（docs/adr/0057）：只有 ollama 送；auto／沒寫＝不送（Ollama 的預設 5 分鐘或 OLLAMA_KEEP_ALIVE），
+- keep_alive（docs/adr/0063）：只有 ollama 送；auto／沒寫＝不送（Ollama 的預設 5 分鐘或 OLLAMA_KEEP_ALIVE），
   "0"＝回完就卸載（最省記憶體、下一句要重新載入），"30m"／"-1"＝留著（回得快、一直佔記憶體）。
   關思考：ollama 送 think=false（llm.think=true 才不送）；其他三種遇到 Qwen3 系列（llm.sampling 的判斷）送
   chat_template_kwargs.enable_thinking=false，伺服器回 400 不認得就拿掉再送。
@@ -144,7 +144,7 @@ def validate(llm: dict) -> dict:
     if not isinstance(out.get("api_key", ""), str):
         raise ValueError('llm.api_key 要是文字（伺服器有開驗證才要填；可以寫 "vault:名稱" 或 "env:環境變數"）。')
     out["api_key"] = (out.get("api_key") or "").strip()
-    if "keep_alive" in out:                           # docs/adr/0057：沒寫＝不出現（不送，照 Ollama 的預設）
+    if "keep_alive" in out:                           # docs/adr/0063：沒寫＝不出現（不送，照 Ollama 的預設）
         from synox.llm.efficiency import parse_keep_alive
         out["keep_alive"] = parse_keep_alive(out["keep_alive"])
     return out
@@ -331,7 +331,7 @@ class LocalAdapter(ChatAdapter):
         self._ctx_asked_at: Optional[float] = None   # Ollama 上次問 /api/ps 的時間（問不到時 30 秒後再問）
         self._loaded_at: Optional[float] = None      # loaded_context() 上次問伺服器的時間
         self._think = think is not True              # 送 think=false；伺服器不認得就拿掉再試一次（llm.think=true＝不送）
-        # docs/adr/0057：Ollama 的 keep_alive（llm.keep_alive；auto＝不送，照 Ollama 的預設 5 分鐘／OLLAMA_KEEP_ALIVE）；
+        # docs/adr/0063：Ollama 的 keep_alive（llm.keep_alive；auto＝不送，照 Ollama 的預設 5 分鐘／OLLAMA_KEEP_ALIVE）；
         # OpenAI 相容伺服器上的 Qwen3 系列關思考（chat_template_kwargs；伺服器不認得就拿掉再試一次）
         from synox.llm import efficiency
         self.keep_alive = efficiency.keep_alive_value(keep_alive)
@@ -636,7 +636,7 @@ class LocalAdapter(ChatAdapter):
         if self._think:
             body["think"] = False                    # 關掉推理輸出（CPU 上太慢；測試紀錄）
         if self.keep_alive is not None:
-            body["keep_alive"] = self.keep_alive     # 模型閒置多久才從記憶體卸載（docs/adr/0057）
+            body["keep_alive"] = self.keep_alive     # 模型閒置多久才從記憶體卸載（docs/adr/0063）
         if tools:
             body["tools"] = [tool_schema(t) for t in tools]
         start = self._clock()
@@ -696,7 +696,7 @@ class LocalAdapter(ChatAdapter):
         for key in OPENAI_SAMPLING:                     # 自己在 llm.options 寫了才送（沒寫＝伺服器／模型預設）
             if key in self.options:
                 body[key] = self.options[key]
-        if self._no_think_kwargs:                      # Qwen3 系列：關思考（docs/adr/0057；llama.cpp／vLLM 的模板參數）
+        if self._no_think_kwargs:                      # Qwen3 系列：關思考（docs/adr/0063；llama.cpp／vLLM 的模板參數）
             from synox.llm.efficiency import NO_THINK_BODY
             body.update({k: dict(v) for k, v in NO_THINK_BODY.items()})
         start = self._clock()

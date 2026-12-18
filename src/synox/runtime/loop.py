@@ -15,7 +15,7 @@ Runtime loop（docs/adr/0001 §1、§2）：一條排程執行緒＋登記的任
   做完時的 next_hint 會看到新的）。
 - fn(ctx) 回字串（或 None）＝ok；丟例外＝failed。ctx.log(line) 寫日誌尾巴。
 - 逾時：超過 timeout 標 failed（算一次失敗）；那次執行晚回來的結果丟掉（generation 對不上）。上一次沒結束不開下一次。
-  **逾時的那條執行緒還在跑（Python 沒辦法強制停一條執行緒）＝也不開下一次**（`straggler`，docs/adr/0059 §5）：
+  **逾時的那條執行緒還在跑（Python 沒辦法強制停一條執行緒）＝也不開下一次**（`straggler`，docs/adr/0065 §5）：
   不然一個卡死的任務（例如 AI 一直不回）每個間隔就多留一條停不掉的執行緒，越積越多。它真的回來了才照常排下一次。
 - 失敗退避：下一次＝min(間隔, RETRY_BASE × 2^(n-1))；連續 NOTIFY_AFTER 次通知擁有者一次、退避拉長到 max(間隔, LONG_BACKOFF)
   （登記時給 max_backoff 的任務最多等那麼久，例如系統提醒 60 秒）；

@@ -260,7 +260,7 @@
     },
     {
       "id": "process-lifecycle",
-      "what": "子程序與記憶體的一生（ADR 0058）：claude -p 正式執行一律 Popen＋整棵樹收（逾時也殺）、帳本登記與拿掉、同時最多 4 個（等的時候可強制停）、--no-session-persistence 與舊版退回、Job 的 terminate／release、kill_all、on_stop、重開才放得掉的原因與 children",
+      "what": "子程序與記憶體的一生（ADR 0064）：claude -p 正式執行一律 Popen＋整棵樹收（逾時也殺）、帳本登記與拿掉、同時最多 4 個（等的時候可強制停）、--no-session-persistence 與舊版退回、Job 的 terminate／release、kill_all、on_stop、重開才放得掉的原因與 children",
       "run": ["python", "-m", "pytest", "-q", "tests/test_process_lifecycle.py", "tests/test_web_restart.py", "tests/test_steering.py", "tests/test_claude_code_classify.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",
@@ -268,7 +268,7 @@
     },
     {
       "id": "quota-oracle-hook",
-      "what": "工具提供的額度查詢（ADR 0060）：pack.json quota 宣告與 pack.quota_oracle 登記、說用完了＝不叫 AI 等到恢復、說還有＝仍要真的探測、出錯／逾時／看不懂＝照常探測且佇列不動、最多 6 小時一定真的探測、停用／沒鎖／被改過／沒登記的不問、系統來源",
+      "what": "工具提供的額度查詢（ADR 0066）：pack.json quota 宣告與 pack.quota_oracle 登記、說用完了＝不叫 AI 等到恢復、說還有＝仍要真的探測、出錯／逾時／看不懂＝照常探測且佇列不動、最多 6 小時一定真的探測、停用／沒鎖／被改過／沒登記的不問、系統來源",
       "run": ["python", "-m", "pytest", "-q", "tests/test_quota_oracle.py", "tests/test_deferred_recovery.py", "tests/test_ai_deferred.py"],
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",

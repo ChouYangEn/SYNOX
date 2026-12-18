@@ -6,8 +6,8 @@
   記憶）、`--strict-mcp-config`（不載任何 MCP server）；工作目錄是 data/claude_workspace（空資料夾）。
   它能做的事只有「回一段文字」，要做事一律經 SYNOX 的工具（授權在 agent）。
 - 跟 SDK invariant 10（外部程式一律經 JobRunner）的差別：adapter 不拿 app（invariant 2），所以這裡直接開子程序
-  （argv 陣列、不開視窗、有逾時），由 synox/procs.py 管整棵樹（docs/adr/0058）。見 docs/AGENT.md「跟 SDK 的差異」。
-- 程序的一生（docs/adr/0058，修訂 0051 §8）：每一步一個 `claude -p`，回完就結束，SYNOX 不留常駐的 claude。
+  （argv 陣列、不開視窗、有逾時），由 synox/procs.py 管整棵樹（docs/adr/0064）。見 docs/AGENT.md「跟 SDK 的差異」。
+- 程序的一生（docs/adr/0064，修訂 0051 §8）：每一步一個 `claude -p`，回完就結束，SYNOX 不留常駐的 claude。
   正式執行一律 Popen＋communicate：Windows 放進 KILL_ON_JOB_CLOSE 的 Job Object（npm 裝的是 `claude.cmd` → `node`，
   只殺直接的子程序會留下 node；SYNOX 當掉時 Job 一關整棵樹跟著結束）；逾時與強制停（ABORT 有設時登記，0051 §8）
   都殺整棵樹；同時最多 MAX_PARALLEL 個；帶 `--no-session-persistence`（不在 ~/.claude 一次留一份對話紀錄）。
@@ -33,8 +33,8 @@ from synox.llm.base import (ABORT, ABORTED, ASSISTANT, SYSTEM, TOOL, ChatAdapter
 
 NOT_FOUND = "這台電腦找不到 claude（Claude Code）。先安裝並登入 Claude Code，或改選其他 AI 來源。"
 RETRIES_ENV = "CLAUDE_CODE_MAX_RETRIES"     # Claude Code 自己的內建重試次數（docs/adr/0053 §3：開關開時調成 2）
-NO_SESSION_FLAG = "--no-session-persistence"   # claude -p 不把這次對話存進 ~/.claude/projects（docs/adr/0058 §4）
-MAX_PARALLEL = 4                               # 同時在跑的 claude 最多幾個（整個 SYNOX 共用；docs/adr/0058 §3）
+NO_SESSION_FLAG = "--no-session-persistence"   # claude -p 不把這次對話存進 ~/.claude/projects（docs/adr/0064 §4）
+MAX_PARALLEL = 4                               # 同時在跑的 claude 最多幾個（整個 SYNOX 共用；docs/adr/0064 §3）
 _SLOTS = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
@@ -59,7 +59,7 @@ _RATE_CODE = re.compile(r"(?<![\w.])429(?![\w.])")
 _OVERLOADED_CODE = re.compile(r"(?<![\w.])529(?![\w.])")
 _SERVER_CODE = re.compile(r"api error:\s*5\d\d(?!\d)")
 _RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
-# 週額度等「別天才重置」的寫法：「resets Dec 22, 9am」「resets Dec 22 at 9:30am」（docs/adr/0059 §1；字樣【待實測】）
+# 週額度等「別天才重置」的寫法：「resets Dec 22, 9am」「resets Dec 22 at 9:30am」（docs/adr/0065 §1；字樣【待實測】）
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _RESETS_DATE = re.compile(r"resets?\s+(?:on\s+)?(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*"
                           r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
@@ -186,7 +186,7 @@ def find_claude() -> Optional[str]:
 
 
 def tree_flags() -> dict:
-    """Popen 的參數（沒有 Job 時）：子程序自成一組。實作在 synox/procs.py（docs/adr/0058）；這個名字留著給舊的呼叫端。"""
+    """Popen 的參數（沒有 Job 時）：子程序自成一組。實作在 synox/procs.py（docs/adr/0064）；這個名字留著給舊的呼叫端。"""
     return procs.tree_flags()
 
 
@@ -238,7 +238,7 @@ class ClaudeCodeAdapter(ChatAdapter):
         # 錯誤帶種類（docs/adr/0053 §1）：只有 agent.deferred 開著才帶（agent.set_adapter 設 True）。關著＝跟以前一樣不帶種類
         # （備援 waterfall 照舊當成 unknown；帶了種類，預設 triggers 會因額度、限流、沒登入而換來源或出卡）。
         self.classify_errors = False
-        self.no_session = True            # 帶 --no-session-persistence（舊版 claude 不認得＝第一次失敗後關掉，docs/adr/0058 §4）
+        self.no_session = True            # 帶 --no-session-persistence（舊版 claude 不認得＝第一次失敗後關掉，docs/adr/0064 §4）
 
     def _error(self, message: str, kind: str, retry_after: Optional[float] = None) -> LLMError:
         """給人看的字一個都不改；classify_errors 開著才帶種類與 retry_after。"""
@@ -254,7 +254,7 @@ class ClaudeCodeAdapter(ChatAdapter):
 
     def argv(self, exe: str) -> list:
         argv = [exe, "-p", "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config"]
-        if self.no_session:                       # 不在 ~/.claude 留對話紀錄（docs/adr/0058 §4；舊版 claude 不認得就拿掉重來）
+        if self.no_session:                       # 不在 ~/.claude 留對話紀錄（docs/adr/0064 §4；舊版 claude 不認得就拿掉重來）
             argv.append(NO_SESSION_FLAG)
         if self.model:
             argv += ["--model", self.model]
@@ -269,7 +269,7 @@ class ClaudeCodeAdapter(ChatAdapter):
         if self.workdir:
             os.makedirs(self.workdir, exist_ok=True)
         abort = ABORT.get()
-        # 正式執行（沒注入 runner）一律走 Popen＋整棵樹收（docs/adr/0058 §2：逾時也殺整棵樹，不再只殺 claude.cmd 那一層）；
+        # 正式執行（沒注入 runner）一律走 Popen＋整棵樹收（docs/adr/0064 §2：逾時也殺整棵樹，不再只殺 claude.cmd 那一層）；
         # 測試注入了 runner：照舊走 runner（ABORT 有設而且也注入了 popen 才走 Popen，跟 0051 的測試一樣）。
         use_runner = self._runner_given and (abort is None or self._popen is None)
         while True:
@@ -298,7 +298,7 @@ class ClaudeCodeAdapter(ChatAdapter):
         return done.returncode, done.stdout, done.stderr
 
     def _take_slot(self, abort) -> None:
-        """同時在跑的 claude 最多 MAX_PARALLEL 個（docs/adr/0058 §3；一個 claude 約佔幾百 MB）。
+        """同時在跑的 claude 最多 MAX_PARALLEL 個（docs/adr/0064 §3；一個 claude 約佔幾百 MB）。
         滿了就等：最多等 timeout 秒（等不到＝逾時錯誤）；等的時候被強制停＝ABORTED。"""
         if _SLOTS.acquire(blocking=False):
             return

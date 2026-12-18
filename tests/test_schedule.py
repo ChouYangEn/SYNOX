@@ -238,7 +238,7 @@ def test_no_channel_means_no_receipt(make_bot, owner, monkeypatch):
 
 
 def test_schedule_command_missed_too_long_is_told_not_silently_skipped(make_bot, owner):
-    """晚超過 LATE_MAX_MIN 分鐘（電腦睡著、SYNOX 沒開）：不自動補跑，但明說一次、附上要傳的指令（docs/adr/0059 §3）。"""
+    """晚超過 LATE_MAX_MIN 分鐘（電腦睡著、SYNOX 沒開）：不自動補跑，但明說一次、附上要傳的指令（docs/adr/0065 §3）。"""
     from synox.schedule.runner import LATE_MAX_MIN
     bot = make_bot()
     bot.say(owner, "/money 50 早餐")

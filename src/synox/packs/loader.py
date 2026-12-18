@@ -164,7 +164,7 @@ class Pack:
     app_actions: Dict[str, Callable] = field(default_factory=dict, repr=False)
     app_describe: Dict[str, Callable] = field(default_factory=dict, repr=False)
     app_exports: Dict[str, Callable] = field(default_factory=dict, repr=False)
-    # 額度查詢（ADR 0060；SDK 0.2.6）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
+    # 額度查詢（ADR 0066；SDK 0.2.6）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
     quota_fn: Optional[Callable] = field(default=None, repr=False)
 
     def tampered_since_load(self) -> List[str]:
@@ -249,7 +249,7 @@ class Pack:
             self.app_describe[name] = describe
 
     def quota_oracle(self, fn: Callable) -> None:
-        """額度查詢（ADR 0060）：fn(user) → dict｛limited: bool, wait_s／reset_at, percent｝。pack.json 要宣告 quota.sources。
+        """額度查詢（ADR 0066）：fn(user) → dict｛limited: bool, wait_s／reset_at, percent｝。pack.json 要宣告 quota.sources。
         SYNOX 只在延後佇列要探測 AI 之前叫它（系統來源、有逾時、同時最多一次）；回的東西只當資料讀（agent/quota.py 的 normalize），
         說「用完了」只會讓 SYNOX 晚一點再試，**永遠不會讓 SYNOX 不經真的探測就放出排著的事、也不會清掉佇列**。"""
         if not self.manifest.quota:

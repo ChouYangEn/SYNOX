@@ -1,4 +1,4 @@
-"""子程序與記憶體的一生（docs/adr/0058）：全部用假的 Popen／killer／Job，不開任何真的程序。"""
+"""子程序與記憶體的一生（docs/adr/0064）：全部用假的 Popen／killer／Job，不開任何真的程序。"""
 
 from __future__ import annotations
 
