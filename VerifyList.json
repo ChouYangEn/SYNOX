@@ -257,6 +257,62 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-07",
       "status": "pass", "last_run": "2026-12-07", "last_result": "全過（假模型劇本，不連網、不開埠）"
+    },
+    {
+      "id": "one-synox-per-computer",
+      "what": "一台電腦一份 SYNOX（ADR 0062）：交棒、登入連結只送給自己、清掉舊版留下的檔、套件壞一半先修、Uninstall 只拿這一份",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_install_instances.py", "tests/test_update.py", "tests/test_envcheck.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "official-pack-trust-core",
+      "what": "官方簽章驗過的工具信任直接用 core（ADR 0057）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_pack_signing.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "turn-repeat-calls-and-room",
+      "what": "同一輪重複的唯讀／寫入呼叫不再執行、這一輪的工具結果有保底空間、context 提醒 12 小時一次（ADR 0058）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_repeat_calls.py", "tests/test_context.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "ask-user-buttons",
+      "what": "AI 問使用者用按鈕＋〔我自己輸入〕（ADR 0059）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_ask_buttons.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "pack-glance-cards",
+      "what": "工具摘要卡與 🔔 面板分頁、釘選偏好與遷移（ADR 0060）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_glance.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "agenda-and-pack-automation",
+      "what": "排程與自動化總表、pack 的 schedule／on、automation.json（ADR 0061）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_agenda.py", "tests/test_agenda_pack_automation.py", "tests/test_agenda_ui.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-08",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "windows-suite-stability",
+      "what": "Windows 整套一起跑不當掉、不順序相依：精靈不讓 Tk 等 GC、資料升級鎖放得掉、deps 測試不受別的測試 import 影響",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_wizard_i18n.py", "tests/test_data_migrate.py", "tests/test_update_deps.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-18",
+      "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
     }
   ]
 }

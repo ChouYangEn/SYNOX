@@ -18,6 +18,14 @@ from synox.update import deps, prepare
 
 pytestmark = pytest.mark.usefixtures("no_sockets")
 
+
+@pytest.fixture(autouse=True)
+def _not_loaded_here(monkeypatch):
+    """這裡的假 venv 是「另一個程序」：測試程序自己 import 過什麼（別的測試可能放了假的 ntu_easy_llm 進
+    sys.modules）不算「SYNOX 正在用、不能當場換」。要測那條路的明確傳 loaded=（test_envcheck.py）。"""
+    monkeypatch.setattr(deps, "_loaded", lambda name: False)
+
+
 URL = ("https://github.com/ChouYangEn/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a2/"
        "ntu_easy_llm-0.6.0a2-py3-none-any.whl")
 PYPROJECT = f"""

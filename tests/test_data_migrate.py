@@ -335,6 +335,22 @@ def test_stale_lock_from_dead_process_is_cleared(tmp_path):
     assert out.action == "upgraded"
 
 
+def test_lock_is_removed_even_if_another_process_is_peeking_at_it(tmp_path, monkeypatch):
+    """Windows：別的程序正打開鎖檔看是不是殘骸時刪不掉（PermissionError）。放鎖要重試，不能把鎖檔留著，
+    不然等的那一個要等滿 30 秒才放棄（兩個程序同時升級時遇過）。"""
+    lock = versioned.FileLock(str(tmp_path / "notes.json"), wait=0.2)
+    real, busy = os.remove, [2]
+
+    def remove(path):
+        if busy[0]:
+            busy[0] -= 1
+            raise PermissionError(13, "being used by another process")
+        real(path)
+    with lock:
+        monkeypatch.setattr(versioned.os, "remove", remove)
+    assert busy == [0] and not os.path.exists(lock.path)
+
+
 CHILD = r"""
 import json, sys, time
 sys.path.insert(0, sys.argv[1])
