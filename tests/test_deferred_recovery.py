@@ -73,6 +73,38 @@ def test_usage_tool_problems_are_none_not_errors(tmp_path, run, exists, problem)
     assert tool.check() is None and problem in tool.problem
 
 
+def test_usage_tool_default_run_goes_through_the_process_book(monkeypatch, tmp_path):
+    """沒注入 run＝經 synox/procs.py（docs/adr/0058）：登記在帳本、逾時殺整棵樹、結束後拿掉並放掉 Job。假的程序，不真的執行。"""
+    from synox import procs
+    seen, killed, released = [], [], []
+
+    class Proc:
+        pid, returncode = 4321, None
+
+        def __init__(self, hang):
+            self.hang = hang
+
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, input=None, timeout=None):
+            seen.append(procs.counts().get("claude_usage", 0))
+            if self.hang and not killed:
+                raise subprocess.TimeoutExpired("x", timeout)
+            self.returncode = 0
+            return usage_json(five=(100, 600)), ""
+
+    hang = [False]
+    monkeypatch.setattr(procs, "spawn_tree", lambda argv, **kw: Proc(hang[0]))
+    monkeypatch.setattr(procs, "kill_tree", lambda p: killed.append(p))
+    monkeypatch.setattr(procs, "release", lambda p: released.append(p))
+    tool = UsageTool(str(tmp_path), exists=lambda p: True, clock=lambda: T0)
+    assert tool.check().wait == 600 and seen == [1] and procs.counts() == {} and len(released) == 1
+    hang[0] = True
+    assert tool.check() is None and tool.problem == "逾時"
+    assert len(killed) == 1 and procs.counts() == {} and len(released) == 2
+
+
 def test_usage_tool_off_by_default():
     tool = UsageTool("", run=lambda *a, **k: pytest.fail("不該執行"))
     assert not tool.enabled and tool.check() is None

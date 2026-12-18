@@ -32,7 +32,7 @@ from synox.llm.base import (ABORT, ABORTED, ASSISTANT, SYSTEM, TOOL, ChatAdapter
                             has_images, no_vision)
 
 NOT_FOUND = "這台電腦找不到 claude（Claude Code）。先安裝並登入 Claude Code，或改選其他 AI 來源。"
-RETRIES_ENV = "CLAUDE_CODE_MAX_RETRIES"
+RETRIES_ENV = "CLAUDE_CODE_MAX_RETRIES"     # Claude Code 自己的內建重試次數（docs/adr/0053 §3：開關開時調成 2）
 NO_SESSION_FLAG = "--no-session-persistence"   # claude -p 不把這次對話存進 ~/.claude/projects（docs/adr/0058 §4）
 MAX_PARALLEL = 4                               # 同時在跑的 claude 最多幾個（整個 SYNOX 共用；docs/adr/0058 §3）
 _SLOTS = threading.BoundedSemaphore(MAX_PARALLEL)
@@ -41,7 +41,7 @@ _SLOTS = threading.BoundedSemaphore(MAX_PARALLEL)
 def _unknown_flag(returncode, stderr, flag: str) -> bool:
     """舊版 claude 不認得某個旗標（commander 的「error: unknown option '--x'」）。"""
     low = str(stderr or "").lower()
-    return returncode not in (0, None) and flag in low and ("unknown option" in low or "unknown argument" in low)     # Claude Code 自己的內建重試次數（docs/adr/0053 §3：開關開時調成 2）
+    return returncode not in (0, None) and flag in low and ("unknown option" in low or "unknown argument" in low)
 
 # ── 錯誤分類（docs/adr/0053 §1）──────────────────────────────────────
 # claude -p 失敗時的實際 JSON 與字樣【待實測：訂閱額度用完、限流、過載、沒登入四種】：這裡照文件與第三方描述寫，

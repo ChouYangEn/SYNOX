@@ -7,6 +7,7 @@
 - 那個工具讀 Claude Code 自己 `/usage` 用的端點，**不經過模型、不花額度**；SYNOX 不讀任何憑證，只執行那個工具、讀它印的 JSON。
 - 只是「多一個消息來源」：問不到＝跟沒設一樣（照退避探測）；問到「還沒用完」＝照樣做真的探測才放（不只信它）。
 - 這一層不認識 agent（invariant 2）；執行用 argv 陣列、不開 shell、不開視窗、有逾時。測試用假的 run，不真的執行。
+- 子程序照 docs/adr/0058（docs/AGENT.md invariant 34）：經 `synox/procs.py` 開整棵樹、登記在帳本、逾時殺整棵樹。
 """
 
 from __future__ import annotations
@@ -66,12 +67,41 @@ def parse(stdout: str) -> Optional[Usage]:
     return Usage(limited=limited, wait=(max(waits) if limited and waits else None), percent=top)
 
 
+def _run_tree(argv, *, timeout: float, input=None, capture_output: bool = True, **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run 形狀，但經 synox/procs.py（docs/adr/0058）：整棵樹開（Windows＝Job Object）、登記在帳本
+    （關 SYNOX 時一起收）、逾時殺整棵樹、結束後放掉 Job。逾時丟 subprocess.TimeoutExpired。"""
+    from synox import procs
+    kwargs.pop("creationflags", None)                       # spawn_tree 自己決定（不開視窗）
+    if capture_output:
+        kwargs.setdefault("stdout", subprocess.PIPE)
+        kwargs.setdefault("stderr", subprocess.PIPE)
+    proc = procs.spawn_tree(list(argv), **kwargs)
+    token = procs.track("claude_usage", "ClaudeTimerResetter", proc)
+    try:
+        try:
+            stdout, stderr = proc.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                procs.kill_tree(proc)
+            except Exception:                               # noqa: BLE001 — 收不掉也照逾時處理
+                logging.exception("[LLM] could not stop the usage tool")
+            try:
+                proc.communicate(timeout=5)
+            except Exception:                               # noqa: BLE001
+                pass
+            raise
+    finally:
+        procs.untrack(token)
+        procs.release(proc)
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
 class UsageTool:
 
     def __init__(self, folder: str, *, run: Optional[Callable] = None, exists: Callable[[str], bool] = os.path.isfile,
                  clock: Callable[[], float] = time.time):
         self.folder = str(folder or "").strip()
-        self._run = run or subprocess.run
+        self._run = run or _run_tree
         self._exists = exists
         self._clock = clock
         self.last: Optional[Usage] = None
@@ -89,7 +119,7 @@ class UsageTool:
         if not self._exists(python):
             self.problem = "找不到那個工具的 .venv（要先在那個資料夾跑過 setup）"
             return None
-        kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
+        kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}   # 注入的 run 用；_run_tree 自己管
         try:
             done = self._run([python, "-m", MODULE, "--json"], cwd=self.folder, capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=TIMEOUT, **kw)
