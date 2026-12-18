@@ -48,8 +48,15 @@ def make_bot(tmp_path):
     def factory(script=None, *, adapter=None, llm=None, raw=None, supports_tools=True, pack_dirs=None,
                 lock_packs=True):
         data = tmp_path / "data"
+        raw = dict(raw or {})
+        # 穩定開頭（agent.stable_prefix，docs/adr/0057；產品預設開）：這裡預設關，讓既有測試照舊檢查「系統提示尾端是第 7 層、
+        # 使用者那一則就是原話」。開著的版面與它跟記憶、插話、看圖、soul、context 預算的配合在 tests/test_stable_prefix.py；
+        # 要開就在 raw 的 agent 寫 "stable_prefix": true。
+        agent_block = dict(raw.get("agent") or {})
+        agent_block.setdefault("stable_prefix", False)
+        raw["agent"] = agent_block
         cfg = {"owner_id": OWNER_ID, "data_dir": str(data), "vault": {"mode": "file"},
-               "llm": llm or {"kind": "fake"}, **(raw or {})}
+               "llm": llm or {"kind": "fake"}, **raw}
         config = SynoxConfig.from_dict(cfg, require_token=False, root=str(tmp_path))
         api = FakeChannel()
         vault = Vault(b"k" * 32, str(data))

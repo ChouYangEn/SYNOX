@@ -59,7 +59,7 @@ def doctor_line(llm: Optional[dict], adapter) -> str:
     from synox.agent import context, toolpick
     tools = toolpick.limit_for(llm, adapter)
     ctx = context.context_limit(llm)
-    cap = context.result_chars(llm)
+    cap = context.result_cap(llm)
     tail = switch_on(llm, "prompt_tail", adapter)
     return ("小模型 harness：每輪工具上限 " + (str(tools) if tools else "不限")
             + "；context 預算 " + (f"{ctx}（llm.context_size）" if ctx else "不裁（沒設 llm.context_size）")

@@ -15,6 +15,10 @@
 - [ ] 2026-12-18 · ClaudeTimerResetter 免費查額度（ADR 0059 §2）· 那個工具的資料夾先跑過 `scripts\setup.bat`；`config.json` 的 `agent` 加 `"deferred_usage_tool": "<那個資料夾>"` 重開；額度用完時問一句 · 沒有跳出黑色視窗；主控頁「上次探測」寫「額度還沒重置（用量工具說的…）」、「用量工具：額度用完了（100%）」；重置後照常重跑。把資料夾故意填錯：主控頁寫「用量工具問不到：…」，其他照舊
 - [ ] 2026-12-18 · 錯過的排程會說（ADR 0059 §3）· `/schedule_add <兩分鐘後> /help`，馬上關掉 SYNOX（或讓電腦睡著）超過一小時再開 · 收到「⏰ 排程「HH:MM /help」沒有跑到…要現在做的話，直接傳：/help」只有一則；`/schedule_list` 還在（每天的）；一次性的（`date=`）那種會從清單消失
 - [ ] 2026-12-18 · 主控頁「AI 狀態與排著的事」卡的樣子（ADR 0059 §4）· 淺色、深色、手機寬度各看一次；有排著的與沒有排著的各看一次 · 字不擠、不溢出；別人排的句子看不到，只看得到件數
+- [ ] 2026-12-18 · 本地 9B 模型的記憶體與重算量，改前改後各量一次（ADR 0057）· 同一台電腦、同一個模型與 context（例如 Qwen3.5 9B、Ollama 或 LM Studio），先在 `config.json` 寫 `"agent": {"stable_prefix": false}` 連續問 5 句要用工具的話，記下每一句的回覆時間、`ollama ps`／工作管理員的記憶體、伺服器 log 的 prompt 處理量（Ollama 的 `prompt_eval_count`、llama.cpp 的 `n_past`／cache hit、LM Studio 的開發者記錄）；再改回預設（拿掉那一行）重做 · 預設時第 2 句起每句要重算的 token 明顯變少（只剩新的那句與上一輪的回答）、回得比較快；記憶體峰值不會比較高；把數字記下來交回
+- [ ] 2026-12-18 · LM Studio／llama.cpp 上的 Qwen3.5 不再先思考（ADR 0057）· `kind=local`（server 選 lmstudio 或 other）或 `kind=source` 的 `local/lmstudio`，模型 Qwen3.5 9B，問一句簡單的話 · 回覆沒有長時間的「思考」、伺服器記錄裡請求帶 `chat_template_kwargs`；LM Studio 若回 400 說不認得，SYNOX 會自己拿掉再送（log 有 `rejected chat_template_kwargs`），那就記下來：LM Studio 要在模型設定裡關思考
+- [ ] 2026-12-18 · Anthropic 提示快取真的命中（ADR 0057）· `kind=anthropic`（或來源 `remote/api_key/anthropic`）真金鑰，連續問兩句要用工具的話（間隔不到 5 分鐘），開 SYNOX 的 log（DEBUG）或 Anthropic 主控台的用量 · 第二句起 `cache_read` 大於 0（log 的 usage 有 `cache_read`）；把 `llm.prompt_cache` 設成 `"off"` 時沒有
+- [ ] 2026-12-18 · 小模型照樣守本輪規則（ADR 0057）· 本地小模型、預設設定（本輪規則在你那句話後面），問「明天早上 8 點提醒我繳費」與一句沒有工具做得到的事 · 照樣有排程回執才說「會提醒」、做不到就說做不到，時間唸回絕對時間；跟 `stable_prefix: false` 比沒有變差
 
 - [ ] 2026-12-07 · 本地小模型讀說明書就叫得到工具（ADR 0056）· 接本機的小模型（例如 9B 級、`kind=local`），`config.json` 不用改（`agent.skill_load` 預設 auto）；私訊說「午餐花了 120」· AI 先讀記帳的說明書、下一步就叫記帳工具、記好之後照實回；同一段對話再說「咖啡 80」時不用再讀說明書就直接記
 - [ ] 2026-12-07 · LLOP（context 小的分享來源）同上（ADR 0056）· 接 LLOP，問一件要用某個工具、但這句話跟工具說明字面不像的事（例如「幫我把剛剛那筆刪掉」）· AI 會讀對的說明書再叫工具，不會用文字硬答或說「工具不能做」；log 有 `skill load: … added N tool(s)`

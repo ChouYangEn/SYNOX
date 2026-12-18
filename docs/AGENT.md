@@ -369,6 +369,11 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     並且**逾時與強制停一律殺整棵樹**（`procs.kill_tree`），不准只殺直接的子程序。`claude -p` 同時最多 `claude_code.MAX_PARALLEL` 個、帶
     `--no-session-persistence`（舊版不認得＝那次執行拿掉重送一次）。只有重開才放得掉的（移除／升級過的 Python 工具）用 `procs.note_restart`
     記下，網頁的「🔄 重新啟動」列出原因。刻意脫離的（提醒視窗、重開小幫手、Update.bat）不登記，各自有單一執行的保護。
+35. **送給 AI 的請求省 token**（[adr/0057](adr/0057-llm-context-efficiency.md)，`agent/prompt.with_turn_note`、`llm/efficiency.py`）：`agent.stable_prefix`（有 `agent` 區塊而沒寫＝開；
+    `AgentLoop(agent=None)`／頻道 AI＝關）。開著時**系統提示只放第 1～5 層、多輪逐字相同**——任何「這一輪才有」的東西（時間、nonce、soul、狀態、這一輪挑到的筆記）
+    一律接在這一輪使用者那一則的後面，不准再放回系統提示或工具說明（會讓本地 KV 前綴重用與雲端提示快取每輪全部失效）；對話記憶只記原話。關掉＝跟以前一字不差。
+    `llm.prompt_cache`（auto＝只有 Anthropic API 來源送 `cache_control`）、`llm.keep_alive`（auto＝不送）、本地 Qwen3 系列關思考（`llm.think: true` 不關）：
+    伺服器回 400 而且提到我們補的欄位＝拿掉再送**一次**；使用者在 `source_options` 寫了的不蓋。工具結果 auto 上限：有預算（設定或伺服器回報）3000、沒有 12000。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；

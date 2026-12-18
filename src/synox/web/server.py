@@ -127,7 +127,8 @@ CONTAINER_BIND_HOSTS = (HOST, "0.0.0.0")
 KEEP_LLM_KEYS = ("completion_guard", "verify_retries", "summarize_on_limit", "think",
                  "max_tools", "tool_result_chars", "prompt_tail", "sampling", "options",   # 0013～0019
                  "vision", "vision_model", "vision_limits",                               # 0021
-                 "waterfall")                    # 0046：換主要來源不洗掉備援（備援在自己的那一塊改）
+                 "waterfall",                    # 0046：換主要來源不洗掉備援（備援在自己的那一塊改）
+                 "prompt_cache", "keep_alive")   # 0057
 # 「真的在容器裡」的證據（任一個存在就算）：Docker 的 /.dockerenv、podman 的 /run/.containerenv、
 # SYNOX 映像檔自己放的 /etc/synox/container。光有環境變數不夠：怕有人在一般電腦上照抄容器的環境變數
 CONTAINER_MARKERS = ("/.dockerenv", "/run/.containerenv", "/etc/synox/container")
