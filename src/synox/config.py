@@ -412,6 +412,12 @@ def parse_llm_extras(llm: dict) -> dict:
         raise ConfigError(f"config.json：{e}")
     if "think" in llm and not isinstance(llm["think"], bool):
         raise ConfigError("config.json 的 llm.think 只能是 true 或 false。")
+    if "prompt_cache" in llm:                           # Anthropic 的提示快取（docs/adr/0057）：auto｜on｜off
+        from synox.llm.efficiency import parse_prompt_cache
+        try:
+            llm = {**llm, "prompt_cache": parse_prompt_cache(llm["prompt_cache"])}
+        except ValueError as e:
+            raise ConfigError(f"config.json：{e}")
     llm = parse_harness_extras(llm)
     if "waterfall" in llm:
         llm = {**llm, "waterfall": parse_waterfall(llm["waterfall"])}
