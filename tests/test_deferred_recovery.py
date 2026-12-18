@@ -179,3 +179,23 @@ def test_view_counts_and_only_the_owners_own_sentences(setup, owner):
     assert [m["label"] for m in v["mine"]] == ["我自己的那句"]
     assert "別人的那句" not in json.dumps(v, ensure_ascii=False)
     assert v["next_check_at"] is not None and v["paused"] is None and v["usage_tool"] is None
+
+
+# ── 心跳：AI 叫不動時跳過的那次，恢復後要補看 ─────────────────────────────
+
+def test_heartbeat_skipped_while_ai_down_is_looked_at_after_recovery(setup):
+    from synox import runtime
+    from synox.agent import aicall
+    from synox.runtime.heartbeat import R_AI_DOWN
+    s = setup()
+    rt = runtime.of(s.bot.app)
+    rt.mother._clock = lambda: s.now[0]
+    health = aicall.health_of(s.bot.app)
+    health.failed(rate_limited(600))
+    s.loop.adapter.script = ["QUIET"]
+    first = rt.heartbeat.run()
+    assert first.startswith(R_AI_DOWN[:10]) and s.loop.adapter.script == ["QUIET"]   # 沒叫 AI
+    assert rt.heartbeat._last_hash == ""                                            # 沒記成「看過了」
+    health.ok()
+    rt.heartbeat.run()                                                              # 同樣的快照：恢復後照樣叫 AI
+    assert s.loop.adapter.script == []
