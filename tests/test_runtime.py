@@ -171,6 +171,31 @@ def test_loop_timeout_marks_failed_and_ignores_late_result(tmp_path):
     assert t.state == "failed" and t.last_message != "晚到的結果"
 
 
+def test_loop_does_not_pile_threads_on_a_stuck_task(tmp_path):
+    """逾時的那一次還沒回來（執行緒停不掉）：不開新的一次；回來之後才照常排（docs/adr/0059 §5）。"""
+    clock = Clock()
+    pending = []
+    loop = RuntimeLoop(FakeApp(), clock=clock, spawn=lambda fn, name: pending.append(fn),
+                       state_path=str(tmp_path / "s.json"))
+    loop.register("system.stuck", "卡住的", fn=lambda ctx: "ok", interval=60, timeout=30, first_delay=0)
+    assert loop.tick() == ["system.stuck"]
+    clock.advance(seconds=31)
+    loop.tick()                                               # 判逾時
+    t = loop.task("system.stuck")
+    assert t.state == "failed" and t.straggler is not None
+    for _ in range(5):                                        # 好幾個間隔過去了，卡住的那條還沒回來
+        clock.advance(seconds=120)
+        assert loop.tick() == []
+    assert loop.run_now("system.stuck") is False              # 手動也不疊
+    assert len(pending) == 1                                  # 只開過一條
+    pending[0]()                                              # 終於回來了（結果不算）
+    assert t.straggler is None and t.state == "failed"
+    clock.advance(seconds=120)
+    assert loop.tick() == ["system.stuck"]                    # 照常再跑
+    pending[1]()
+    assert t.state == "ok"
+
+
 def test_loop_exception_does_not_break_other_tasks(tmp_path):
     clock = Clock()
     loop = RuntimeLoop(FakeApp(), clock=clock, spawn=sync, state_path=str(tmp_path / "s.json"))
