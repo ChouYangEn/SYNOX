@@ -7,6 +7,10 @@
 
 ## 待測
 
+- [ ] 2026-12-18 · Claude Code 不留下沒收的程式（ADR 0058）· Windows、npm 裝的 Claude Code 當 AI 來源；連開 5 段新對話各問一句，開著工作管理員「詳細資料」看 `node.exe`／`claude.exe` · 只在 AI 回話那幾秒出現、回完就消失，數量不隨對話數累積
+- [ ] 2026-12-18 · SYNOX 被結束時 Claude Code 跟著結束（ADR 0058）· AI 正在回話時，在工作管理員直接結束 SYNOX 的 `python.exe` · 對應的 `node.exe`／`claude.exe` 幾秒內一起消失；下次開 SYNOX 照常
+- [ ] 2026-12-18 · Claude Code 不再留對話紀錄（ADR 0058）· 記下 `%USERPROFILE%\.claude\projects\` 底下 SYNOX 工作資料夾（名字含 `claude_workspace`）裡的 `.jsonl` 數量，跟 AI 聊幾句 · 數量不變；log 沒有「does not know --no-session-persistence」（有的話＝Claude Code 太舊，更新它）
+- [ ] 2026-12-18 · 移除或更新工具後提示重開（ADR 0058）· 在工具頁移除或更新一個 Python 工具 · 網頁左下角選單的「重新啟動」亮小點，對話框列出「移除或更新過的工具（名字）…重新啟動才會放掉」，按了會重開
 - [ ] 2026-12-07 · 本地小模型讀說明書就叫得到工具（ADR 0056）· 接本機的小模型（例如 9B 級、`kind=local`），`config.json` 不用改（`agent.skill_load` 預設 auto）；私訊說「午餐花了 120」· AI 先讀記帳的說明書、下一步就叫記帳工具、記好之後照實回；同一段對話再說「咖啡 80」時不用再讀說明書就直接記
 - [ ] 2026-12-07 · LLOP（context 小的分享來源）同上（ADR 0056）· 接 LLOP，問一件要用某個工具、但這句話跟工具說明字面不像的事（例如「幫我把剛剛那筆刪掉」）· AI 會讀對的說明書再叫工具，不會用文字硬答或說「工具不能做」；log 有 `skill load: … added N tool(s)`
 - [ ] 2026-12-07 · 容易搞混的工具會先問（ADR 0056）· 裝兩個寫了同一個 `agent.confusable` 的工具（例如筆記與記事板），說一句兩邊都說得通的話（「幫我記一下：下週交報告」）· AI 讀了其中一份後，要嘛選對、要嘛先問你要記在哪裡；不會兩邊都寫
