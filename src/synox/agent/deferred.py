@@ -171,6 +171,8 @@ def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
     return minutes * 60.0 * (1 + JITTER * (2 * rand() - 1))
 
 
+KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0059 §1）
+EXPIRES_MAX_H = 8 * 24                           # 延長的期限最多幾小時（週額度最長 7 天，多留一天）
 JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0059 §1：額度一回來就要做）
 
 
@@ -850,7 +852,16 @@ class Releaser:
         due = now + (jitter(wait, self._rand) if wait is not None else backoff(0, self._rand))
         return Job(id="d" + secrets.token_hex(4), person=int(person), key=key, chat_id=int(chat_id), channel=channel,
                    bot=str(getattr(bot, "name", "") or "") if channel == "discord" else "", text=text, mode=mode,
-                   kind=kind or "unknown", created=now, due=due, done=list(done), expires=now + self.hours * 3600.0)
+                   kind=kind or "unknown", created=now, due=due, done=list(done),
+                   expires=self.expires_for(now, due if wait is not None else None))
+
+    def expires_for(self, created: float, known_due: Optional[float], current: float = 0.0) -> float:
+        """期限：說那句之後 deferred_hours 小時；**知道幾點恢復而且比期限晚**（週額度）＝延到恢復後再 KEEP_AFTER_RESET 秒，
+        最多 EXPIRES_MAX_H 小時（docs/adr/0059 §1）。不然週額度要等三天的事，一天後就被收掉了。只會延長、不會縮短。"""
+        base = max(created + self.hours * 3600.0, current)
+        if known_due is not None:
+            base = max(base, min(known_due + KEEP_AFTER_RESET, created + EXPIRES_MAX_H * 3600.0))
+        return base
 
     def poke(self) -> None:
         """排了新的：runtime 任務馬上重算下一次（next_hint）。"""
@@ -891,6 +902,8 @@ class Releaser:
         self.next_probe_at = now + delay
         job.tries += 1
         job.due = max(job.due, self.next_probe_at)
+        if wait is not None:                      # 知道幾點恢復（例如週額度）：期限至少到那之後（只延長）
+            job.expires = self.expires_for(job.created, job.due, job.expires)
         self.store.update(job)
 
     def _reset_probe(self) -> None:
@@ -973,8 +986,9 @@ class Releaser:
         health = aicall.health_of(self.app)
         until = health.until()
         if health.is_down() and until is not None and until > now:
-            self.next_probe_at = until + max(5.0, (until - now) * 0.05 * self._rand())
+            self.next_probe_at = until + max(5.0, min(JITTER_MAX_S, (until - now) * 0.05 * self._rand()))
             job.due = max(job.due, self.next_probe_at)
+            job.expires = self.expires_for(job.created, job.due, job.expires)
             self.store.update(job)
             self.hurry = False
             return "waiting"

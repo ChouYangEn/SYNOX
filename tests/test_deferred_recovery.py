@@ -199,3 +199,24 @@ def test_heartbeat_skipped_while_ai_down_is_looked_at_after_recovery(setup):
     health.ok()
     rt.heartbeat.run()                                                              # 同樣的快照：恢復後照樣叫 AI
     assert s.loop.adapter.script == []
+
+
+# ── 期限：知道要等很久（週額度）就延到恢復之後 ─────────────────────────────
+
+def test_known_long_reset_extends_the_expiry(setup, owner):
+    s = setup()
+    hours = s.rel.hours
+    short = _add(s, owner, wait=600)
+    assert short.expires == T0 + hours * 3600                          # 一般的：照 deferred_hours
+    week = _add(s, owner, wait=3 * 86400)
+    assert week.expires >= week.due + deferred.KEEP_AFTER_RESET - 1    # 三天後才重置：期限延到那之後
+    huge = _add(s, owner, wait=7 * 86400)
+    assert huge.expires <= T0 + deferred.EXPIRES_MAX_H * 3600
+    job = _add(s, owner)
+    s.loop.adapter.probe = lambda: "額度用完"
+    s.loop.adapter.probe_kind, s.loop.adapter.probe_retry_after = "quota_exhausted", 2 * 86400
+    s.now[0] = job.due + 1
+    s.rel.store.remove(short.id, owner), s.rel.store.remove(week.id, owner), s.rel.store.remove(huge.id, owner)
+    assert s.rel.tick() == "probe-failed"
+    (left,) = s.rel.store.jobs(owner)
+    assert left.expires >= left.due + deferred.KEEP_AFTER_RESET - 1
