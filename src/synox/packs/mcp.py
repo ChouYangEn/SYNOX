@@ -98,6 +98,7 @@ class Proc:
         self.popen = popen
         self.job = job
         self.log_path = log_path
+        self.token: Optional[int] = None          # synox/procs.py 帳本上的號碼（spawn 登記；kill 拿掉，docs/adr/0058）
 
     @property
     def pid(self) -> int:
@@ -159,6 +160,10 @@ class Proc:
                 stream.close()
             except Exception:
                 pass
+        if self.token is not None:
+            from synox import procs
+            procs.untrack(self.token)
+            self.token = None
 
 
 def spawn(argv: List[str], *, env: Dict[str, str], cwd: str, log_path: str) -> Proc:
@@ -180,9 +185,17 @@ def spawn(argv: List[str], *, env: Dict[str, str], cwd: str, log_path: str) -> P
                 job.close()
                 raise
             job.adopt(popen)
-            return Proc(popen, job, log_path)
+            return _tracked(Proc(popen, job, log_path))
         kwargs["start_new_session"] = True
-        return Proc(subprocess.Popen([str(a) for a in argv], **kwargs), None, log_path)
+        return _tracked(Proc(subprocess.Popen([str(a) for a in argv], **kwargs), None, log_path))
+
+
+def _tracked(proc: Proc) -> Proc:
+    """登記到 synox/procs.py 的帳本（狀態頁看得到幾個 MCP 程序；關 SYNOX 時 kill_all 再收一次）。"""
+    from synox import procs
+    label = os.path.splitext(os.path.basename(proc.log_path))[0] or "mcp"
+    proc.token = procs.track("mcp", label, proc.popen, kill=proc.kill)
+    return proc
 
 
 # ── JSON-RPC session ──────────────────────────────────────────────────

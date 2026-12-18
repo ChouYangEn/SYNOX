@@ -5,11 +5,13 @@
 - 給 claude 的旗標：`--tools ""`（一個內建工具都不給）、`--setting-sources ""`（不吃使用者的 CLAUDE.md、hooks、
   記憶）、`--strict-mcp-config`（不載任何 MCP server）；工作目錄是 data/claude_workspace（空資料夾）。
   它能做的事只有「回一段文字」，要做事一律經 SYNOX 的工具（授權在 agent）。
-- 跟 SDK invariant 10（外部程式一律經 JobRunner）的差別：adapter 不拿 app（invariant 2），所以這裡直接用
-  subprocess.run（argv 陣列、不開視窗、有逾時）。見 docs/AGENT.md「跟 SDK 的差異」。
-- 強制停（docs/adr/0051 §8）：agent 把這一輪的取消旗標放進 `base.ABORT` 時改用可中斷的啟動方式（Popen＋communicate），
-  登記「強制停＝殺掉整棵程序樹」（Windows `taskkill /PID <pid> /T /F`；POSIX 新的 session＋killpg）——npm 裝的是
-  `claude.cmd` → `node`，只殺直接的子程序會留下 node。ABORT 沒設（插話關著、測試、精靈的「測一下」）＝原本的 subprocess.run 一字不改。
+- 跟 SDK invariant 10（外部程式一律經 JobRunner）的差別：adapter 不拿 app（invariant 2），所以這裡直接開子程序
+  （argv 陣列、不開視窗、有逾時），由 synox/procs.py 管整棵樹（docs/adr/0058）。見 docs/AGENT.md「跟 SDK 的差異」。
+- 程序的一生（docs/adr/0058，修訂 0051 §8）：每一步一個 `claude -p`，回完就結束，SYNOX 不留常駐的 claude。
+  正式執行一律 Popen＋communicate：Windows 放進 KILL_ON_JOB_CLOSE 的 Job Object（npm 裝的是 `claude.cmd` → `node`，
+  只殺直接的子程序會留下 node；SYNOX 當掉時 Job 一關整棵樹跟著結束）；逾時與強制停（ABORT 有設時登記，0051 §8）
+  都殺整棵樹；同時最多 MAX_PARALLEL 個；帶 `--no-session-persistence`（不在 ~/.claude 一次留一份對話紀錄）。
+  測試注入 runner＝照舊 subprocess.run 形狀的呼叫（ABORT 有設而且也注入 popen 才走 Popen）。
 """
 
 from __future__ import annotations
@@ -19,16 +21,27 @@ import logging
 import os
 import re
 import shutil
-import signal
 import subprocess
+import threading
+import time
 from datetime import datetime, timedelta
 from typing import Optional, Sequence, Tuple
 
+from synox import procs
 from synox.llm.base import (ABORT, ABORTED, ASSISTANT, SYSTEM, TOOL, ChatAdapter, LLMError, Message, Reply, ToolSpec,
                             has_images, no_vision)
 
 NOT_FOUND = "這台電腦找不到 claude（Claude Code）。先安裝並登入 Claude Code，或改選其他 AI 來源。"
-RETRIES_ENV = "CLAUDE_CODE_MAX_RETRIES"     # Claude Code 自己的內建重試次數（docs/adr/0053 §3：開關開時調成 2）
+RETRIES_ENV = "CLAUDE_CODE_MAX_RETRIES"
+NO_SESSION_FLAG = "--no-session-persistence"   # claude -p 不把這次對話存進 ~/.claude/projects（docs/adr/0058 §4）
+MAX_PARALLEL = 4                               # 同時在跑的 claude 最多幾個（整個 SYNOX 共用；docs/adr/0058 §3）
+_SLOTS = threading.BoundedSemaphore(MAX_PARALLEL)
+
+
+def _unknown_flag(returncode, stderr, flag: str) -> bool:
+    """舊版 claude 不認得某個旗標（commander 的「error: unknown option '--x'」）。"""
+    low = str(stderr or "").lower()
+    return returncode not in (0, None) and flag in low and ("unknown option" in low or "unknown argument" in low)     # Claude Code 自己的內建重試次數（docs/adr/0053 §3：開關開時調成 2）
 
 # ── 錯誤分類（docs/adr/0053 §1）──────────────────────────────────────
 # claude -p 失敗時的實際 JSON 與字樣【待實測：訂閱額度用完、限流、過載、沒登入四種】：這裡照文件與第三方描述寫，
@@ -128,22 +141,14 @@ def find_claude() -> Optional[str]:
 
 
 def tree_flags() -> dict:
-    """Popen 的參數：子程序自成一組，強制停時整組收掉。Windows：不開視窗＋新的程序群組；POSIX：新的 session。"""
-    if os.name == "nt":
-        return {"creationflags": (getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))}
-    return {"start_new_session": True}
+    """Popen 的參數（沒有 Job 時）：子程序自成一組。實作在 synox/procs.py（docs/adr/0058）；這個名字留著給舊的呼叫端。"""
+    return procs.tree_flags()
 
 
 def kill_tree(proc) -> None:
-    """殺掉 proc 與它底下的整棵程序樹；已經結束的什麼都不做。Windows＝taskkill /T /F；POSIX＝killpg(SIGKILL)。"""
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    else:
-        os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
+    """殺掉 proc 與它底下的整棵程序樹；已經結束的什麼都不做。實作在 synox/procs.py（Job 在＝TerminateJobObject；
+    沒有 Job：Windows＝taskkill /T /F、POSIX＝killpg）。"""
+    procs.kill_tree(proc)
 
 
 def flatten(messages: Sequence[Message]) -> str:
@@ -176,10 +181,10 @@ class ClaudeCodeAdapter(ChatAdapter):
         self.workdir = workdir
         self.timeout = timeout
         self._run = runner or subprocess.run
+        self._runner_given = runner is not None
         self._which = which or find_claude
         # 可中斷的啟動方式（強制停）：測試注入假的 popen／killer。注入了 runner 而沒注入 popen＝一律走 runner（舊路）。
-        self._popen = popen                               # None＝叫的時候才拿 subprocess.Popen
-        self._abortable_ok = popen is not None or runner is None
+        self._popen = popen                               # None＝procs.spawn_tree 用真的 Popen（Windows 放進 Job）
         self._killer = killer or kill_tree
         self.name = f"Claude Code（{model or '預設模型'}）"
         # Claude Code 的內建重試（docs/adr/0053 §3）：None＝不傳 env（跟以前一模一樣，claude 照它自己的預設 10 次）；
@@ -188,6 +193,7 @@ class ClaudeCodeAdapter(ChatAdapter):
         # 錯誤帶種類（docs/adr/0053 §1）：只有 agent.deferred 開著才帶（agent.set_adapter 設 True）。關著＝跟以前一樣不帶種類
         # （備援 waterfall 照舊當成 unknown；帶了種類，預設 triggers 會因額度、限流、沒登入而換來源或出卡）。
         self.classify_errors = False
+        self.no_session = True            # 帶 --no-session-persistence（舊版 claude 不認得＝第一次失敗後關掉，docs/adr/0058 §4）
 
     def _error(self, message: str, kind: str, retry_after: Optional[float] = None) -> LLMError:
         """給人看的字一個都不改；classify_errors 開著才帶種類與 retry_after。"""
@@ -203,6 +209,8 @@ class ClaudeCodeAdapter(ChatAdapter):
 
     def argv(self, exe: str) -> list:
         argv = [exe, "-p", "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config"]
+        if self.no_session:                       # 不在 ~/.claude 留對話紀錄（docs/adr/0058 §4；舊版 claude 不認得就拿掉重來）
+            argv.append(NO_SESSION_FLAG)
         if self.model:
             argv += ["--model", self.model]
         return argv
@@ -216,29 +224,71 @@ class ClaudeCodeAdapter(ChatAdapter):
         if self.workdir:
             os.makedirs(self.workdir, exist_ok=True)
         abort = ABORT.get()
-        if abort is not None and self._abortable_ok:
-            returncode, stdout, stderr = self._abortable(exe, messages, abort)
-        else:
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            try:
-                done = self._run(self.argv(exe), input=flatten(messages), capture_output=True, text=True,
-                                 encoding="utf-8", errors="replace", timeout=self.timeout,
-                                 cwd=self.workdir or None, creationflags=flags, **self._env_kw())
-            except subprocess.TimeoutExpired:
-                raise self._error(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", "timeout")
-            except OSError as e:
-                raise self._error(f"叫不起 claude：{e}", "unknown")
-            returncode, stdout, stderr = done.returncode, done.stdout, done.stderr
-        return self._parse(returncode, stdout, stderr)
+        # 正式執行（沒注入 runner）一律走 Popen＋整棵樹收（docs/adr/0058 §2：逾時也殺整棵樹，不再只殺 claude.cmd 那一層）；
+        # 測試注入了 runner：照舊走 runner（ABORT 有設而且也注入了 popen 才走 Popen，跟 0051 的測試一樣）。
+        use_runner = self._runner_given and (abort is None or self._popen is None)
+        while True:
+            if use_runner:
+                returncode, stdout, stderr = self._via_runner(exe, messages)
+            else:
+                returncode, stdout, stderr = self._spawned(exe, messages, abort)
+            if self.no_session and _unknown_flag(returncode, stderr, NO_SESSION_FLAG):
+                self.no_session = False             # 舊版的 claude：這次執行都不再帶，馬上重送一次
+                logging.warning("[LLM] this claude does not know %s: sending without it (update Claude Code to "
+                                "stop it saving a transcript per call)", NO_SESSION_FLAG)
+                continue
+            return self._parse(returncode, stdout, stderr)
 
-    def _abortable(self, exe: str, messages: Sequence[Message], abort) -> tuple:
-        """強制停殺得到的那條路：Popen＋communicate；登記「強制停＝殺整棵程序樹」，做完取消登記。
-        回 (returncode, stdout, stderr)。"""
-        popen = self._popen or subprocess.Popen
+    def _via_runner(self, exe: str, messages: Sequence[Message]) -> tuple:
+        """舊路（只剩測試注入 runner 時走）：subprocess.run 形狀的呼叫。回 (returncode, stdout, stderr)。"""
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            proc = popen(self.argv(exe), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, encoding="utf-8", errors="replace", cwd=self.workdir or None, **tree_flags(),
-                         **self._env_kw())
+            done = self._run(self.argv(exe), input=flatten(messages), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=self.timeout,
+                             cwd=self.workdir or None, creationflags=flags, **self._env_kw())
+        except subprocess.TimeoutExpired:
+            raise self._error(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", "timeout")
+        except OSError as e:
+            raise self._error(f"叫不起 claude：{e}", "unknown")
+        return done.returncode, done.stdout, done.stderr
+
+    def _take_slot(self, abort) -> None:
+        """同時在跑的 claude 最多 MAX_PARALLEL 個（docs/adr/0058 §3；一個 claude 約佔幾百 MB）。
+        滿了就等：最多等 timeout 秒（等不到＝逾時錯誤）；等的時候被強制停＝ABORTED。"""
+        if _SLOTS.acquire(blocking=False):
+            return
+        stopped = threading.Event()
+        undo = abort.on_force(stopped.set) if abort is not None else (lambda: None)
+        deadline = time.monotonic() + self.timeout
+        try:
+            while not stopped.is_set():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise self._error(f"同時在跑的 Claude Code 已經有 {MAX_PARALLEL} 個，等了 {int(self.timeout)} 秒"
+                                      "還沒輪到。", "timeout")
+                if _SLOTS.acquire(timeout=min(0.5, left)):
+                    if stopped.is_set():           # 剛好同時被強制停：位子還回去
+                        _SLOTS.release()
+                        break
+                    return
+        finally:
+            undo()
+        raise LLMError("（已強制停）", kind=ABORTED)
+
+    def _spawned(self, exe: str, messages: Sequence[Message], abort) -> tuple:
+        """正式的那條路：Popen＋communicate，子程序整棵樹由 synox/procs.py 管（Windows＝Job Object）。
+        逾時、強制停（abort 有設時登記）都殺整棵樹；結束後放掉 Job、從帳本拿掉。回 (returncode, stdout, stderr)。"""
+        self._take_slot(abort)
+        try:
+            return self._spawned_in_slot(exe, messages, abort)
+        finally:
+            _SLOTS.release()
+
+    def _spawned_in_slot(self, exe: str, messages: Sequence[Message], abort) -> tuple:
+        try:
+            proc = procs.spawn_tree(self.argv(exe), popen=self._popen, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                    cwd=self.workdir or None, **self._env_kw())
         except OSError as e:
             raise self._error(f"叫不起 claude：{e}", "unknown")
         killed = []
@@ -249,7 +299,8 @@ class ClaudeCodeAdapter(ChatAdapter):
                 self._killer(proc)
             except Exception:
                 logging.exception("[LLM] could not stop the claude process tree")
-        undo = abort.on_force(force)
+        token = procs.track("claude_code", self.name, proc, force)
+        undo = abort.on_force(force) if abort is not None else (lambda: None)
         try:
             try:
                 stdout, stderr = proc.communicate(flatten(messages), timeout=self.timeout)
@@ -265,6 +316,8 @@ class ClaudeCodeAdapter(ChatAdapter):
                 raise self._error(f"Claude Code 超過 {int(self.timeout)} 秒沒回。", "timeout")
         finally:
             undo()
+            procs.untrack(token)
+            procs.release(proc)
         if killed:
             logging.warning("[LLM] claude was force-stopped: this step's cost was not reported (usage not recorded)")
             raise LLMError("（已強制停）", kind=ABORTED)

@@ -31,6 +31,7 @@
 | `src/synox/app.py` | `build(config, home=, adapter=, vault=, config_path=)`：SDK `build_app` → basics/help → `packs.load_all` → `agent.install` → `schedule.install` → `web.install` |
 | `src/synox/config.py` | `SynoxConfig`＝SDK `BotConfig`＋`mode`（personal｜server）／`llm`／`vault`／`packs`／`policy`；路徑相對 SYNOX 資料夾（`ROOT`＝`default_root()`：SYNOX_HOME → 原始碼版面 → 目前資料夾，`ROOT_SOURCE` 記哪一種，doctor 會印） |
 | `src/synox/policy.py` | `decide`（權限唯一交會點）、`parse_policy`（`policy.roles` 能力上限，第 1 關式檢查）、`group_policy_for`（loader 用）、`ceiling`／`fits`；bot 範圍 `bot_scope`／`using_bot`／`current_bot`／`run_as`；`install`（把 decide 接到 SDK 的 `registry.authorize`） |
+| `src/synox/procs.py` | 子程序與記憶體的一生（[adr/0058](adr/0058-child-process-lifecycle.md)）：`spawn_tree`（Windows Job Object／POSIX 新 session）、`kill_tree`、`release`、帳本 `track`／`untrack`／`tracked`／`snapshot`／`counts`／`kill_all`（`app.on_stop`＋atexit）、`note_restart`／`restart_reasons`（網頁「🔄 重新啟動」的原因） |
 | `src/synox/sandbox.py` | 運行空間（PERM-7）：`Sandbox.wrap(argv, env, cwd, grants)`、`Grants`、後端 none／jobobject／bwrap／systemd／container（每個 pack 自己的，S1）／appcontainer（介面）、`set_factory`／`sandbox_for`、`box_for`／`view_for`／`set_engine_which`／`set_container_factory`、`grants_for`、`data_scope`（推斷集中處）、`trust_of`、`restricted_reason`、`doctor_line`；jobobject 的 launcher（`python -I sandbox.py jobobject …`） |
 | `src/synox/discord/scope.py` | bot 範圍報告：`/bot_status`（`install`）、`report`／`lines`（doctor 也用）、`REASONS`（不會出現的原因，可擴充）、`channel_line`（頻道型的收訊設定） |
 | `src/synox/discord/` 其他 | `bots.py`（BotSpec、設定檢查；頻道型 `guilds`／`role_map`／`trigger`／`rate_per_minute`）、`events.py`（`parse_event` 私訊、`parse_room_event` 頻道）、`rest.py`（`DiscordChannel`）、`gateway.py`（`INTENTS`／`CHANNEL_INTENTS`、`on_ready`）、`__init__.py`（`install`、`DiscordEntry`、`RoomEntry`／`RoomReply`／`RoomThrottle`、`MultiHome`、配對）。見 [discord.md](discord.md) |
@@ -321,7 +322,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     （INJECTED／STOPPED＝不開執行緒）→ 照舊。只有人話主輪、同一個人、只有字才進 `ctx.inbox`；`SteerHook` 在 `before_model`（purpose＝step）
     包進這一輪的 `⟦SYNOX-USER-<nonce>⟧`。停只走 `ctx.cancel`（kernel 的檢查點：`before_model` 之後、`after_model` 之後、每個工具呼叫之前、
     步數用完之前），出口 `cancelled`／`forced`；**正在跑的工具永遠不中途切斷**。強制停殺模型只經 `llm.base.ABORT`（adapter 不認識 agent）：
-    `ClaudeCodeAdapter` 在 ABORT 有值時才走 Popen＋殺整棵樹，沒值＝原本的 `subprocess.run`。`/ai_stop` 是 `ai=False`、`interactive=True`；
+    `ClaudeCodeAdapter` 在 ABORT 有值時才登記「強制停＝殺整棵樹」；正式執行不管有沒有 ABORT 都走 Popen＋整棵樹收（[adr/0058](adr/0058-child-process-lifecycle.md) 修訂）。`/ai_stop` 是 `ai=False`、`interactive=True`；
     按鈕 `agent_stop:<turn_id>` 只帶 turn id，`stop.request` 比對主人。
 29. **AI 不可用時的延後工作**（[adr/0053](adr/0053-deferred-ai-work.md)，`agent/aicall.py`、`deferred.py`）：`agent.deferred`（有 `agent` 區塊而沒寫＝開；
     `AgentLoop(agent=None)`／頻道 AI＝關；只在 `__init__` 讀一次）。**叫 AI 一律經 `aicall.call(app, purpose, fn)`**（一輪的每一步與總結、看圖、常駐助理的聊天與巡邏、探測；
@@ -359,6 +360,12 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     真的解不開才改名 `.corrupt-<時間>`；鎖忙不改名、下次再讀（讀不到的人不寫）；太新不讀不寫；任何錯誤都不往外丟。卡片結果每人各自最多 `wake.KEEP_RESULTS` 份。
     版本 `MEMORY` 鏈（不進 `DATA_FILES`，讀時升級）。
 33. **一輪一張不響的狀態卡＋送出順序**（[adr/0050](adr/0050-turn-delivery-status-card.md)，`agent/turnout.py`、`statuscard.py`）：`agent.status_card`（**預設關**；只有寫了才放進 `agent` 區塊）。開著、通道撐得住（`statuscard.support`：telegram／discord 要 `edit_message_text`＋`delete_message`，web 要 `retract_message`）、**私訊**（`chat_id` 就是這個人）、人話或叫醒的主輪、不是頻道 AI，`_open_turn` 才給 `ctx.card`＋`ctx.outbox`；其他一律 `None`＝**整輪跟以前一字不差**（送的字、順序、響不響、記憶；`tests/test_status_card.py` 逐情境比對）。**一輪裡要送給人的東西一律經 `say`／`_emit`／`_emit_call`／`ApprovalDesk.request(outbox=…)`／`CaptureApi(outbox=…)`**（新的出口照做，不要直接 `api.send_message`），送出匣在 `_close_turn` 裡、狀態卡收掉（`on_turn_end`）之後才 flush；flush 之後才登記的當場送。每一則的字不變，只改順序與響不響（面板、提醒不響；錯誤響；答案或只有核准卡時核准卡響）。只延後 cli／mcp 工具的面板與宣告過的卡（`announce_card` 之後那一則，排成核准卡）；SYNOX 自己的指令與 python 工具的面板照舊當場送（可能之後拿 message id 改）。卡上只放人話（不放工具名、參數、步數、turn id）；開卡在這一輪的執行緒送一次（不響），之後改卡在卡自己的執行緒、`MIN_EDIT_GAP`＝5 秒、照 `retry_after`，**改卡永遠不擋這一輪**；叫停時卡上換字、按鈕換〔⏹ 強制停〕，不另送「⏹ 收到」；Telegram 不響一律 `post("sendMessage", disable_notification)`（vendor 的 `send_message(quiet=)` 不是不響）、配對過的擁有者換成真的聊天 id。
+34. **子程序與記憶體的一生**（[adr/0058](adr/0058-child-process-lifecycle.md)，`synox/procs.py`）：SYNOX 開的**每一個長時間或會開孫程序的子程序**
+    （`claude -p`、MCP stdio、cloudflared）都登記在 `procs` 的帳本（`track`／`untrack`），關 SYNOX 時 `app.on_stop` 與 atexit 各 `kill_all` 一次。
+    新的子程序照做；會開孫程序的一律用 `procs.spawn_tree`（Windows＝KILL_ON_JOB_CLOSE 的 Job Object，SYNOX 當掉也收；POSIX＝新 session）
+    並且**逾時與強制停一律殺整棵樹**（`procs.kill_tree`），不准只殺直接的子程序。`claude -p` 同時最多 `claude_code.MAX_PARALLEL` 個、帶
+    `--no-session-persistence`（舊版不認得＝那次執行拿掉重送一次）。只有重開才放得掉的（移除／升級過的 Python 工具）用 `procs.note_restart`
+    記下，網頁的「🔄 重新啟動」列出原因。刻意脫離的（提醒視窗、重開小幫手、Update.bat）不登記，各自有單一執行的保護。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；
@@ -422,7 +429,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
 | 什麼 | 為什麼 |
 |---|---|
 | `synox.packs.kit.command`（照位置填）而不是 SDK `Forms.leaf` | SDK 的 `parse_fields` 把第一個 `key=` 之前的字全給第一個欄位：`/money 120 午餐` 會變成 amount="120 午餐"。kit 照位置分配，最後一個欄位吃剩下的；仍設 `node.fields` 給 AI schema。缺必填回用法、不開問答；不收 `fresh_code` 欄位（要碼的指令用 SDK Forms） |
-| `llm/claude_code.py` 直接 `subprocess.run`，不經 `JobRunner`（SDK invariant 10） | adapter 不拿 app（invariant 2）。有 argv 陣列、`CREATE_NO_WINDOW`、逾時；沒有 Job Object 收程序樹 |
+| `llm/claude_code.py` 直接開子程序，不經 `JobRunner`（SDK invariant 10） | adapter 不拿 app（invariant 2）。改經 `synox/procs.py`（[adr/0058](adr/0058-child-process-lifecycle.md)）：argv 陣列、不開視窗、逾時；Windows 放進 KILL_ON_JOB_CLOSE 的 Job Object（只讀 vendor 的 `_WinJob`），逾時／強制停殺整棵樹 |
 | 核准卡的節點叫 `agent.ai_approve`（`/ai_approve`），不是 `agent.approve` | 群組 `agent` 是 bare（葉節點直接用自己的名字：`/ai`、`/ai_usage`），`approve` 會變成 `/approve`，跟 AI 無關的名字容易撞名 |
 | 排程（`synox/schedule`） | SDK D6 沒有排程。照前身專案的排程器做法，只做每天 HH:MM 與某一天一次；跑在 runtime 的任務 `system.schedule` 裡（逾時、退避、連續失敗通知；不自動暫停，見 adr/0001） |
 
