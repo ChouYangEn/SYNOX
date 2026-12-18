@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0055，下一份是 **0056**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0061，下一份是 **0062**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -86,5 +86,11 @@
 | [0054](0054-agent-loop-a-pack.md) | 一輪的幾個小改（前身專案 agent loop 的 A 包）：工具呼叫前寫的字不掉、停在核准卡那一輪先說話再出卡、使用者原話裡偽造的分隔符不交給 AI（E21）、未知例外只給固定一句、系統提示多答案的兩條要求、AI 發的卡過期記進 AI 記憶；loop 清理；`agent.keep_text`／`forged_marks`／`plain_errors`／`answer_rules`／`note_expired` | 已實作（分支 `feat/agent-loop-a-pack`） |
 | [0055](0055-context-window-auto.md) | 本地與分享來源一次能讀多長：唯讀偵測（LM Studio 載入的長度、vLLM、llama.cpp、Ollama、LLOP 模型清單）、保守猜值、從錯誤學到上限並縮小再送一次、還不行才講人話（不露參數名）、長度小時工具限 12、Ollama 沒填時 SYNOX 依記憶體選 `num_ctx`；修訂 0007、0015、0046 | 已實作（分支 `feat/context-window`；真機錯誤字樣待實測） |
 | [0056](0056-skill-read-loads-tools.md) | 讀說明書就載入它宣告的工具：`agent.skill_load`（auto＝有每輪工具上限的來源）、pack.json `agent` 的 `tools`／`also`／`not`／`confusable`／`remote` 與主題的 `tools`、清單只加不換（輪界才收）、沒載入的不執行、每次／每輪／整段對話的上限、載入範圍只看宣告；私人工具（`remote: false`）不給遠端來源，`agent.remote_skills` 明列才給；修訂 0014 決定 4 | 已實作（分支 `feat/skill-load-tools`；真模型待實測） |
+| [0057](0057-official-pack-trust-is-core.md) | 官方簽章驗過的工具信任直接用 core：安裝報告不給選（`trust_fixed`），沒明確選就裝成 core；不是官方的照舊預設 third-party | 已實作（分支 `claude/exciting-hawking-d1ik9u`） |
+| [0058](0058-turn-results-room-and-repeat-calls.md) | 這一輪的工具結果有保底的空間（context 預算到不了時不再把剛查到的結果全部省略）、同一個唯讀呼叫這一輪成功過就不再執行也不再送卡（本地來源連續兩步都重複＝下一步不給工具）、追蹤檔多 `context.fit` 一行與 `outcome: repeat`；修訂 0012、0015、0048 | 提案（有程式；本地模型的真機行為待實測） |
+| [0059](0059-ask-user-buttons.md) | AI 問使用者時選項畫成按鈕、最後一定有〔我自己輸入〕（內部工具 `system__ask_user`、出口 `asked`）；按鈕的答案是一則人話（同一條路、同一個人、跟著問題過期、不能核准任何東西）；〔我自己輸入〕送「我正在聽」，只有回覆那一則才接上問題（Telegram force reply、Discord 回覆、網頁接好回覆）；`agent.ask_buttons` | 已實作（真機待測） |
+| [0060](0060-pack-glance-cards.md) | 工具摘要卡（`web.glance`）：釘上去的工具在 🔔 面板「通知」「鬧鐘」後面各一個分頁（最多 4 個，其他與釘選在「⋯」），樣子跟鬧鐘分頁一樣；工具只給資料（`glance: 1`，SYNOX 截斷、textContent）；按鈕＝pack.json 白名單裡的自己的指令，可帶輸入格（text／number／choice／date／time），伺服器用代號找回、重驗（policy.decide、第 4 關、每分鐘上限），DANGER 先確認；釘選每人一份、有版本 | 已實作（真機待測） |
+| [0061](0061-agenda-and-pack-automation.md) | 排程與自動化的總表：`GET /api/agenda`（`{"agenda": 1, "items"}`，提醒、排程指令、AI 重跑、心跳、背景任務、連動、工具的排程，每人只看到自己的、runtime 的只有擁有者）、`POST /api/agenda/<id>/<action>` 轉交本來的 API（同一套權限與解鎖）；pack.json 的 `schedule`（loop 的任務）與 `on`（連動規則），到點以擁有者經 `policy.decide`＋第 4 關、要確認卡的變成「等你處理」；`data/runtime/automation.json`；SDK 0.2.6；修訂 0001、0004 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；畫面暫時的、真機待測） |
+| [0062](0062-one-synox-per-computer.md) | 一台電腦一份 SYNOX：Setup.bat 找到別的資料夾裝好的 SYNOX 就交棒（`update.ps1 -Into`，同一條換檔）、`web-login`／精靈只把登入連結送給這個資料夾的 SYNOX（`/alive` 對 `data/web_alive.json`；埠上是別人就問要不要關掉）、`synox install-here` 清掉舊版留下的檔（`setup/files.txt`）並把捷徑指回這一份 | 已實作（分支 `claude/exciting-hawking-d1ik9u`；沒在真的 Windows 上跑過） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

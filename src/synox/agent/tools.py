@@ -63,6 +63,29 @@ def delegate_spec(offerable=()) -> ToolSpec:
          "required": ["task"], "additionalProperties": False})
 
 
+# 問使用者（docs/adr/0059）：跟 system__cannot_do 同一類的內部工具（不是節點、什麼都不能做、呼叫它＝這一輪結束）。
+# 只有 config 的 agent.ask_buttons 開著、私訊、不是頻道 AI、不是子輪才在工具清單裡（loop._ask_offered）。
+ASK_USER = "system__ask_user"
+ASK_QUESTION_MAX = 300
+ASK_OPTIONS_MAX = 5
+ASK_LABEL_MAX = 40
+
+
+def ask_spec() -> ToolSpec:
+    return ToolSpec(
+        ASK_USER,
+        "要使用者在幾個做法裡選一個、或要他回答一個短問題時呼叫：寫一句問題和 2～5 個選項（每個是使用者會說的一句短話），"
+        "系統把選項畫成按鈕，最後一定多一顆「我自己輸入」。呼叫之後這一輪就結束；使用者的回答會在下一輪交給你。"
+        "不要再把選項寫成一大段文字；不要用它要驗證碼、密碼或金鑰；危險的動作不用問，直接呼叫那個工具（系統會出確認卡）。",
+        {"type": "object",
+         "properties": {
+             "question": {"type": "string", "maxLength": ASK_QUESTION_MAX, "description": "問題（一兩句）"},
+             "options": {"type": "array", "maxItems": ASK_OPTIONS_MAX,
+                         "items": {"type": "string", "maxLength": ASK_LABEL_MAX},
+                         "description": "選項，每個一句短話（例如「先刪錯的再重記」）；沒有固定選項可以不給"}},
+         "required": ["question"], "additionalProperties": False})
+
+
 def tool_name(node: Node) -> str:
     return node.path.replace(".", SEP)
 

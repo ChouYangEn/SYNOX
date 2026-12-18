@@ -132,3 +132,18 @@
     .ctl-note-acts { justify-content: flex-start; }
     .ctl-switch input { width: 52px; height: 44px; }
   }
+
+  /* ── 排程與自動化（agenda.js；ADR 0061）：之後會重新設計，先用主控的元件 ──────── */
+  .ctl-agenda { margin-bottom: 16px; }
+  .agd-next { font-weight: 600; margin: 0 0 6px; }
+  .agd-next:empty { display: none; }
+  .agd-group h3 { font-size: 14px; color: var(--muted); margin: 14px 0 6px; }
+  .agd-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .agd-item { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+              padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .agd-main { min-width: 0; flex: 1 1 260px; }
+  .agd-title { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .agd-title b { overflow-wrap: anywhere; }
+  .agd-detail { margin-top: 2px; }
+  .agd-acts { flex: none; gap: 6px; }
+  .agd-empty { padding: 10px 0; }

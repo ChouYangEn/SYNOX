@@ -258,6 +258,19 @@ class RuntimeLoop:
         self._wake.set()
         return task
 
+    def unregister(self, task_id: str) -> bool:
+        """拿掉一個任務（pack 的排程：工具被停用、移除、改了 pack.json 之後重新載入；docs/adr/0061）。
+        正在跑的那一次照樣跑完（結果丟掉：generation 對不上）。沒有這個任務＝False。"""
+        with self._lock:
+            task = self.tasks.pop(task_id, None)
+        if task is None:
+            return False
+        with task.lock:
+            task.generation += 1
+            task.next_due = None
+        self._wake.set()
+        return True
+
     def poke(self, task_id: str) -> bool:
         """有東西變了，這個任務現在就該再看一次（例如新增／延後了一個提醒）：next_due 拉到現在、叫醒排程執行緒。
         正在跑、沒有這個任務、沒有排程（沒有 fn／間隔）＝什麼都不做，回 False。"""

@@ -33,6 +33,9 @@ EXTRAS_KEY = "synox_tracer"
 STAGE_FIELDS = {
     "turn.start": ("chat", "key", "kind", "depth", "model", "native", "tools", "tools_all", "history", "images",
                    "files", "quote", "chars", "limits"),
+    # context 預算開著時，每次叫模型之前一行（docs/adr/0058）：只有數字（估的 tokens、裁了幾則），沒有任何內容
+    "context.fit": ("step", "purpose", "limit", "source", "reply", "tools", "budget", "fixed", "room", "before", "after",
+                    "dropped_turns", "omitted_results", "cut_chars", "soul_dropped", "over"),
     "model.call": ("step", "retry", "purpose", "messages"),
     "model.reply": ("step", "ms", "calls", "chars", "finish", "usage", "warnings"),
     "tool.call": ("step", "tool", "args", "recovered"),

@@ -9,9 +9,11 @@ Runtime：常駐的排程迴圈、心跳、常駐助理（母 session）、soul.
     rt.activator   Activator：連動規則（任務狀態一變就做下一件事；防無限連動，docs/adr/0004）
     rt.keep_awake  KeepAwake：system.keep_awake（電腦不睡著、螢幕可以熄；docs/adr/0006）
     rt.ledger      SoulLedger：助理筆記的來歷、等你確認的提議、整理與遺忘（docs/adr/0005；任務 system.soul_tidy）
+    rt.automations Automations：pack.json 宣告的 schedule／on（docs/adr/0061；排上 loop 的任務、activator 的規則）
 
 pack 回報狀態：`runtime.report(app, pack_name, state, message, tag=)`（loader 收 cli 信封的 status、Pack.report_status 都走這裡）。
 登記連動規則：`runtime.add_rule(app, rule)`（Pack.on_event 走這裡）；runtime 還沒裝上（pack 比 runtime 早載入）就先排著，install 時再登記。
+pack 宣告的排程與自動化：`runtime.sync_automations(app)`（loader.load_all 結束時叫；install 時自己排一次）。
 這個檔不要在模組層 import 會 import config 的東西（config.py import runtime.settings）。
 """
 
@@ -32,8 +34,9 @@ PEER_MAX = 50
 class Runtime:
 
     def __init__(self, loop, heartbeat, mother, soul, config_path: str = "", activator=None, ledger=None,
-                 keep_awake=None):
+                 keep_awake=None, automations=None):
         self.loop = loop
+        self.automations = automations
         self.heartbeat = heartbeat
         self.mother = mother
         self.soul = soul
@@ -58,6 +61,8 @@ class Runtime:
             self.heartbeat._now = now
         if spawn is not None:
             self.loop._spawn = spawn
+        if clock is not None and self.automations is not None:
+            self.automations.resync()            # pack 排程的下一次照新時鐘重算（本機時間的時段）
         return self
 
     def status(self) -> dict:
@@ -117,9 +122,12 @@ def install(app, config, vault=None, *, config_path: str = "") -> Runtime:
     SoulTidy(app, ledger, quiet=heartbeat._in_quiet).register(loop)
     ka_state = os.path.join(os.path.dirname(os.path.abspath(config_path)), "keepawake_state.json") if config_path else ""
     keep_awake = KeepAwake(loop, settings=conf.get("keep_awake") or rs.defaults()["keep_awake"], state_path=ka_state)
+    from synox.runtime.automation import Automations
+    automations = Automations(app, loop, activator)
     rt = Runtime(loop, heartbeat, mother, soul, config_path=config_path, activator=activator, ledger=ledger,
-                 keep_awake=keep_awake)
+                 keep_awake=keep_awake, automations=automations)
     app.extras[RUNTIME_KEY] = rt
+    sync_automations(app)
     app.on_start.append(lambda _app: keep_awake.register())     # 跑起來才請求（測試、doctor 只 build 不啟動，不會動到電腦的睡眠）
     app.on_start.append(lambda _app: loop.start())
     app.on_stop.append(lambda _app: loop.stop())
@@ -157,6 +165,20 @@ def add_rule(app, rule):
     return rt.activator.add(rule, strict=False)
 
 
+def sync_automations(app) -> bool:
+    """pack.json 的 schedule／on 照目前載入的工具重排（docs/adr/0061）。沒有 runtime＝False（install 時會自己排）。
+    出錯只記 log：排程排不上不能讓工具載入失敗。"""
+    rt = of(app)
+    if rt is None or getattr(rt, "automations", None) is None:
+        return False
+    try:
+        rt.automations.sync()
+    except Exception:
+        logging.exception("[RUNTIME] pack schedules not synced")
+        return False
+    return True
+
+
 def ingest_envelope(app, pack_name: str, envelope, *, title: str = "") -> bool:
     """cli 工具的 JSON 信封有 "status": {"state", "message", "tag"?} → report。沒有或格式不對＝什麼都不做。"""
     status = envelope.get("status") if isinstance(envelope, dict) else None
@@ -185,4 +207,5 @@ def peer_env(app) -> dict:
     return {PEER_ENV: json.dumps(items, ensure_ascii=True, separators=(",", ":"))}
 
 
-__all__ = ["PEER_ENV", "Runtime", "add_rule", "ingest_envelope", "install", "of", "peer_env", "peer_status", "report"]
+__all__ = ["PEER_ENV", "Runtime", "add_rule", "ingest_envelope", "install", "of", "peer_env", "peer_status", "report",
+           "sync_automations"]
