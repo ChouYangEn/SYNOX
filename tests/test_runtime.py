@@ -191,6 +191,50 @@ def test_loop_restores_saved_state(tmp_path):
     assert t.state == "ok" and t.last_run_at == clock() and t.last_message is None
 
 
+def test_state_file_is_not_rewritten_when_only_run_time_changed(tmp_path, monkeypatch):
+    """常駐時每幾秒就有任務跑完：state、失敗數沒變只差「上次跑的時間」＝最多每 SAVE_GAP 秒寫一次；變了馬上寫；stop 一定寫。"""
+    from synox.runtime import loop as loop_mod
+    path = tmp_path / "s.json"
+    clock = Clock()
+    loop = RuntimeLoop(FakeApp(), clock=clock, spawn=sync, state_path=str(path))
+    result = {"fail": False}
+
+    def fn(ctx):
+        if result["fail"]:
+            raise RuntimeError("boom")
+        return "ok"
+    loop.register("system.fast", "快", fn=fn, interval=5, first_delay=0)
+    writes = []
+    real = loop_mod.jsonstore.save_json
+    monkeypatch.setattr(loop_mod.jsonstore, "save_json", lambda p, data: (writes.append(data), real(p, data))[-1])
+    loop.tick()                                            # 第一次：一定寫
+    assert len(writes) == 1
+    for _ in range(10):                                    # 狀態都一樣：不重寫
+        clock.advance(seconds=5)
+        loop.tick()
+    assert len(writes) == 1
+    clock.advance(seconds=loop_mod.SAVE_GAP)               # 隔夠久：寫一次，帶最新的時間
+    loop.tick()
+    assert len(writes) == 2 and writes[-1]["tasks"]["system.fast"]["last_run_at"] == clock()
+    result["fail"] = True                                  # 狀態變了：馬上寫
+    clock.advance(seconds=5)
+    loop.tick()
+    assert len(writes) == 3 and writes[-1]["tasks"]["system.fast"]["state"] == "failed"
+    loop.save(heartbeat={"x": 1})                          # 呼叫端給的東西：一定寫
+    assert len(writes) == 4
+    result["fail"] = False
+    clock.advance(seconds=600)
+    loop.tick()
+    clock.advance(seconds=5)
+    loop.tick()
+    n = len(writes)
+    loop.stop()                                            # 收尾：一定寫，最後的時間不會丟
+    assert len(writes) == n + 1
+    again = RuntimeLoop(FakeApp(), clock=clock, spawn=sync, state_path=str(path))
+    t = again.register("system.fast", "快", fn=fn, interval=5)
+    assert t.last_run_at == clock() and t.state == "ok" and again.saved("heartbeat") == {"x": 1}
+
+
 def test_report_rejects_bad_state_and_masks_tokens(tmp_path):
     loop = RuntimeLoop(FakeApp(), clock=Clock(), spawn=sync, state_path=str(tmp_path / "s.json"))
     assert loop.report("pack.x", "exploded", "?") is None

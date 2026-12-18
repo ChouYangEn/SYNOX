@@ -52,6 +52,7 @@ DEFAULT_TIMEOUT = 120.0
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 STATE_FILE = os.path.join("runtime", "state.json")
+SAVE_GAP = 300.0                # 只有「上次跑的時間」變了（state、失敗數都沒變）：最多每幾秒才真的寫一次 state.json
 
 
 class Cause(NamedTuple):
@@ -189,6 +190,7 @@ class RuntimeLoop:
         data_dir = getattr(getattr(app, "config", None), "data_dir", "") or ""
         self.state_path = state_path if state_path is not None else (os.path.join(data_dir, STATE_FILE) if data_dir else "")
         self._saved = self._load_saved()
+        self._written: Optional[tuple] = None    # 上一次真的寫進檔的「狀態指紋」（state、失敗數）與時間
         self.started = False
         self.listeners: List[Callable[[dict], None]] = []    # 狀態變了叫（activator.observe）
 
@@ -207,18 +209,26 @@ class RuntimeLoop:
     def saved(self, key: str, default=None):
         return self._saved.get(key, default)
 
-    def save(self, **extra) -> None:
-        """寫 data/runtime/state.json：每個任務的 state、時間、連續失敗數＋呼叫端給的（心跳的上一次）。"""
+    def save(self, *, force: bool = False, **extra) -> None:
+        """寫 data/runtime/state.json：每個任務的 state、時間、連續失敗數＋呼叫端給的（心跳的上一次）。
+        常駐時每幾秒就有任務跑完：只有「上次跑的時間」變了（每個任務的 state、失敗數都跟上次寫的一樣、
+        呼叫端也沒給東西）就最多每 SAVE_GAP 秒寫一次，不用一直重寫檔案；force＝一定寫（stop 時）。"""
         if not self.state_path:
             return
         with self._lock:
             self._saved.update(extra)
             self._saved["tasks"] = {t.id: {"state": t.state, "last_run_at": t.last_run_at, "failures": t.failures}
                                     for t in self.tasks.values()}
+            sig = tuple(sorted((k, v["state"], v["failures"]) for k, v in self._saved["tasks"].items()))
+            now = self._clock()
+            if (not force and not extra and self._written is not None and self._written[0] == sig
+                    and 0 <= now - self._written[1] < SAVE_GAP):
+                return
             data = dict(self._saved)
         try:
             os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
             jsonstore.save_json(self.state_path, data)
+            self._written = (sig, now)               # 寫成功才記：寫不進去的下一次照樣再試
         except Exception:
             logging.exception("[RUNTIME] cannot write %s", self.state_path)
 
@@ -372,6 +382,7 @@ class RuntimeLoop:
         self._stop.set()
         self._wake.set()
         self.started = False
+        self.save(force=True)                    # 省下來沒寫的「上次跑的時間」收尾時寫進去
 
     def _run(self) -> None:
         while not self._stop.is_set():
