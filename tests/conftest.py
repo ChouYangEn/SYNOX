@@ -72,6 +72,20 @@ def _test_pack_dirs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clean_process_book():
+    """synox/procs.py 的帳本與「要重開才放得掉」是整個程序共用的：每個測試從空的開始、結束時清掉（docs/adr/0058）。"""
+    from synox import procs
+    from synox.packs import admin
+    procs.clear_restart()
+    admin._LEFT_IN_MEMORY.clear()
+    yield
+    procs.clear_restart()
+    admin._LEFT_IN_MEMORY.clear()
+    with procs._LOCK:
+        procs._LIVE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_pip(monkeypatch):
     """`synox run` 開頭的套件補裝（update/deps.py，ADR 0047）在測試裡只看不裝：在開發機的主 checkout 跑測試時，
     Python 剛好就是 repo 的 .venv，不關掉就會真的叫 pip。要測補裝的測試自己傳 environ／run。"""
