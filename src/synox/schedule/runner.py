@@ -10,6 +10,9 @@
 - command（/schedule_add）：以排程擁有者的身分造一則 Inbound 交給 dispatcher，via=ROUTINE——
   走的是跟打字一模一樣的指令路由與 authorize()（SDK invariant 1；建立時已經用 via=SCHEDULE 驗過）。
   一天只跑一次（last_run＝今天就跳過）；一次性的跑完就刪掉。這一輪不換資料格式。
+  晚了 LATE_MAX_MIN 分鐘以內照跑（補跑）；**晚更多（電腦睡著、SYNOX 沒開）不自動跑，但明說一次**（docs/adr/0059 §3）：
+  「排程 08:00 /x 沒有跑到…要現在做就傳 /x」，然後記成今天處理過（每天的）／從清單拿掉（一次性的）。
+  以前是什麼都不說：每天的那次靜靜跳過，過了日期的一次性排程永遠留在清單裡、永遠不跑。
 - 提醒引擎連續失敗 ENGINE_ALERT_AFTER 次：直接通知「提醒引擎停了」（恢復時再說一聲）。
 - 只在 App.run()（Start.bat）時啟動；終端機模式不跑排程（不然提醒會插在你打字的中間）。
 """
@@ -35,6 +38,8 @@ MAX_BACKOFF = 60.0              # runtime 任務的失敗退避上限（秒）�
 T_ENGINE_DOWN = ("⚠️ 提醒引擎停了：連續 {n} 次檢查都失敗，到點的提醒可能不會響。"
                  "SYNOX 每分鐘會再試一次；一直這樣的話，到網頁主控面板看「提醒與排程」的日誌，或重開 SYNOX。")
 T_ENGINE_BACK = "✅ 提醒引擎恢復了：剛剛沒響到的，會照補送的規則補上。"
+T_MISSED = ("⏰ 排程「{when} {command}」沒有跑到：那時候 SYNOX 沒在跑或電腦睡著了"
+            "（晚超過 {late} 分鐘就不自動補跑，免得在不對的時間做）。\n要現在做的話，直接傳：{command}")
 
 
 class EngineDown(RuntimeError):
@@ -182,6 +187,25 @@ class ScheduleRunner:
                     out.append((store, it))
         return out
 
+    def missed_pairs(self, now: Optional[datetime] = None) -> List[Tuple[ScheduleStore, dict]]:
+        """錯過、而且晚太久不自動補跑的排程指令：今天那一次晚了超過 LATE_MAX_MIN 分鐘（還沒處理過）、
+        或一次性的日期已經過了。建立之後才到的那一次才算（建立前就過了的不算錯過）。"""
+        now = now or self._clock()
+        today = now.strftime("%Y-%m-%d")
+        out = []
+        for store in self.store.all_stores():
+            for it in store.items("command"):
+                date = it.get("date") or ""
+                if date and date < today:
+                    slot = self._slot(it, now)
+                    if slot is not None and float(it.get("created") or 0) <= slot.timestamp():
+                        out.append((store, it))
+                    continue
+                late = self._late_min(it, now)
+                if late is not None and late > LATE_MAX_MIN:
+                    out.append((store, it))
+        return out
+
     def due(self, now: Optional[datetime] = None) -> List[dict]:
         return [it for _store, it in self.due_pairs(now)]
 
@@ -203,6 +227,12 @@ class ScheduleRunner:
             else:
                 store.mark_run(item["id"], today)
             fired.append(item)
+        for store, item in self.missed_pairs(now):
+            self._missed(item, store.tg_id, now)
+            if item.get("date"):
+                store.remove_id(item["id"])
+            else:
+                store.mark_run(item["id"], today)
         if self.engine.failed_stores:
             raise EngineDown(f"提醒引擎有 {self.engine.failed_stores} 份清單讀不了")
         return fired
@@ -244,6 +274,15 @@ class ScheduleRunner:
 
     def _owner_of(self, item: dict, store_owner: Optional[int]) -> int:
         return int(store_owner if store_owner is not None else (item.get("owner") or self.app.owner_id))
+
+    def _missed(self, item: dict, store_owner: Optional[int], now: datetime) -> None:
+        owner = self._owner_of(item, store_owner)
+        when = (f"{item.get('date')} " if item.get("date") else "") + str(item.get("time") or "")
+        logging.info("[SCHEDULE] command %s missed (too late to catch up) → %s", item.get("id"), owner)
+        try:
+            self.app.notify(owner, T_MISSED.format(when=when, command=item.get("command", ""), late=LATE_MAX_MIN))
+        except Exception:
+            logging.exception("[SCHEDULE] cannot tell %s about a missed command", owner)
 
     def _fire(self, item: dict, store_owner: Optional[int] = None) -> None:
         # 伺服器版：每人一份的檔案是誰的就以誰的身分跑（不信檔案裡寫的 owner）
