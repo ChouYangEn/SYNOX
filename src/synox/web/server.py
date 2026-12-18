@@ -119,6 +119,7 @@ def web_origin(session: Session) -> "guard_origin.Origin":
 
 HOST = "127.0.0.1"                    # 只綁這個；要對外由營運者自己架反向代理＋TLS（docs/security.md）。
 #                                       唯一的例外是 SYNOX 自己的容器（bind_host，docs/docker.md「為什麼容器裡綁 0.0.0.0 是安全的」）
+SERVE_POLL_S = 2.0                    # 收請求的執行緒多久看一次「要不要關」（標準函式庫預設 0.5 秒；關網頁本來就在背景收，常駐時少醒幾次）
 CONTAINER_ENV = "SYNOX_IN_CONTAINER"  # 映像檔（Dockerfile）設成 1
 BIND_ENV = "SYNOX_WEB_BIND"           # 容器裡才收：0.0.0.0（讓宿主經 compose 發佈到宿主 127.0.0.1 的埠連進來）
 CONTAINER_BIND_HOSTS = (HOST, "0.0.0.0")
@@ -405,7 +406,8 @@ class WebUI:
         self.port = server.server_address[1]
         self._server = server
         self.error = ""
-        self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="WebUI")
+        self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": SERVE_POLL_S},
+                                        daemon=True, name="WebUI")
         self._thread.start()
         if host != HOST:
             logging.info("[WEB] 容器模式：綁容器裡的 %s:%s；宿主那一邊只該發佈到 127.0.0.1（docs/docker.md）",
