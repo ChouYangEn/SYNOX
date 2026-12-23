@@ -2743,7 +2743,9 @@ class WebUI:
 
     def _reload(self):
         from synox.packs.admin import reload
+        from synox.packs import link_web
         self._stop_apps("reload")                  # 工具服務：重新載入、移除、升級之前全部關（ADR 0024）
+        link_web.sync_linked_dirs(self)            # 終端機剛連好的本機服務（config.json 有、記憶體還沒有）也讀得到
         return reload(self.app, self.config, self.vault, self.pack_dirs)
 
     def pack_reload(self, user) -> Resp:

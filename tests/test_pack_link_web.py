@@ -464,3 +464,26 @@ def test_unknown_action_and_wrong_method(env):
     assert c.post("/api/packs/link", {})[0] == 405
     status, _h, _b = c.raw("GET", "/api/packs/link/stage")
     assert status in (404, 405)
+
+
+def test_reload_all_picks_up_a_service_linked_in_the_terminal(env):
+    """終端機 `python -m synox link` 連好（config.json 有了）、SYNOX 開著：網頁「全部重新讀一次」就載入，不用重開。"""
+    bot, ui, c, root = env
+    link.confirm_link(folder_of(root), ui.config.data_dir, ui.config_path, approved_by=OWNER_ID, via="console",
+                      publisher=PUBLISHER, root=root, unlock=link.Unlock(readable=True))
+    assert bot.app.registry.node("ledger.month") is None
+    status, d = c.post("/api/packs/reload")
+    assert status == 200 and any(p["name"] == "ledger" and p["status"] == "loaded" for p in d["packs"])
+    assert bot.app.registry.node("ledger.month") is not None
+
+
+def test_reload_all_does_not_add_folders_that_are_not_linked(env, tmp_path_factory):
+    _bot, ui, c, _root = env
+    other = str(tmp_path_factory.mktemp("other"))
+    write_service(other, manifest(name="other", title="別的（假）"), where=("skills", "other"))
+    cfg = json.loads(open(ui.config_path, encoding="utf-8").read())
+    cfg["packs"]["dirs"] = [os.path.join(other, "skills", "other")]           # 手寫進 config.json、沒有核准
+    open(ui.config_path, "w", encoding="utf-8").write(json.dumps(cfg))
+    before = tuple(ui.pack_dirs)
+    assert c.post("/api/packs/reload")[0] == 200
+    assert tuple(ui.pack_dirs) == before

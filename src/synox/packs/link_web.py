@@ -215,6 +215,30 @@ def _sync_dirs(ui, folder: str, add: bool) -> None:
         packs["dirs"] = listed
 
 
+def sync_linked_dirs(ui) -> None:
+    """重新載入之前（WebUI._reload 叫）：在終端機 `python -m synox link` 連好、config.json 的 packs.dirs 已經有、
+    但這個程序的記憶體還沒有的宣告資料夾，補進記憶體——「全部重新讀一次」才載入得到，不用重開。
+    只補「鎖裡有連接的那一筆、而且 config.json 列著」的；別的資料夾一個都不加、不刪。讀不了 config.json＝不動。"""
+    path = getattr(ui, "config_path", "") or ""
+    if not path or not os.path.isfile(path):
+        return
+    try:
+        raw = pack_link._read_config(path)
+        listed = {pack_link._dir_key(path, d) for d in ((raw.get("packs") or {}).get("dirs") or []) if isinstance(d, str)}
+        records = (pack_link.pack_lock.load(ui.config.data_dir).get("packs") or {}).values()
+    except Exception:
+        logging.exception("[LINK] reading packs.dirs for reload failed")
+        return
+    have = {pack_link._key(d) for d in ui.pack_dirs}
+    for record in records:
+        if not pack_link.pack_lock.is_linked(record):
+            continue
+        source = (record.get("link") or {}).get("source") or ""
+        if source and pack_link._key(source) in listed and pack_link._key(source) not in have:
+            _sync_dirs(ui, source, add=True)
+            have.add(pack_link._key(source))
+
+
 def _reload(ui, name: str = "") -> dict:
     """跟「全部重新讀一次」同一個 reload；回這個服務現在的狀態。失敗不讓動作失敗（鎖已經寫好了），回 reload_error。"""
     try:
@@ -386,13 +410,11 @@ def reapprove(ui, user, session, data: dict):
         return _err(400, TEXT["bad_name"])
     config = ui.config
     record = pack_link.pack_lock.entry(config.data_dir, name) or {}
-    source = (record.get("link") or {}).get("source") or ""
+    source = (record.get("link") or {}).get("source") or ""          # 只用來排除自己（名字、群組相撞的檢查）
     pack_link.reapprove(name, config.data_dir, approved_by=user.tg_id, via=VIA, publisher=_text_field(data, "publisher"),
                         unlock=unlock_of(ui, user), accept_warnings=_accepted(data),
                         synox_root=getattr(config, "root", "") or "",
                         taken=pack_link.taken_names(ui.pack_dirs, exclude=source))
-    if source:
-        _sync_dirs(ui, source, add=True)       # 已經在就不重複；在 packs.dirs 外面的（手改過設定）補回記憶體
     return _json(200, {"ok": True, "name": name, "writer": False, **_reload(ui, name)})
 
 
