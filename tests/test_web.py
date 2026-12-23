@@ -584,7 +584,8 @@ def test_settings_page_is_split_into_tabs():
         for card in re.findall(r'<div id="(set-[a-z]+)" class="card', body):
             where[card] = tab
     assert where == {"set-llm": "ai", "set-usage": "ai", "set-channels": "channels", "set-install": "packs",
-                     "set-packs": "packs", "set-library": "packs", "set-skills": "packs", "set-sandbox": "packs",
+                     "set-links": "packs", "set-packs": "packs", "set-library": "packs", "set-skills": "packs",
+                     "set-sandbox": "packs",
                      "set-accounts": "accounts", "set-security": "security", "set-awake": "system",
                      "set-update": "system", "set-data": "system", "set-backup": "system", "set-help": "help",
                      "set-look": "appearance", "set-wardrobe": "appearance", "set-bg": "appearance",

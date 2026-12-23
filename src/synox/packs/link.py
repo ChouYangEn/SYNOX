@@ -60,13 +60,15 @@ WRITER_TEXT = {True: "開（可以寫）", False: "關（只能讀）"}
 
 TEXT = {
     "not_here": "這件事只能在這台電腦上做（終端機的 python -m synox link／links，或這台電腦上的網頁）。",
-    "writer_off": "🔒 這個連接的服務現在只能讀：寫入權還沒開給 SYNOX。要開，在這台電腦上跑 "
-                  "python -m synox links writer {name} on。",
+    "writer_off": "🔒 這個連接的服務現在只能讀：寫入權還沒開給 SYNOX。要開，在這台電腦上打開 SYNOX 網頁"
+                  "「設定 → 功能與安裝 → 🔗 接本機服務」按「打開寫入權」，或跑 python -m synox links writer {name} on。",
     "danger_schedule": "🔒 這是連接的服務的危險指令，不能排程或自動跑（pack.json 的 callers 沒有明寫 schedule）。",
     "changed": "⚠️ {title} 是連接的本機服務，它的宣告或要跑的程式跟核准時不一樣了，為了安全這次不執行；已經通知擁有者。"
-               "要在這台電腦上跑 python -m synox links reapprove {name} 重新核准。",
+               "要在這台電腦上重新核准（SYNOX 網頁「設定 → 功能與安裝 → 🔗 接本機服務」，"
+               "或 python -m synox links reapprove {name}）。",
     "notice": "🔗「{title}」（{name}）連接的本機服務改過了，先不載入：\n{listing}\n"
-              "看改了什麼：在這台電腦上跑 python -m synox links show {name}；確認沒問題再跑 python -m synox links reapprove {name}。",
+              "看改了什麼、重新核准：在這台電腦上打開 SYNOX 網頁「設定 → 功能與安裝 → 🔗 接本機服務」，"
+              "或跑 python -m synox links show {name}、python -m synox links reapprove {name}。",
     "elevated": "SYNOX 現在以系統管理員身分（或系統服務）在跑：連接的本機服務沒掃、沒鎖，會繼承整台電腦的權限，"
                 "所以不載入。用一般權限重新開 SYNOX 就會載入。",
     "unreadable": "讀不到手機驗證器的設定（保管箱打不開或資料讀不出來）：為了安全先不做。",
@@ -835,7 +837,8 @@ def set_writer(data_dir: str, name: str, on: bool, *, by=0, via: str, unlock: Op
                 raise LinkError("宣告讀不了：先處理好、重新核准，才能開寫入權")
             state, _changes = pack_lock.verify(data_dir, name, folder)
             if state != pack_lock.LOCKED or binding_changes(record, m):
-                raise LinkError(f"{name} 改過了（changed）：先重新核准（python -m synox links reapprove {name}）才能開寫入權")
+                raise LinkError(f"{name} 改過了（changed）：先重新核准（網頁的「重新核准」或 python -m synox links reapprove {name}）"
+                                "才能開寫入權")
             refused = unlock_problem(unlock, has_danger=bool(danger_commands(m)), writer=True)
             if refused:
                 raise LinkError(refused)

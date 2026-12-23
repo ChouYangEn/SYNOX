@@ -369,6 +369,30 @@ def test_summary_has_the_install_report_shape_plus_link(env):
     assert found["report"] == link.format_link(found["summary"]) + admin.format_summary(found["summary"]).splitlines()
 
 
+def test_link_panel_js_uses_text_content_only():
+    with open(os.path.join(ROOT, "src", "synox", "web", "static", "links.js"), encoding="utf-8") as f:
+        js = f.read()
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js and "outerHTML" not in js
+    assert "textContent" in js
+    for path in ("/api/packs/link", "/api/packs/link/stage", "/api/packs/link/confirm", "/api/packs/link/reapprove",
+                 "/api/packs/link/unlink", "/api/packs/link/writer"):
+        assert '"' + path + '"' in js, path
+    with open(os.path.join(ROOT, "src", "synox", "web", "static", "app.html"), encoding="utf-8") as f:
+        html = f.read()
+    assert 'id="set-links"' in html and "/*{{INCLUDE:links.js}}*/" in html
+
+
+def test_link_panel_js_with_node():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("這台沒有 node：tests/js/test_links.js 沒跑")
+    proc = subprocess.run([node, os.path.join(ROOT, "tests", "js", "test_links.js")], cwd=ROOT,
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 # ── 22 安全紀錄 ──────────────────────────────────────────────────────
 
 def test_every_action_leaves_a_security_log_line(env):
