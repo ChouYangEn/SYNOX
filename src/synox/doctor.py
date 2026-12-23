@@ -635,6 +635,11 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
                 lines.append(f"  ❌ {m.name} {m.version}：檔案跟核准時不一樣，不會載入（{'、'.join(changes[:6])}）  {rel}")
                 problems += 1
                 continue
+            if lock_state == pack_lock.CHANGED:          # 連接的本機服務（ADR 0039 §3）：細節在下面「連接的本機服務」
+                lines.append(f"  ⚠️ {m.name} {m.version}：連接的本機服務改過了，不會載入（{'、'.join(changes[:6])}）。"
+                             f"在這台電腦上跑 python -m synox links reapprove {m.name}  {rel}")
+                problems += 1
+                continue
             locked += lock_state == pack_lock.LOCKED
             if lock_state == pack_lock.UNLOCKED and not loader.is_bundled(m):    # ADR 0028 §4：沒有經過安裝頁＝不載入
                 if loader.in_user_dir(folder, dirs):
@@ -705,6 +710,10 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• packs：{len(lines)} 個（packs.lock 鎖定 {locked} 個；python -m synox packs status 看細節）")
     for line in lines:
         out(line)
+    from synox.packs import link as pack_link         # 連接的本機服務（ADR 0039、0067）：狀態、寫入權、提權不載入
+    for line in pack_link.doctor_lines(lock_dir, config):
+        out(line)
+        problems += line.lstrip().startswith(("⛔", "⚠️", "❌", "❓"))
     agent_text, bad = agent_lines(config, loadable)      # 相依缺漏、第三方的 agent.always、每個工具每輪佔用（ADR 0030）
     for line in agent_text:
         out(line)

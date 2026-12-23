@@ -15,6 +15,8 @@ python -m synox <指令>
   packs     packs status（每個 pack 的鎖定狀態）｜packs lock --approve <name>（工程師：重跑 1、2 關、寫 packs.lock）
             ｜packs rollback <name>（_removed 裡最近一份舊版搬回、鎖改回）
             ｜packs env rebuild <name>（重建 runtime.python／node = auto 的環境，data/envs/<name>/）
+  link      link <資料夾> [--yes] [--trust-publisher NAME]：連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關。
+            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off]
   filetype  filetype register｜unregister｜status：.synoxpack 的檔案關聯（圖示、點兩下＝Install-Pack.bat；HKCU，
             Setup.bat／Uninstall.bat 叫；印出動了哪些機碼）
   connect   connect <pack> [--user ID] [--clear]：把 pack 要的帳號存進保管箱（密碼用 getpass，不經聊天）
@@ -1046,7 +1048,8 @@ def cmd_packs(args, *, jobs=None) -> int:
         return 0
     if args.packs_cmd == "runtime":
         return cmd_packs_runtime(args, found, data_dir, config)
-    marks = {pack_lock.LOCKED: "🔒 鎖定", pack_lock.UNLOCKED: "⛔ 沒有經過安裝頁", pack_lock.TAMPERED: "⚠️ 被改過"}
+    marks = {pack_lock.LOCKED: "🔒 鎖定", pack_lock.UNLOCKED: "⛔ 沒有經過安裝頁", pack_lock.TAMPERED: "⚠️ 被改過",
+             pack_lock.CHANGED: "🔗 連接的服務改過了（python -m synox links show <名字>）"}
     from synox.packs import loader as pack_loader
     from synox.packs.manifest import synox_problem
     status_dirs = args.dirs or default_dirs
@@ -1373,6 +1376,21 @@ ACCEPT_WARNING_HELP = ("pack.json 標了警告（warnings，ADR 0041）：看過
                        "（可以重複：--accept-warning a --accept-warning b）")
 
 
+def _link_command(fn):
+    """link／unlink／links：讀設定（不要 token），交給 packs/link_cli.py（這台電腦的終端機＝via console）。"""
+    def run(args, *, console=None) -> int:
+        from synox.packs import link_cli
+        path = args.config or CONFIG_PATH
+        config = _config_quiet(path)
+        return getattr(link_cli, fn)(args, config, path, console or link_cli.Console(config))
+    return run
+
+
+cmd_link = _link_command("cmd_link")
+cmd_unlink = _link_command("cmd_unlink")
+cmd_links = _link_command("cmd_links")
+
+
 def main(argv=None) -> int:
     _utf8_console()
     parser = argparse.ArgumentParser(prog="python -m synox", description="SYNOX：住在你自己電腦裡的 AI 助理")
@@ -1472,6 +1490,22 @@ def main(argv=None) -> int:
     e = esub.add_parser("rebuild", help="重建 data/envs/<name>/（要網路，最多 10 分鐘）")
     e.add_argument("name", help="pack 的名字")
 
+    p = sub.add_parser("link", help="連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關）")
+    p.add_argument("folder", help="服務的資料夾（或它的宣告資料夾）")
+    p.add_argument("--yes", action="store_true", help="看完報告直接在終端機確認")
+    p.add_argument("--trust", choices=["core", "third-party"], default=None, help="信任（預設 third-party）")
+    p.add_argument("--trust-publisher", default=None, metavar="NAME",
+                   help="一字不差輸入 pack.json 的 publisher（連接的服務每次都要；沒給就問）")
+    p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
+    p = sub.add_parser("unlink", help="取消連接一個本機服務（不碰服務的任何檔）")
+    p.add_argument("name", help="名字（python -m synox links 看得到）")
+    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off")
+    p.add_argument("links_cmd", nargs="?", default="status", choices=["status", "show", "reapprove", "writer"])
+    p.add_argument("name", nargs="?", default=None)
+    p.add_argument("state", nargs="?", default=None, choices=["on", "off"])
+    p.add_argument("--trust-publisher", default=None, metavar="NAME", help="reapprove：一字不差輸入 pack.json 的 publisher")
+    p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
+
     p = sub.add_parser("connect", help="在這台電腦上設定一個 pack 的帳號（存進保管箱，密碼不經聊天）")
     p.add_argument("pack", help="pack 的名字，例如 apple-reminders")
     p.add_argument("--user", type=int, default=None, help="伺服器版：替哪個 Telegram id 設定（預設擁有者）")
@@ -1520,7 +1554,7 @@ def main(argv=None) -> int:
                 "stop": cmd_stop,
                 "restart": cmd_restart,
                 "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,
-                "stepup": cmd_stepup,
+                "stepup": cmd_stepup, "link": cmd_link, "unlink": cmd_unlink, "links": cmd_links,
                 "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}

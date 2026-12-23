@@ -166,15 +166,22 @@ class Pack:
     app_exports: Dict[str, Callable] = field(default_factory=dict, repr=False)
     # 額度查詢（ADR 0066；SDK 0.2.7）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
     quota_fn: Optional[Callable] = field(default=None, repr=False)
+    # 連接的本機服務（ADR 0039、0067；packs/link.py）：packs.lock 那一筆的 link 區塊（綁定、寫入權…）；不是連接的＝None
+    link: Optional[dict] = field(default=None, repr=False)
 
     def tampered_since_load(self) -> List[str]:
-        """載入之後檔案被改過嗎（審查 B #D）：有鎖的 pack 每次叫 cli／開 mcp stdio 子程序之前問；[]＝對得上（或沒鎖：只有出廠的會這樣載入）。"""
-        if self.live is None:
-            return []
-        try:
-            return self.live.changes()
-        except Exception as e:                   # 對不了就不能說它沒被改
-            return [f"檢查失敗：{type(e).__name__}: {e}"]
+        """載入之後檔案被改過嗎（審查 B #D）：有鎖的 pack 每次叫 cli／開 mcp stdio 子程序之前問；[]＝對得上（或沒鎖：只有出廠的會這樣載入）。
+        連接的本機服務另外對綁定（解析後的直譯器、外部程式、資料夾的真實路徑；ADR 0067 決定 3）。"""
+        out: List[str] = []
+        if self.live is not None:
+            try:
+                out = list(self.live.changes())
+            except Exception as e:               # 對不了就不能說它沒被改
+                out = [f"檢查失敗：{type(e).__name__}: {e}"]
+        if self.link is not None:
+            from synox.packs import link as pack_link
+            out += pack_link.binding_changes({"link": self.link}, self.manifest)
+        return out
 
     def secret(self, name: str, user=None) -> Optional[str]:
         """使用者在 Web UI「連接」填的值（pack.json auth.fields 的 name）；沒填回 None。
@@ -337,10 +344,11 @@ class PackStatus:
     folder: str
     status: str                 # loaded｜connector｜disabled｜invalid｜missing｜incompatible｜error｜tampered｜rejected｜unapproved
     #                             ｜unaccepted（標記警告還沒確認，ADR 0041）
+    #                             ｜changed｜blocked-elevated（連接的本機服務，ADR 0039、0067；packs/link.py）
     detail: str = ""
     kind: str = ""
     version: str = ""
-    lock: str = ""              # locked｜unlocked｜tampered（packs.lock，第 3 關）
+    lock: str = ""              # locked｜unlocked｜tampered｜changed（packs.lock，第 3 關；changed＝連接的本機服務）
     scan: str = ""              # 相容用，永遠是 ""（以前伺服器版沒鎖的 pack 載入時補掃；現在沒鎖＝unapproved、不載入）
     # pack.json 的標記警告（ADR 0041，packwarn.for_agent 的形狀）；不管有沒有載入都帶著（設定頁、doctor 顯示）
     warnings: List[dict] = field(default_factory=list)
@@ -768,11 +776,16 @@ def _install_cli(app, pack: Pack) -> None:
             logging.exception("[PACKS] reply to %s failed", chat_id)
 
     def changed_files() -> str:
-        """載入之後 pack 的檔案被換過（跟 packs.lock 對不上）：回一句人話、通知擁有者一次（空字串＝可以跑）。"""
+        """載入之後 pack 的檔案被換過（跟 packs.lock 對不上）：回一句人話、通知擁有者一次（空字串＝可以跑）。
+        連接的本機服務（宣告或綁定變了）＝changed：同樣不執行、通知一次、說要在這台電腦重新核准。"""
         changes = pack.tampered_since_load()
         if not changes:
             return ""
         logging.error("[PACKS] %s changed after load, refusing to run: %s", m.name, changes)
+        if pack.link is not None:
+            from synox.packs import link as pack_link
+            pack_link.notice_changed(app, config, m, changes)
+            return pack_link.changed_text(m)
         _tamper_notice(app, config, m, changes)
         return tampered_text(m, changes)
 
@@ -892,15 +905,27 @@ def _install_cli(app, pack: Pack) -> None:
                     habits.remove_prefs_file(prefs_path)
                     done.set()
 
+            # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
+            serial = pack.link is not None and cmd.effect in (WRITE, DANGER)
+
             def call_and_finish():
                 try:
-                    reply = cli.call(*argv, **timeout)
+                    if serial:
+                        from synox.packs import link as pack_link
+                        with pack_link.lock_for(pack):
+                            reply = cli.call(*argv, **timeout)
+                    else:
+                        reply = cli.call(*argv, **timeout)
                 except Exception:
                     habits.remove_prefs_file(prefs_path)
                     raise
                 finish(reply)
 
             try:
+                if cmd.background and serial:
+                    say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
+                    app.tasks.run(call_and_finish, name=f"pack-{m.name}-{cmd.name}")
+                    return
                 if cmd.background:
                     say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
                     cli.start(*argv, on_done=finish, **timeout)
@@ -1141,7 +1166,7 @@ def data_upgrade_problem(config, m: Manifest, vault=None, lock_state: str = "", 
     from synox.datastore import packdata
     locked = None
     if lock_state == pack_lock.LOCKED:
-        locked = dict((pack_lock.entry(config.data_dir, m.name) or {}).get("files") or {})
+        locked = pack_lock.files_of(pack_lock.entry(config.data_dir, m.name))
     result = packdata.ensure(m, config, vault, locked=locked, runner=runner)
     if result.action == "upgraded":
         logging.info("[PACKS] %s: data upgraded %s -> %s", m.name, result.before, result.after)
@@ -1177,6 +1202,15 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
                             m.name)
             _unapproved_notice(app, config, m, folder)
             continue
+        record = pack_lock.entry(config.data_dir, m.name)
+        linked = pack_lock.is_linked(record)
+        if linked:
+            # 連接的本機服務（ADR 0039、0067）：提權、收緊表、宣告資料夾或綁定變了（changed）＝不載入
+            from synox.packs import link as pack_link
+            gate = pack_link.load_gate(app, config, m, folder, record, item.lock, changes)
+            if gate:
+                item.status, item.detail = gate
+                continue
         too_old = synox_problem(m)                 # requires.synox：版本不合就不載入
         if too_old:
             item.status, item.detail = "incompatible", too_old
@@ -1233,9 +1267,11 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
         pack = Pack(m, store, app, config.data_dir, config=config,
                     secret_fields=pack_secrets.managed_fields(m), secrets=secret_store)
         if item.lock == pack_lock.LOCKED:
-            record = pack_lock.entry(config.data_dir, m.name) or {}
-            pack.locked_files = dict(record.get("files") or {})
+            record = record or {}
+            pack.locked_files = pack_lock.files_of(record)
             pack.live = pack_lock.live_check(record, folder)
+            if linked:
+                pack.link = dict(record["link"])
         group_rules = {**pack_group_policy(app, config, m, server), **surface_policy(m)}
         boxed_out = sandbox.restricted_reason(config, m)   # 要沙盒卻沒有真隔離 → 只給擁有者（PERM-7）
         boxed_out = boxed_out or trust_reason(config, m)   # 伺服器版第三方 python pack → 只給擁有者（PERM-8）
