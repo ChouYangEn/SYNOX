@@ -7,6 +7,8 @@
 
 ## 待測
 
+- [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
+- [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）
 - [ ] 2026-12-24 · 下載的比原本那一份舊時，Setup.bat 不再說「交棒失敗」· 真的 Windows：桌面裝著較新的 SYNOX；把較舊版本的 ZIP 解到「下載」→ 點 Setup.bat → 交棒時按 Enter · 說明「下載的比較舊、沒有換」，接著問要不要在這裡另外裝（直接 Enter＝不要，原本那一份照舊能開；輸入 N＝先關掉原本那一份再在這裡裝）
 - [ ] 2026-12-24 · 網頁的埠被別的程式占著時不會被關掉 · 先用別的程式占住 SYNOX 的網頁埠（只綁 127.0.0.1），點 Open-SYNOX.bat；安裝精靈完成頁也試一次 · 只說出那個程式的 PID 與「改 web.port 或自己關」，不問要不要關、那個程式照常在跑
 - [ ] 2026-12-24 · 安裝或更新工具時看得到它的自動排程（ADR 0061）· 裝一個 pack.json 有 `schedule` 的工具；再裝它多了一條排程的新版 · 安裝報告（網頁與終端機）列出每條排程；更新頁把新增的那條用紅字標出
