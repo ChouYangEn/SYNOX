@@ -100,6 +100,22 @@ def _no_real_pip(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_startup_folder(monkeypatch, tmp_path_factory):
+    """Windows「啟動」資料夾（wizard.shortcuts.startup_dir）在測試裡換成暫存資料夾：`app.start()` 的 on_start 會照設定放上
+    提醒哨兵的啟動檔（notify/deskapp.py），不換的話在 Windows 開發機上跑測試，會在使用者真的「啟動」資料夾留下一支指向
+    測試用 config.json 的 SYNOX-remind-sentinel.cmd（還會蓋掉真的那一支）。要測啟動資料夾的測試自己傳 folder。"""
+    from synox.wizard import shortcuts
+    made = []
+
+    def folder() -> str:
+        if not made:
+            made.append(str(tmp_path_factory.mktemp("startup")))
+        return made[0]
+
+    monkeypatch.setattr(shortcuts, "startup_dir", folder)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_budget_notes():
     """context 預算提醒的「12 小時內不重複」記在模組裡（agent/loop.py）：每個測試從空的開始。"""
     from synox.agent import loop
