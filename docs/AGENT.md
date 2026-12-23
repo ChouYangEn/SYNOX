@@ -386,7 +386,8 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
 38. **連接的本機服務一律經 `packs/link.py`**（[adr/0039](adr/0039-local-project-link.md)＋[adr/0067](adr/0067-local-service-bridge.md)，提案）：鎖的那一筆 `linked: true`＋`link`
     （`source`、`root`、`binding`、`writer`；`packs.lock` 2 版，`datastore/core.py` 的 1→2 步驟），`files` 多一個不是檔名的記號 `lock.LINK_MARKER`
     （讀 `files` 一律經 `lock.files_of`）。**連接、重新核准、取消、開關寫入權只在這台電腦**（`link.here_problem`：via 只收 `console`／`web-local`，
-    來源是聊天／手機入口／AI／排程／背景工作一律拒；網頁那條路要先過 `guard.web_api.is_local` 才准用 `web-local`），發行者每次都要輸入，
+    來源是聊天／手機入口／AI／排程／背景工作一律拒；網頁那條路是 `packs/link_web.py`：擁有者＋`guard.web_api.is_local` 過了才准用
+    `web-local`，不能只看來源位址；不是這台電腦的 GET 只給名字與狀態），發行者每次都要輸入，
     要解鎖的照 `link.unlock_problem`。**寫入權的判斷只在 `policy.decide`（`link_check` → `link.policy_refusal`）**：關著＝`WRITE`／`DANGER` 不給
     （人、AI、排程同一條）；`DANGER` 沒在 `callers` 明寫 `schedule`＝排程不給；寫入權每次都讀鎖（`link.writer_on`），不要快取在 `Pack` 上。
     loader 載入前過 `link.load_gate`（提權＝`blocked-elevated`、收緊表、`changed`），每次叫子程序前 `Pack.tampered_since_load` 連綁定一起對；

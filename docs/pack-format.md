@@ -633,15 +633,17 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 
 **寫入權**（每個連接的服務一個開關，存在 `data/packs.lock` 那一筆，不在宣告裡）：**連接之後是關的**——只有 `READ` 指令能用，
 `WRITE`／`DANGER` 在 `policy.decide` 被擋（人打了回固定的一句、AI 的工具清單沒有、排程不跑）。要開：在這台電腦上
-`python -m synox links writer <名字> on`（設定了手機驗證器就要輸入 6 位數）。每次重新核准之後退回關。
+`python -m synox links writer <名字> on`，或網頁「設定 → 功能與安裝 → 🔗 接本機服務」的「打開寫入權」（設定了手機驗證器就要輸入 6 位數）。
+每次重新核准之後退回關。
 
 **改了之後**：宣告資料夾任何一個檔（`SKILL.md` 改一個字也算）、或核准時記下的「要跑的程式」（解析後的 `{python}`、外部程式、
 資料夾的真實路徑）變了＝`changed`：不載入、已經載入的下一次呼叫不執行、通知你一次。看改了什麼：`python -m synox links show <名字>`；
-重新核准：`python -m synox links reapprove <名字>`（只在這台電腦）。
+重新核准：`python -m synox links reapprove <名字>`（只在這台電腦；網頁那一塊的「看改了什麼」「重新核准」是同一件事）。
 
 指令：`python -m synox link <資料夾> [--yes] [--trust-publisher <名字>]`、`python -m synox unlink <名字>`（不碰服務的任何檔）、
 `python -m synox links`（狀態：✅ 核准有效／⚠️ 改過了／❓ 資料夾不見了／❌ 宣告不合／⛔ SYNOX 以系統管理員身分在跑）。
-網頁「設定 → 功能與安裝」那一塊還沒做。
+網頁：「設定 → 功能與安裝 → 🔗 接本機服務」做得到上面每一件（連接、看狀態、看改了什麼、重新核准、寫入權、取消連接），
+只在這台電腦的瀏覽器；API 是 `GET /api/packs/link` 與 `POST /api/packs/link/{stage,confirm,reapprove,unlink,writer}`（`packs/link_web.py`）。
 
 ### `mcp`（stdio）
 
