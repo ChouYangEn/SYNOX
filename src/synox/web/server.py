@@ -20,6 +20,9 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/appearance            設定 → 外觀：裝了哪些外觀包、這個人選了什麼、自己貼的（synox/theme/appearance.py）
     POST /api/appearance            {"theme", "mode", "reset"}；POST /api/appearance/custom {"slot", "text", "preview"}
     GET  /tutorials/<name>/         圖文教學 docs/tutorials/<name>/index.html（公開文件，不用登入；synox/tutorials.py）
+    GET  /api/packs/link            擁有者：連接的本機服務（狀態、寫入權）；不是這台電腦的請求只給名字與狀態（packs/link_web.py）
+    POST /api/packs/link/<動作>      stage｜confirm｜reapprove｜unlink｜writer：擁有者＋這台電腦（guard.web_api.is_local）＋解鎖
+                                    （ADR 0039 §5、ADR 0067；每一次都記安全紀錄）
     POST /api/packs/adopt           {"name"}：擁有者按「送去安裝頁檢查」：沒有經過安裝頁的 pack（狀態 unapproved）
                                     原地打包 → 跟上傳同一條路的報告；按確認＝/api/packs/install 帶 adopt: true（packs/adopt.py）
     GET  /api/pack-staged/<token>   `python -m synox install` 暫存好的 pack 的檢查報告（擁有者；網頁 ?pack=<token>#settings:packs）
@@ -891,6 +894,9 @@ class WebUI:
         m = re.match(r"^/api/packs/([a-z][a-z0-9_-]{0,31})/panel-ticket$", path)
         if m and method == "POST":          # 面板的票：只是「讓這個人看自己看得到的面板」，不改東西，所以排在手機驗證之前
             return self.panel_ticket(user, m.group(1), headers)        # （/api/packs/ 底下預設都算敏感；CSRF 前面驗過了）
+        from synox.packs import link_web
+        if link_web.handles(method, path):     # 🔗 接本機服務（ADR 0039 §5、0067）：擁有者＋這台電腦＋（POST）解鎖都在裡面查，
+            return link_web.route(self, user, session, method, path, headers, body)   # 被擋的也記安全紀錄（packs/link_web.py）
         if stepup_sensitive(method, path):                             # 開了開關就要先解鎖的敏感動作（K5；預設就擋）
             from synox import guard
             g = guard.of(self.app)
