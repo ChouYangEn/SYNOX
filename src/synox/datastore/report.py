@@ -54,7 +54,7 @@ def collect(config_path: Optional[str], config, vault=None, *, upgrade: bool = F
             packs_out.append(Outcome(m.name, f"{m.title} 的資料", "failed",
                                      message="保管箱沒有打開，看不到這個工具的資料（python -m synox doctor 看原因）"))
             continue
-        locked = dict((pack_lock.entry(data_dir, m.name) or {}).get("files") or {})
+        locked = pack_lock.files_of(pack_lock.entry(data_dir, m.name))
         packs_out.append(packdata.ensure(m, config, use_vault, dry_run=not (upgrade and not dry_run), locked=locked))
     return {"core": core_out, "packs": packs_out}
 

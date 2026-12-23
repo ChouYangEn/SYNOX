@@ -33,6 +33,10 @@
 - signature（ADR 0028 §3）：`"signature": {"status": "official"|"author", "key_id", "public_key"}` 或 `{"status": "none"}`，
   安裝時驗出來的簽章（packs/signing.py）。之後不重驗簽章，靠上面的逐檔雜湊守著（pack.sig.json 本身也在 files 裡）。
   讀的人一律用 signature_of(record)（ADR 0028 以前的鎖沒寫＝none）。
+- linked／link（ADR 0039、0067：「連接的本機服務」，packs/link.py）：`"linked": true`、
+  `"link": {"source", "root", "linked_at", "linked_by", "via", "binding": {…}, "writer": {"on", "changed_at", "changed_by", "via"}}`。
+  連接的那一筆 files 多一個不是檔名的記號 LINK_MARKER（舊版 SYNOX 不認得「連接」：對檔時一定少一個檔＝當作被改過、不載入，
+  不會繞過寫入權）；讀 files 一律經 files_of()。連接的被改過回 CHANGED（不是 TAMPERED）。2 版（ADR 0044）多這兩欄。
 - accepted_warnings（ADR 0041）：`["vendor_no_security_guarantee", …]`，擁有者安裝／核准／升級時明確確認過的標記警告 code
   （packs/packwarn.py）。pack.json 有警告、鎖裡沒確認＝不載入（loader 的 unaccepted）。沒有警告的 pack 不寫這一欄。
 """
@@ -55,6 +59,10 @@ NOTIFIED_FILE = "packs_tamper_notified.json"
 _LOCK = threading.Lock()
 
 LOCKED, UNLOCKED, TAMPERED = "locked", "unlocked", "tampered"
+CHANGED = "changed"              # 連接的本機服務（ADR 0039 §3）：宣告資料夾或綁定跟核准時不一樣
+# 連接的那一筆 files 裡的記號（不是檔名：Windows 的檔名不能有 < >）。舊版 SYNOX 對檔時一定「少了」它＝不載入
+LINK_MARKER = "<linked>"
+LINK_MARKER_VALUE = "linked-service: needs a SYNOX that understands ADR 0067"
 CORE, THIRD_PARTY = "core", "third-party"
 TRUSTS = (CORE, THIRD_PARTY)
 DEFAULT_TRUST = THIRD_PARTY
@@ -104,6 +112,19 @@ def hashes_for(record: Optional[dict], folder: str) -> Dict[str, str]:
     """照這一筆鎖當時的算法重算：hash_scope=all（P7 之後）＝每個檔；舊的鎖＝跳過 __pycache__。"""
     scope_all = isinstance(record, dict) and record.get("hash_scope") == HASH_SCOPE_ALL
     return hash_files(folder, include_cache=scope_all)
+
+
+def is_linked(record: Optional[dict]) -> bool:
+    """這一筆鎖是「連接的本機服務」（ADR 0039、0067）。"""
+    return isinstance(record, dict) and record.get("linked") is True and isinstance(record.get("link"), dict)
+
+
+def files_of(record: Optional[dict]) -> Dict[str, str]:
+    """這一筆鎖記的 {檔: sha256}（拿掉連接的記號）。沒有鎖＝{}。"""
+    files = record.get("files") if isinstance(record, dict) else None
+    if not isinstance(files, dict):
+        return {}
+    return {k: v for k, v in files.items() if k != LINK_MARKER}
 
 
 def load(data_dir: str) -> dict:
@@ -179,14 +200,16 @@ def set_runtime(data_dir: str, manifest, mode: str, chosen_by, now: Optional[flo
 def approve(data_dir: str, manifest, report, approved_by, *, via: str, hashes: Optional[Dict[str, str]] = None,
             folder: Optional[str] = None, now: Optional[float] = None, trust: Optional[str] = None,
             tier_fields: Optional[dict] = None, runtime: Optional[str] = None,
-            signature: Optional[dict] = None, accepted_warnings: Optional[List[str]] = None) -> dict:
+            signature: Optional[dict] = None, accepted_warnings: Optional[List[str]] = None,
+            link: Optional[dict] = None) -> dict:
     """寫（或換掉）這個 pack 的鎖。hashes 沒給就現算 folder（預設 manifest.folder）；一律是每個檔（hash_scope=all）。
     signature：安裝時驗出來的簽章（ADR 0028 §3：{"status", "key_id", "public_key"}；none 只有 status）；
     沒給＝{"status": "none"}。
     trust：core｜third-party（沒給＝third-party；不認得丟 ValueError）。
     tier_fields：tier.lock_fields 的結果（tier、t2、trusted_publisher、trusted_at）；沒給＝照檔案現算 tier（不寫確認）。
     runtime：container｜host（S2；擁有者在安裝報告上選的）；沒給＝不寫（舊的寫法；sandbox 當作 host）。
-    accepted_warnings：擁有者確認過的標記警告 code（ADR 0041，packs/packwarn.py）；沒給（None）＝不寫（沒有警告的 pack 跟以前一樣）。"""
+    accepted_warnings：擁有者確認過的標記警告 code（ADR 0041，packs/packwarn.py）；沒給（None）＝不寫（沒有警告的 pack 跟以前一樣）。
+    link：連接的本機服務（packs/link.py 給；ADR 0039、0067）：寫 linked＋link，files 多 LINK_MARKER。"""
     trust = check_trust(trust)
     runtime_block = (runtime_record(manifest, runtime, approved_by, now=now, folder=folder)
                      if runtime is not None else None)
@@ -206,6 +229,10 @@ def approve(data_dir: str, manifest, report, approved_by, *, via: str, hashes: O
         record["runtime"] = runtime_block
     if accepted_warnings:
         record["accepted_warnings"] = [str(c) for c in accepted_warnings]
+    if link is not None:
+        record["linked"] = True
+        record["link"] = dict(link)
+        record["files"] = {**hashes, LINK_MARKER: LINK_MARKER_VALUE}
     with _LOCK:
         data = load(data_dir)
         data["packs"][manifest.name] = record
@@ -252,16 +279,17 @@ def diff(expected: Dict[str, str], actual: Dict[str, str]) -> List[str]:
 
 
 def verify(data_dir: str, name: str, folder: str) -> Tuple[str, List[str]]:
-    """(locked｜unlocked｜tampered, 差異清單)。"""
+    """(locked｜unlocked｜tampered｜changed, 差異清單)。連接的本機服務被改過＝changed（ADR 0039 §3）。"""
     found = entry(data_dir, name)
     if found is None:
         return UNLOCKED, []
+    bad = CHANGED if is_linked(found) else TAMPERED
     try:
         actual = hashes_for(found, folder)
     except OSError as e:
-        return TAMPERED, [f"讀不了：{e}"]
-    changes = diff(found.get("files") or {}, actual)
-    return (TAMPERED, changes) if changes else (LOCKED, [])
+        return bad, [f"讀不了：{e}"]
+    changes = diff(files_of(found), actual)
+    return (bad, changes) if changes else (LOCKED, [])
 
 
 class LiveCheck:
@@ -344,7 +372,7 @@ def live_check(record: Optional[dict], folder: str, clock=None) -> Optional[Live
     """有鎖的 pack → LiveCheck（照這一筆鎖當時的算法：hash_scope=all 含 __pycache__）；沒鎖回 None。"""
     if not isinstance(record, dict) or not isinstance(record.get("files"), dict):
         return None
-    return LiveCheck(folder, record["files"], include_cache=record.get("hash_scope") == HASH_SCOPE_ALL, clock=clock)
+    return LiveCheck(folder, files_of(record), include_cache=record.get("hash_scope") == HASH_SCOPE_ALL, clock=clock)
 
 
 def check_integrity(manifest, hashes: Dict[str, str]) -> List[str]:

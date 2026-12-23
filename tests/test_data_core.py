@@ -72,7 +72,7 @@ def test_legacy_lock_without_version_is_upgraded(tmp_path):
     write(data / "packs.lock", {"packs": {"hello": {"name": "hello", "files": {}}}})
     out = {o.kind: o for o in core.upgrade_data_dir(str(data))}
     assert out[core.LOCK.label].action == "upgraded"
-    assert read(data / "packs.lock") == {"packs": {"hello": {"name": "hello", "files": {}}}, "version": 1}
+    assert read(data / "packs.lock") == {"packs": {"hello": {"name": "hello", "files": {}}}, "version": core.LOCK.current}
     assert lock.entry(str(data), "hello") == {"name": "hello", "files": {}}
 
 
@@ -80,7 +80,7 @@ def test_lock_from_newer_synox_is_not_overwritten(tmp_path):
     from synox.packs.manifest import read as read_manifest
     from test_data_packs import write_pack
     data = tmp_path / "data"
-    write(data / "packs.lock", {"version": 2, "packs": {}, "new_thing": True})
+    write(data / "packs.lock", {"version": core.LOCK.current + 1, "packs": {}, "new_thing": True})
     original = (data / "packs.lock").read_bytes()
     m = read_manifest(write_pack(str(tmp_path / "p"), version=None, migrations=None))
     with pytest.raises(TooNewError):
@@ -117,7 +117,7 @@ def test_start_upgrades_config_then_data(tmp_path, capsys):
     path = _legacy_install(tmp_path)
     config = cli.load_for_run(path)
     assert config.owner_id == OWNER
-    assert read(path)["schema_version"] == 1 and read(tmp_path / "data" / "packs.lock")["version"] == 1
+    assert read(path)["schema_version"] == 1 and read(tmp_path / "data" / "packs.lock")["version"] == core.LOCK.current
     printed = capsys.readouterr().out
     assert printed.count("🔁") == 2
     cli.load_for_run(path)
