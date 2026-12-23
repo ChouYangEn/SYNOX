@@ -221,6 +221,24 @@ def test_a_lying_oracle_cannot_skip_real_probes_forever(qsetup, owner):
     assert s.rel.tick() == "released" and s.probes == [1]           # 真的探測：其實叫得動 → 放
 
 
+@pytest.mark.parametrize("said", [{"limited": True, "wait_s": 0}, {"limited": True, "reset_at": T0 + 300}])
+def test_limited_but_resetting_now_is_not_asked_every_few_seconds(qsetup, owner, said):
+    """說「用完了」又說「0 秒後恢復」（或恢復時間就是現在）：以前每 5 秒問一次、最多 6 小時。現在至少隔 60 秒，
+    而且照退避越等越久；6 小時一到照樣真的探測。"""
+    s = qsetup()
+    _add(s, owner, mode=NOTIFY)
+    s.answer(said)
+    s.now[0] += 300                                                # reset_at 那一題：剛好是現在
+    assert s.rel.tick() == "quota-limited" and s.probes == [] and len(s.calls) == 1
+    assert s.rel.next_probe_at - s.now[0] >= deferred.QUOTA_MIN_RECHECK_S
+    start = s.now[0]
+    while s.now[0] < start + 600:                                  # 之後 10 分鐘，runtime 每 5 秒叫一次 tick
+        s.now[0] += 5
+        s.rel.tick()
+    assert len(s.calls) <= 3 and s.probes == []
+    assert len(s.rel.store.jobs(owner)) == 1
+
+
 def test_limited_without_a_time_uses_backoff_but_not_past_the_cap(qsetup, owner):
     s = qsetup()
     _add(s, owner, mode=NOTIFY)

@@ -13,8 +13,17 @@ from __future__ import annotations
 import logging
 import os
 
-from synox import notify
-from synox.update.check import CheckResult, UpdateError, weekly_tick   # 不匯入 check()：synox.update.check 是模組
+# 這裡不在載入時 import check（它會連帶載入 synox.packs → 保管箱 → cryptography）：Start.bat 的乾淨程序
+# （synox/envcheck.py）只要 `from synox.update import deps`，套件一被載入就換不了（Windows 會鎖住檔案）。
+# CheckResult／UpdateError／weekly_tick 照舊可以 `from synox.update import ...`，用到時才載入（PEP 562）。
+_LAZY = {"CheckResult", "UpdateError", "weekly_tick"}     # 不匯出 check()：synox.update.check 是模組
+
+
+def __getattr__(name):
+    if name in _LAZY:
+        from synox.update import check as _check
+        return getattr(_check, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 TASK_ID = "system.update_check"
 TICK_INTERVAL = 6 * 3600          # 每 6 小時看一次「到了沒」；真的連網只在打開每週檢查、而且離上次 ≥ 7 天
@@ -26,6 +35,8 @@ def install(app, config, config_path: str = "") -> None:
     rt = app.extras.get("synox_runtime")
     if rt is None:
         return
+    from synox import notify
+    from synox.update.check import weekly_tick
     path = config_path or os.path.join(getattr(config, "root", "."), "config.json")
     data_dir = getattr(config, "data_dir", os.path.join(getattr(config, "root", "."), "data"))
     root = getattr(config, "root", ".")

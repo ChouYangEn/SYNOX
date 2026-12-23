@@ -3479,6 +3479,15 @@
     if (deps.length) { ul.appendChild(el("li", "", "要先有：" + deps.join("、"))); }
     if (ul.childNodes.length) { box.appendChild(ul); }
   }
+  // 安裝報告的「⏰ 排程與自動化」（ADR 0061；資料是 s.automation，同終端機的 admin.format_automation）
+  function showAutomation(box, s) {
+    var auto = s.automation || {};
+    if (!(auto.lines || []).length) { return; }
+    box.appendChild(el("p", "alert", "⏰ 排程與自動化：" + (auto.note || "")));
+    var ul = el("ul");
+    auto.lines.forEach(function (t) { ul.appendChild(el("li", "", t)); });
+    box.appendChild(ul);
+  }
   // 安全管線第 1、2 關的結果（掃描報告）；canInstall＝過了，可以按確認（第 3 關在伺服器寫 packs.lock）
   function showReview(s, canInstall) {
     var box = $("pack-review");
@@ -3549,6 +3558,7 @@
       box.appendChild(appUl);
     }
     showAgent(box, s);
+    showAutomation(box, s);
     var upg = s.adopt ? null : s.upgrade, down = null;   // 送去安裝頁的那一份：原地那個就是它自己，不比版本
     if (upg) { down = showUpgrade(box, upg, s.name); }
     var trust = canInstall && s.token ? showScope(box, s, upg) : null;

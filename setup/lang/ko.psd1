@@ -86,6 +86,7 @@
     other_question        = 'Enter: 기존 것 업데이트, N: 따로 설치, Q: 종료'
     other_stopping        = '기존 SYNOX({0})를 멈추는 중...'
     other_handoff_failed  = '기존 SYNOX를 업데이트하지 못했습니다(이유는 위). 기존 것은 손상되지 않았습니다.'
+    other_older_question  = '다운로드한 것이 기존 SYNOX({0})보다 오래되어 아무것도 바꾸지 않았습니다. N을 입력하면 이 이전 버전을 여기에 따로 설치합니다. Enter만 누르면 종료하고 기존 것을 계속 사용합니다'
     other_done            = '기존 SYNOX를 업데이트하고 다시 시작했습니다: {0}. 앞으로는 바탕 화면의 SYNOX 바로 가기를 사용하세요.'
     other_delete_setup    = '이 폴더({0})에도 따로 설정과 데이터가 있습니다. 삭제하려면 DELETE를 입력하고 Enter, Enter만 누르면 유지'
     other_delete_fresh    = '다운로드한 이 폴더는 더 이상 필요 없습니다: {0}. Enter로 삭제, N으로 유지'

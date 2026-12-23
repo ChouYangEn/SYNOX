@@ -21,7 +21,8 @@
 #   -Into <原本的 SYNOX 資料夾>  新下載的 SYNOX（這支檔案所在的資料夾）交棒給這台電腦上原本那一份：Setup.bat 發現這台已經有
 #                               SYNOX 時叫（bootstrap.ps1）。原本那一份的設定、資料、工具、.venv 不動，程式檔走同一個
 #                               Invoke-Swap（舊的留 _previous\、出事自動退回）。兩份不會同時存在、不會互搶埠。
-#                               下載的這一份比原本的舊＝先問（預設不要）。之後跑 `synox install-here`（清舊檔、捷徑指回原本那一份）
+#                               下載的這一份比原本的舊＝先問（預設不要）；-Yes 或沒有人在看＝不換。沒換＝結束碼 4（不是失敗，
+#                               Setup.bat 接著問要不要另外裝一份）。之後跑 `synox install-here`（清舊檔、捷徑指回原本那一份）
 #
 # 分工：下載、SHA256、Ed25519 簽章、安全解壓都在 Python（`synox update --prepare`，src/synox/update/prepare.py；
 # PowerShell 5.1 沒有 Ed25519），用的是**現在裝著、已經信任的**那份程式碼；全部過了才寫 data\update\ready.json。
@@ -88,6 +89,7 @@ $Messages = @{
         apply_unsigned = '網頁準備好的這一版沒有簽章：網頁的「更新」只換有簽章的版本，什麼都沒有換。'
         into = '用 {0} 的檔案更新原本那一份 SYNOX（{1}）：{2} → {3}'
         into_older = '⚠️ 這次下載的（{0}）比原本那一份（{1}）舊。真的要換回舊版嗎？輸入 Y 再按 Enter（直接按 Enter＝不要）'
+        into_older_kept = '這次下載的（{0}）比原本那一份（{1}）舊，沒有換：原本那一份照舊。'
         into_bad = '{0} 不是 SYNOX 的資料夾（找不到 src\synox\__init__.py），什麼都沒有換。'
         into_copy = '把新的程式檔複製到暫存資料夾（原本的檔案還沒動）…'
     }
@@ -126,6 +128,7 @@ $Messages = @{
         apply_unsigned = 'The version prepared by the web page is not signed: the web page only installs signed versions. Nothing was changed.'
         into = 'Updating the SYNOX already on this PC ({1}) with the files from {0}: {2} -> {3}'
         into_older = 'The download ({0}) is OLDER than the SYNOX already installed ({1}). Really go back to the older version? Type Y and press Enter (just Enter = no)'
+        into_older_kept = 'The download ({0}) is OLDER than the SYNOX already installed ({1}); nothing was changed.'
         into_bad = '{0} is not a SYNOX folder (no src\synox\__init__.py). Nothing was changed.'
         into_copy = 'Copying the new program files to a temporary folder (your current files are not touched yet)...'
     }
@@ -370,9 +373,11 @@ function Invoke-Into {
     if (-not $from) { $from = Get-FolderVersion $Root }
     Say (T 'into' $Source $Root $from $to)
     if ((Get-VersionOrder $from $to) -eq 'ahead') {
-        if ($Yes -or -not (Test-Interactive)) { Say (T 'into_older' $to $from); Say (T 'cancelled'); return 1 }
+        # 下載的比較舊：只有人在看、明確輸入 Y 才換回舊版。沒換＝結束碼 4（不是失敗：Setup.bat 交棒時帶 -Yes，
+        # 接到 4 會自己說清楚、問要不要另外裝一份；以前回 1，Setup.bat 當成「更新失敗」整個停掉）
+        if ($Yes -or -not (Test-Interactive)) { Say (T 'into_older_kept' $to $from); return 4 }
         $answer = "$(Read-Host (T 'into_older' $to $from))".Trim()
-        if ($answer -notmatch '^[yY]') { Say (T 'cancelled'); return 0 }
+        if ($answer -notmatch '^[yY]') { Say (T 'into_older_kept' $to $from); return 4 }
     }
     Say (T 'into_copy')
     $work = Join-Path $UpdateDir ('folder-' + (Get-Stamp))

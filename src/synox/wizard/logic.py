@@ -440,8 +440,9 @@ def port_conflict(config_path: str) -> dict:
 
 
 def stop_other(other: dict) -> bool:
+    """只關**認得出是另一份 SYNOX** 的（port_conflict 給了 root）；認不出是誰的程式一律不關（可能是使用者自己的服務）。"""
     from synox import instances
-    if not other.get("pid"):
+    if not other.get("pid") or not other.get("root"):
         return False
     instances.stop_pid(int(other["pid"]))
     return instances.wait_port_free(int(other["port"]))

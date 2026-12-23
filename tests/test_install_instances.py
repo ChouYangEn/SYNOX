@@ -194,6 +194,23 @@ def test_free_port_does_nothing_without_a_yes_or_a_pid(tmp_path):
     assert stopped == []
 
 
+def test_free_port_never_offers_to_kill_an_unknown_program(tmp_path, capsys, monkeypatch):
+    """埠上不是認得出來的 SYNOX（holder 沒給 root）：以前也問「要關掉嗎？Enter＝好」然後 taskkill /T /F。現在不問、不關。"""
+    config = argparse.Namespace(root=str(tmp_path))
+    stopped, asked = [], []
+    ok = cli._free_port_for_us(config, 8830, holder=lambda p, h: {"pid": 4242, "root": ""},
+                               ask=lambda q: asked.append(q) or True, stop=stopped.append, wait_free=lambda p: True)
+    out = capsys.readouterr().out
+    assert not ok and stopped == [] and asked == []
+    assert "4242" in out and "web.port" in out and "不會幫你關" in out
+    # 安裝精靈完成頁也一樣：認不出是 SYNOX 的不關
+    killed = []
+    monkeypatch.setattr(instances, "stop_pid", killed.append)
+    monkeypatch.setattr(instances, "wait_port_free", lambda port: True)
+    assert logic.stop_other({"port": 8830, "pid": 4242, "root": ""}) is False and killed == []
+    assert logic.stop_other({"port": 8830, "pid": 4242, "root": "C:/Desktop/SYNOX"}) is True and killed == [4242]
+
+
 def test_wizard_opens_the_link_only_once_this_copy_answers(tmp_path):
     path = write_config(tmp_path)
     seq = iter(["other", "free", "ours"])
@@ -353,6 +370,25 @@ def test_update_can_hand_a_download_over_to_the_installed_copy():
     swap = text[text.index("function Invoke-Swap"):]
     assert swap.index("Invoke-InstallHere") < swap.index("Save-Result @{ action = 'update'; from = \"$($ready.from)\"; to = \"$($ready.version)\"; ok = $true")
     assert text.encode("utf-8").count(b"\r\n") > 100                        # CRLF
+
+
+def test_setup_handoff_to_a_newer_copy_is_not_reported_as_a_failure():
+    """Setup.bat 交棒一定帶 -Yes，「下載的比較舊，真的要換回去嗎？」永遠問不到：以前 update.ps1 回 1，
+    Setup.bat 當成「更新失敗」（other_handoff_failed）整個停掉。現在沒換＝結束碼 4，Setup.bat 說清楚、問要不要另外裝。"""
+    update = _ps("update.ps1")
+    into = update[update.index("function Invoke-Into"):update.index("function Invoke-InstallHere")]
+    older = into[into.index("-eq 'ahead'"):into.index("Say (T 'into_copy')")]
+    assert older.count("return 4") == 2 and "return 1" not in older and "return 0" not in older
+    assert "into_older_kept" in update.split("'en' = @{", 1)[1]                 # 兩種語言都有這句
+    assert "into_older_kept" in update.split("'zh' = @{", 1)[1].split("'en' = @{", 1)[0]
+    boot = _ps("bootstrap.ps1")
+    other = boot[boot.index("function Invoke-OtherSynox"):boot.index("# ── Python")]
+    handoff = other[other.index("-Into $other -Yes"):]
+    assert handoff.index("-eq 4") < handoff.index("other_handoff_failed")       # 4 先接住，不是失敗
+    older_branch = handoff[handoff.index("-eq 4"):handoff.index("other_handoff_failed")]
+    assert "other_older_question" in older_branch and "'^[nN]'" in older_branch
+    assert older_branch.index("Stop-SynoxIn $other") < older_branch.index("return 'continue'")
+    assert "return 'done'" in older_branch                                      # 預設：結束，原本那一份照舊
 
 
 def test_keep_lists_agree():

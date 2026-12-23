@@ -331,5 +331,61 @@ def summary_lines(spec: dict) -> List[str]:
     return lines
 
 
-__all__ = ["KINDS_OK", "MAX_ENTRIES", "MIN_INTERVAL_MIN", "every_text", "emitted", "parse", "rule_id",
-           "summary_lines"]
+def _args_text(args) -> str:
+    return "，".join(f"{k}={v}" for k, v in sorted((args or {}).items()))
+
+
+def _trigger_text(e: dict) -> str:
+    text = e["task"] + (f"#{e['tag']}" if e.get("tag") else "") + " 變成 " + "／".join(e["states"])
+    return ("從 " + "／".join(e["from"]) + " " if e.get("from") else "") + text
+
+
+def owner_lines(spec: dict) -> List[str]:
+    """安裝報告給擁有者看的（ADR 0061）：每一條排程／連動一行——什麼時候、跑哪個指令、帶什麼參數、要不要等你按。
+    到點是**以你的身分**跑（via=ROUTINE），所以裝之前一定要看得到。"""
+    lines: List[str] = []
+    for e in spec.get("schedule") or []:
+        args = _args_text(e.get("args"))
+        mode = "（不自動跑，排進「等你處理」）" if e.get("mode") == "pending" else ""
+        lines.append(f"⏰ {e['id']}：{e['every']} 跑指令 {e['command']}" + (f"（{args}）" if args else "") + mode)
+    for e in spec.get("on") or []:
+        args = _args_text(e.get("args"))
+        mode = "（不自動跑，排進「等你處理」）" if e.get("mode") == "pending" else ""
+        lines.append(f"🔗 {e['id']}：{_trigger_text(e)} 時跑指令 {e['command']}" + (f"（{args}）" if args else "") + mode)
+    return lines
+
+
+def changes(old: dict, new: dict) -> List[dict]:
+    """升級時排程／連動的變化（ADR 0061）：新增一條，或改了指令、參數、時間（every）、觸發條件（on.when）、
+    「等你按」改成自動跑＝紅字（alert）；拿掉、其他的改動＝一般字。回 [{"kind", "text", "alert"}…]。"""
+    out: List[dict] = []
+    for kind, label in (("schedule", "排程"), ("on", "連動")):
+        before = {e["id"]: e for e in (old or {}).get(kind) or []}
+        after = {e["id"]: e for e in (new or {}).get(kind) or []}
+        for rid in sorted(set(after) - set(before)):
+            line = owner_lines({kind: [after[rid]]})[0]
+            out.append({"kind": f"automation_{kind}", "alert": True, "text": f"新增{label}（會以你的身分自動跑）：{line}"})
+        for rid in sorted(set(before) - set(after)):
+            out.append({"kind": f"automation_{kind}", "alert": False, "text": f"拿掉{label} {rid}"})
+        for rid in sorted(set(before) & set(after)):
+            a, b = before[rid], after[rid]
+            what = []
+            if a["command"] != b["command"]:
+                what.append(f"指令 {a['command']} → {b['command']}")
+            if (a.get("args") or {}) != (b.get("args") or {}):
+                what.append(f"參數 {_args_text(a.get('args')) or '（沒有）'} → {_args_text(b.get('args')) or '（沒有）'}")
+            if kind == "schedule" and a.get("every") != b.get("every"):
+                what.append(f"時間 {a.get('every')} → {b.get('every')}")
+            if kind == "on" and _trigger_text(a) != _trigger_text(b):
+                what.append(f"觸發 {_trigger_text(a)} → {_trigger_text(b)}")
+            if a.get("mode") == "pending" and b.get("mode") != "pending":
+                what.append("原本要等你按，新版到點自動跑")
+            if what:
+                out.append({"kind": f"automation_{kind}", "alert": True, "text": f"{label} {rid} 改了：" + "；".join(what)})
+            elif a != b:
+                out.append({"kind": f"automation_{kind}", "alert": False, "text": f"{label} {rid} 的其他設定改了"})
+    return out
+
+
+__all__ = ["KINDS_OK", "MAX_ENTRIES", "MIN_INTERVAL_MIN", "changes", "every_text", "emitted", "owner_lines", "parse",
+           "rule_id", "summary_lines"]

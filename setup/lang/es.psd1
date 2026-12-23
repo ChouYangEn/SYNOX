@@ -86,6 +86,7 @@
     other_question        = 'Enter = actualizar la copia existente; N = copia aparte; Q = salir'
     other_stopping        = 'Deteniendo el SYNOX existente ({0})...'
     other_handoff_failed  = 'No se pudo actualizar la copia existente (motivo arriba); no se dañó.'
+    other_older_question  = 'La descarga es más antigua que la copia existente ({0}), así que no se cambió nada. Escriba N para instalar esta versión antigua como copia aparte aquí; solo Enter = salir y seguir usando la copia existente'
     other_done            = 'El SYNOX existente está actualizado y en marcha de nuevo: {0}. A partir de ahora use el acceso directo SYNOX del escritorio.'
     other_delete_setup    = 'Esta carpeta ({0}) también se instaló y tiene sus propios ajustes y datos. Escriba DELETE y pulse Enter para borrarla; solo Enter = conservarla'
     other_delete_fresh    = 'Esta carpeta descargada ya no hace falta: {0}. Enter = borrarla; N = conservarla'

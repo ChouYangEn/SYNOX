@@ -613,7 +613,8 @@ def _ask_yes(question: str) -> bool:
 
 
 def _free_port_for_us(config, port: int, *, holder=None, ask=None, stop=None, wait_free=None) -> bool:
-    """埠上是**別的**資料夾的 SYNOX（或別的程式）：說清楚是誰，問一次要不要關掉它。關掉了回 True。
+    """埠上是**別的**資料夾的 SYNOX（或別的程式）：說清楚是誰；認得出是另一份 SYNOX（holder 給了 root）才問一次要不要關掉它。
+    關掉了回 True。認不出是誰的程式**一律不關**（可能是使用者自己的服務）：只說 pid 與怎麼辦（改 web.port 或自己關）。
     這就是「桌面一份、下載又一份」時登入連結打不開的原因：連結寫在這一份，回答的是另一份。"""
     from synox import instances
     from synox.config import ROOT
@@ -626,6 +627,11 @@ def _free_port_for_us(config, port: int, *, holder=None, ask=None, stop=None, wa
     print(f"⚠️ 網頁的埠 {port} 被另一個程式占著" + (f"：另一份 SYNOX（{where}）。" if where else
                                                      (f"（pid {who['pid']}）。" if who.get("pid") else "。")))
     print(f"   這一份 SYNOX 在 {here}；它的登入連結送到那邊一定打不開（那邊不認得），所以先不開瀏覽器。")
+    if not where:                              # 不是認得出來的 SYNOX：不問、不關（可能是使用者自己的程式）
+        print("   SYNOX 認不出那是什麼程式，所以不會幫你關。請自己關掉它"
+              + (f"（工作管理員裡 PID {who['pid']} 的那一個）" if who.get("pid") else "")
+              + f"，或把 config.json 的 web.port 改成別的號碼（例如 {port + 1}），再點一次這個捷徑。")
+        return False
     if not who.get("pid"):
         print("   請先關掉那一個（它的 SYNOX 視窗，或在那個資料夾點兩下 Stop.bat），再點一次這個捷徑。")
         return False

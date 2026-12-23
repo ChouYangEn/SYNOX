@@ -86,6 +86,7 @@
     other_question        = '按 Enter 更新原来那一份；输入 N 另外装；输入 Q 结束'
     other_stopping        = '关掉原来那一份 SYNOX（{0}）…'
     other_handoff_failed  = '没能更新原来那一份（原因在上面），原来那一份没有被改坏。'
+    other_older_question  = '这次下载的比原来那一份（{0}）旧，所以没有更换。输入 N 再按 Enter＝在这里另外装这个旧版；直接按 Enter＝结束，继续用原来那一份'
     other_done            = '✅ 原来那一份 SYNOX 已经更新好、重新打开了：{0}。以后点桌面的 SYNOX 快捷方式就好。'
     other_delete_setup    = '这个文件夹（{0}）也装过一份，有自己的设置和数据。不要了就输入 DELETE 再按 Enter 删掉；直接按 Enter＝保留'
     other_delete_fresh    = '这个下载的文件夹已经用不到了：{0}。按 Enter 删掉；输入 N 保留'

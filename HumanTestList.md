@@ -7,6 +7,9 @@
 
 ## 待測
 
+- [ ] 2026-12-24 · 下載的比原本那一份舊時，Setup.bat 不再說「交棒失敗」· 真的 Windows：桌面裝著較新的 SYNOX；把較舊版本的 ZIP 解到「下載」→ 點 Setup.bat → 交棒時按 Enter · 說明「下載的比較舊、沒有換」，接著問要不要在這裡另外裝（直接 Enter＝不要，原本那一份照舊能開；輸入 N＝先關掉原本那一份再在這裡裝）
+- [ ] 2026-12-24 · 網頁的埠被別的程式占著時不會被關掉 · 先用別的程式占住 SYNOX 的網頁埠（只綁 127.0.0.1），點 Open-SYNOX.bat；安裝精靈完成頁也試一次 · 只說出那個程式的 PID 與「改 web.port 或自己關」，不問要不要關、那個程式照常在跑
+- [ ] 2026-12-24 · 安裝或更新工具時看得到它的自動排程（ADR 0061）· 裝一個 pack.json 有 `schedule` 的工具；再裝它多了一條排程的新版 · 安裝報告（網頁與終端機）列出每條排程；更新頁把新增的那條用紅字標出
 - [ ] 2026-12-18 · Claude Code 不留下沒收的程式（ADR 0064）· Windows、npm 裝的 Claude Code 當 AI 來源；連開 5 段新對話各問一句，開著工作管理員「詳細資料」看 `node.exe`／`claude.exe` · 只在 AI 回話那幾秒出現、回完就消失，數量不隨對話數累積
 - [ ] 2026-12-18 · SYNOX 被結束時 Claude Code 跟著結束（ADR 0064）· AI 正在回話時，在工作管理員直接結束 SYNOX 的 `python.exe` · 對應的 `node.exe`／`claude.exe` 幾秒內一起消失；下次開 SYNOX 照常
 - [ ] 2026-12-18 · Claude Code 不再留對話紀錄（ADR 0064）· 記下 `%USERPROFILE%\.claude\projects\` 底下 SYNOX 工作資料夾（名字含 `claude_workspace`）裡的 `.jsonl` 數量，跟 AI 聊幾句 · 數量不變；log 沒有「does not know --no-session-persistence」（有的話＝Claude Code 太舊，更新它）
