@@ -194,6 +194,23 @@ def test_free_port_does_nothing_without_a_yes_or_a_pid(tmp_path):
     assert stopped == []
 
 
+def test_free_port_never_offers_to_kill_an_unknown_program(tmp_path, capsys, monkeypatch):
+    """埠上不是認得出來的 SYNOX（holder 沒給 root）：以前也問「要關掉嗎？Enter＝好」然後 taskkill /T /F。現在不問、不關。"""
+    config = argparse.Namespace(root=str(tmp_path))
+    stopped, asked = [], []
+    ok = cli._free_port_for_us(config, 8830, holder=lambda p, h: {"pid": 4242, "root": ""},
+                               ask=lambda q: asked.append(q) or True, stop=stopped.append, wait_free=lambda p: True)
+    out = capsys.readouterr().out
+    assert not ok and stopped == [] and asked == []
+    assert "4242" in out and "web.port" in out and "不會幫你關" in out
+    # 安裝精靈完成頁也一樣：認不出是 SYNOX 的不關
+    killed = []
+    monkeypatch.setattr(instances, "stop_pid", killed.append)
+    monkeypatch.setattr(instances, "wait_port_free", lambda port: True)
+    assert logic.stop_other({"port": 8830, "pid": 4242, "root": ""}) is False and killed == []
+    assert logic.stop_other({"port": 8830, "pid": 4242, "root": "C:/Desktop/SYNOX"}) is True and killed == [4242]
+
+
 def test_wizard_opens_the_link_only_once_this_copy_answers(tmp_path):
     path = write_config(tmp_path)
     seq = iter(["other", "free", "ours"])

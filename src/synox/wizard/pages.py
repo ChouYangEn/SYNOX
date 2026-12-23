@@ -677,7 +677,8 @@ class Wizard:
                 return
             where = other.get("root") or f"pid {other.get('pid') or '?'}"
             from tkinter import messagebox
-            if other.get("pid") and messagebox.askyesno("SYNOX", t("port_taken_ask", where=where, port=other["port"]),
+            # 只對認得出是另一份 SYNOX 的問（root）；別的程式不問、不關
+            if other.get("pid") and other.get("root") and messagebox.askyesno("SYNOX", t("port_taken_ask", where=where, port=other["port"]),
                                                         parent=self.root):
                 logic.stop_other(other)
             else:
