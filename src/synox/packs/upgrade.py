@@ -18,7 +18,8 @@ package-lock.json 跟舊版不同、或現在的 data/envs/<name>/ 對不上 →
 effect 變寬（READ→WRITE→DANGER）、capabilities 新增、執行方式（kind、runtime、cli.argv／python／cwd／env、python.module）
 或 auth 改動、access 變寬、多要密鑰環境變數、新加網頁面板、surfaces 多了 channel、data 變寬（none → user → shared）、
 trust（擁有者這次選的，跟舊鎖不同；不在 pack.json）、publisher 改了、mcp.schema_tools 多了工具（巢狀參數給 AI）、
-agent.promises 新增或改了、agent.always 新加或改了、agent.load 變成 always（agent_changes，ADR 0030）
+agent.promises 新增或改了、agent.always 新加或改了、agent.load 變成 always（agent_changes，ADR 0030）、
+schedule／on 新增或改了指令、參數、時間、觸發（automation_changes，ADR 0061）
 ——這些 alert=True，畫面上用紅字標出來。第三方信任的新版寫了 agent.always／load=always＝不升級。
 容器（S2）：runtime.container 改了（映像 digest、network、resources、mounts、user…）＝「執行方式改了」紅字；
 network false → true、映像換了另外各一行紅字；原本用容器、升級後不用（新版不再提供或這次選 host）＝紅字。
@@ -170,7 +171,14 @@ def diff_manifests(old: Manifest, new: Manifest) -> List[dict]:
         add("publisher", f"發行者 publisher {old.publisher or '（沒寫）'} → {new.publisher or '（沒寫）'}", True)
     out += scope_changes(old, new)
     out += agent_changes(old, new)
+    out += automation_changes(old, new)
     return out
+
+
+def automation_changes(old: Manifest, new: Manifest) -> List[dict]:
+    """schedule／on 的變化（ADR 0061；到點以擁有者的身分跑 WRITE 指令）：新增、改了指令／參數／時間／觸發＝紅字。"""
+    from synox.packs import automation as pack_automation
+    return pack_automation.changes(getattr(old, "automation", None) or {}, getattr(new, "automation", None) or {})
 
 
 def agent_changes(old: Manifest, new: Manifest) -> List[dict]:

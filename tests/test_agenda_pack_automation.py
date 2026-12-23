@@ -422,3 +422,65 @@ def test_sdk_helpers_and_init_from(tmp_path):
     raw = json.loads((tmp_path / "pack.json").read_text(encoding="utf-8"))
     assert raw["schedule"][0]["id"] == "daily" and raw["on"][0]["when"]["tag"] == "done"
     assert result.check is not None and result.check.manifest.automation["on"][0]["task"] == "pack.other"
+
+
+# ── 擁有者裝之前、升級之前看得到（ADR 0061：到點以擁有者的身分跑）──────────────
+
+def _pack_folder(tmp_path, raw, name="v"):
+    folder = tmp_path / name / raw["name"]
+    folder.mkdir(parents=True)
+    (folder / "tool.py").write_text("print('{}')\n", encoding="utf-8")
+    (folder / "SKILL.md").write_text("# 示範\n\n測試用。\n", encoding="utf-8")
+    (folder / "pack.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return folder
+
+
+def test_install_summary_lists_schedule_and_on(tmp_path):
+    from synox.packs import admin
+    raw = cli_raw(schedule=[{"id": "nightly", "command": "tidy", "at": "02:00", "every": "day"},
+                            {"id": "ask", "command": "summary", "every": "6 h", "args": {"days": 2}, "mode": "pending"}],
+                  on=[{"id": "after", "when": {"task": "system.heartbeat", "state": "ok"}, "command": "tidy"}])
+    m, report, hashes, problems = admin.run_gates(str(_pack_folder(tmp_path, raw)))
+    assert problems == []
+    summary = admin.summary_of(m, report, hashes, problems)
+    auto = summary["automation"]
+    assert auto["count"] == 3 and "以你的身分" in auto["note"]
+    assert auto["lines"][0] == "⏰ nightly：每天 02:00 跑指令 tidy"
+    assert auto["lines"][1] == "⏰ ask：每 6 小時 跑指令 summary（days=2）（不自動跑，排進「等你處理」）"
+    assert auto["lines"][2] == "🔗 after：system.heartbeat 變成 ok 時跑指令 tidy"
+    text = admin.format_summary(summary)
+    assert "⏰ 排程與自動化" in text and "nightly：每天 02:00 跑指令 tidy" in text
+    # 沒寫 schedule／on：同一個形狀、終端機不多印
+    m2, r2, h2, p2 = admin.run_gates(str(_pack_folder(tmp_path, cli_raw(), name="plain")))
+    plain = admin.summary_of(m2, r2, h2, p2)
+    assert plain["automation"] == {"lines": [], "count": 0, "note": ""}
+    assert "排程與自動化" not in admin.format_summary(plain)
+
+
+def test_upgrade_diff_flags_new_or_changed_automation(tmp_path):
+    from synox.packs import upgrade
+    old_raw = cli_raw(schedule=[{"id": "nightly", "command": "tidy", "at": "02:00", "every": "day"},
+                                {"id": "same", "command": "tidy", "every": "6 h"},
+                                {"id": "gone", "command": "tidy", "every": "1 h"},
+                                {"id": "asks", "command": "tidy", "every": "2 h", "mode": "pending"}],
+                      on=[{"id": "after", "when": {"task": "system.heartbeat", "state": "ok"}, "command": "tidy"}])
+    new_raw = cli_raw(version="0.2.0",
+                      schedule=[{"id": "nightly", "command": "summary", "at": "03:00", "every": "day",
+                                 "args": {"days": 7}},
+                                {"id": "same", "command": "tidy", "every": "6 h", "title": "換個名字"},
+                                {"id": "asks", "command": "tidy", "every": "2 h"},
+                                {"id": "fresh", "command": "tidy", "every": "15 min"}],
+                      on=[{"id": "after", "when": {"task": "system.heartbeat", "state": ["ok", "failed"]},
+                           "command": "tidy"}])
+    old = validate(old_raw, str(_pack_folder(tmp_path, old_raw, "old")), strict=True)
+    new = validate(new_raw, str(_pack_folder(tmp_path, new_raw, "new")), strict=True)
+    got = {c["text"]: c["alert"] for c in upgrade.diff_manifests(old, new) if c["kind"].startswith("automation")}
+    assert got == {
+        "新增排程（會以你的身分自動跑）：⏰ fresh：每 15 分鐘 跑指令 tidy": True,
+        "拿掉排程 gone": False,
+        "排程 asks 改了：原本要等你按，新版到點自動跑": True,
+        "排程 nightly 改了：指令 tidy → summary；參數 （沒有） → days=7；時間 每天 02:00 → 每天 03:00": True,
+        "排程 same 的其他設定改了": False,
+        "連動 after 改了：觸發 system.heartbeat 變成 ok → system.heartbeat 變成 ok／failed": True,
+    }
+    assert not [c for c in upgrade.diff_manifests(old, old) if c["kind"].startswith("automation")]

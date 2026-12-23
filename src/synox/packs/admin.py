@@ -250,8 +250,28 @@ def summary_of(m: Manifest, report: ScanReport, hashes: Dict[str, str], problems
             "scan": {**report.to_dict(m), "problems": problems, "ok": not problems},
             "warnings": warnings_for(m, report), "env": env_plan(m).to_dict(), "mcp": mcp_report(m), **scope_of(m),
             "tier": tier_of(m, report), "runtime": runtime_report(m), "app": app_of(m),
-            "agent": agent_report(m), "pack_warnings": pack_warnings_report(m, config), **theme_report(m, problems),
+            "agent": agent_report(m), "automation": automation_report(m),
+            "pack_warnings": pack_warnings_report(m, config), **theme_report(m, problems),
             **official_trust_report(m, sig.status)}
+
+
+AUTOMATION_NOTE = "到點會以你的身分自動跑這些指令（會改資料的也會；要確認卡的指令一律排進「等你處理」）"
+
+
+def automation_report(m: Manifest) -> dict:
+    """安裝報告的「⏰ 排程與自動化」（ADR 0061）：pack.json 的 schedule／on。沒寫＝lines 空的（同一個形狀）。"""
+    from synox.packs import automation as pack_automation
+    spec = getattr(m, "automation", None) or {}
+    lines = pack_automation.owner_lines(spec)
+    return {"lines": lines, "count": len(lines), "note": AUTOMATION_NOTE if lines else ""}
+
+
+def format_automation(summary: dict) -> List[str]:
+    """終端機的「⏰ 排程與自動化」那一段。"""
+    auto = summary.get("automation") or {}
+    if not auto.get("lines"):
+        return []
+    return [f"⏰ 排程與自動化：{auto.get('note')}"] + [f"  · {line}" for line in auto["lines"]]
 
 
 OFFICIAL_TRUST_TEXT = "核心（core）：官方簽章驗過，SYNOX 自動用核心，不用你選"
@@ -703,6 +723,7 @@ def format_summary(summary: dict, details: bool = False) -> str:
     lines += format_scope(summary)
     lines += format_tier(summary.get("tier") or {})
     lines += format_agent(summary)                # 給 AI 的登記：每輪佔用、承諾、agent.always（ADR 0030）
+    lines += format_automation(summary)           # 排程與自動化（ADR 0061）：到點以擁有者的身分跑
     lines += format_runtime(summary)
     env = summary.get("env") or {}
     if env.get("needed"):
