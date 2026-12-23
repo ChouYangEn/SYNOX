@@ -7,6 +7,12 @@
 
 ## 待測
 
+- [ ] 2026-12-24 · 連接一個真的本機命令列程式（ADR 0067 S1，分支 feat/local-service-link，還沒合併）· 在一個自己的小程式資料夾放 `skills/<名字>/pack.json`＋`SKILL.md`（格式照 docs/pack-format.md「連接的本機服務」），跑 `python -m synox link <資料夾>`，輸入發行者 → 重開 SYNOX → Telegram 叫它的 READ 指令、再叫 WRITE 指令 · READ 有結果；WRITE 回「只能讀」；`python -m synox links writer <名字> on` 之後 WRITE 才會跑；`links` 顯示寫入權開
+- [ ] 2026-12-24 · 連接的服務改了就停（ADR 0067）· 上一項連好之後改一個字的 SKILL.md；或把它用的 Python 環境資料夾改名 · 不載入、Telegram 收到一則「連接的本機服務改過了」；`python -m synox links show <名字>` 說改了什麼；`links reapprove` 之後恢復、寫入權回到關
+- [ ] 2026-12-24 · 以系統管理員身分開 SYNOX 時不載入連接的服務（ADR 0067 決定 5）· 用「以系統管理員身分執行」開終端機跑 `python -m synox run`（或 doctor）· 連接的服務狀態是「SYNOX 以系統管理員身分在跑，不載入」；`data/security_audit.jsonl` 有 `link_blocked`；一般權限再開就載入
+- [ ] 2026-12-24 · 路徑上有連接點（junction）或網路磁碟機時拒絕連接 · 用 `mklink /J` 做一個指到服務資料夾的連接點，對它跑 `python -m synox link`；再對一個網路磁碟機上的資料夾跑一次 · 兩次都拒絕，說「路徑上有捷徑」／「不收網路磁碟機」
+- [ ] 2026-12-24 · 開寫入權要驗證碼 · 已設定手機驗證器時跑 `python -m synox links writer <名字> on` · 先問 6 位數；打錯不開、打對才開；`off` 不用碼
+
 - [ ] 2026-12-24 · 下載的比原本那一份舊時，Setup.bat 不再說「交棒失敗」· 真的 Windows：桌面裝著較新的 SYNOX；把較舊版本的 ZIP 解到「下載」→ 點 Setup.bat → 交棒時按 Enter · 說明「下載的比較舊、沒有換」，接著問要不要在這裡另外裝（直接 Enter＝不要，原本那一份照舊能開；輸入 N＝先關掉原本那一份再在這裡裝）
 - [ ] 2026-12-24 · 網頁的埠被別的程式占著時不會被關掉 · 先用別的程式占住 SYNOX 的網頁埠（只綁 127.0.0.1），點 Open-SYNOX.bat；安裝精靈完成頁也試一次 · 只說出那個程式的 PID 與「改 web.port 或自己關」，不問要不要關、那個程式照常在跑
 - [ ] 2026-12-24 · 安裝或更新工具時看得到它的自動排程（ADR 0061）· 裝一個 pack.json 有 `schedule` 的工具；再裝它多了一條排程的新版 · 安裝報告（網頁與終端機）列出每條排程；更新頁把新增的那條用紅字標出

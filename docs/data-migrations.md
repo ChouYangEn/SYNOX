@@ -39,6 +39,15 @@
    - 看狀態：`python -m synox doctor`（「資料版本」一段）、網頁「設定 → 電腦與備份 → 資料版本」、`python -m synox data status [--json]`。
    - 現在就升：`python -m synox data upgrade --dry-run`（只列會做什麼）、`python -m synox data upgrade`（SYNOX 開著時拒絕）。
 
+## 核心檔的版本紀錄
+
+| 檔 | 版本 | 這一版多了什麼 |
+|---|---|---|
+| `config.json` | 1 | 補上 `schema_version` |
+| `data/packs.lock` | 1 | 補上 `version` 與 `packs` 物件 |
+| `data/packs.lock` | 2 | 連接的本機服務（`linked: true`）的 `link.binding`、`link.writer`（[ADR 0067](adr/0067-local-service-bridge.md)）：1→2 把沒有 `writer` 的補成關；`binding` 不補（載入時當作 `changed`，在這台電腦重新核准一次）。沒連接的那幾筆不動 |
+| `data/pack_data.json` | 1 | 新檔 |
+
 ## 核心開發者：改一個核心檔的格式
 
 已經接上的檔登記在 `src/synox/datastore/core.py`：

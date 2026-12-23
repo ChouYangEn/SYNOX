@@ -580,6 +580,69 @@ packs/demo/
 - 程式要做的事：子指令＋`--json`，最後一行印一個 JSON 物件，結束碼 0＝成功。**回 `{"message": "…"}` 或 `{"text": "…"}` 最好**，
   會原樣給使用者；其他結構由 SYNOX 攤平（`synox/packs/render.py`：dict 一行一個 key、list 一行一項、最多 25 行）。
 
+### 連接的本機服務（`python -m synox link`；[ADR 0039](adr/0039-local-project-link.md)、[ADR 0067](adr/0067-local-service-bridge.md) 提案）
+
+這台電腦上**已經有**的命令列程式（自己的專案、別的工具），不打包、不複製，原地接進 SYNOX：服務的資料夾裡放一個**宣告資料夾**
+（就是一個 kind=cli 的工具資料夾），`python -m synox link <服務的資料夾>` 在這台電腦上看報告、確認。SYNOX 只鎖宣告資料夾；
+服務本體（宣告資料夾外面的程式與資料）不鎖、不掃、不搬，報告照實寫。**不需要任何 SYNOX 的套件**：服務只要會印 JSON（見上面 `cli`）。
+
+宣告資料夾放哪（`link` 照這個順序找，前面的找到了就不看後面的；不往更深找）：
+
+```
+<服務>/pack.json                 給的就是宣告資料夾
+<服務>/skills/<名字>/pack.json   synox-agent 結構：一個 Agent Skill 資料夾（SKILL.md）多一個 pack.json；可以好幾個
+<服務>/synox-agent/pack.json
+<服務>/synox-pack/pack.json      舊版面，相容用
+```
+
+一個最小的例子（假的服務 `todo-cli`；宣告放在 `<服務>/skills/todo/`，服務自己的環境在 `<服務>/.venv`）：
+
+```json
+{
+  "name": "todo", "title": "待辦（本機）", "summary": "看清單、加一項、清掉做完的", "version": "0.1.0",
+  "kind": "cli", "publisher": "example-dev", "access": "owner", "surfaces": ["dm"], "data": "none",
+  "capabilities": ["subprocess"], "skill": "SKILL.md",
+  "cli": {
+    "python": "C:/path/to/todo-cli/.venv/Scripts/python.exe",
+    "argv": ["{python}", "./run.py"], "cwd": ".", "json_flag": "--json", "timeout": 60,
+    "commands": [
+      {"name": "list",  "argv": ["list"], "effect": "READ", "summary": "看清單", "default": true},
+      {"name": "add",   "argv": ["add", "--text={text}"], "effect": "WRITE", "summary": "加一項",
+       "fields": [{"name": "text", "ask": "要加什麼", "required": true}]},
+      {"name": "purge", "argv": ["purge"], "effect": "DANGER", "confirm": true, "summary": "清掉做完的"}
+    ]
+  }
+}
+```
+
+`run.py` 是一支很短的啟動檔（在鎖裡）：把服務的根目錄放進模組搜尋路徑、呼叫服務的入口；服務自己的結束碼、參數方言也在這裡轉成
+SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進自己的環境的話，更好的寫法是 `"argv": ["{python}", "-m", "todo_cli"]`，
+宣告資料夾裡就沒有任何程式（`cli.python` 寫服務環境的絕對路徑；這個檔在你自己的資料夾裡，不進任何 repo）。
+
+**連接的服務比裝進來的工具多守的規則**（第 1 關就查，載入時再查）：
+
+| 規則 | 為什麼 |
+|---|---|
+| 只收 `kind: "cli"`（本機 HTTP 之後才有） | python 工具在 SYNOX 程序裡跑，不能原地接 |
+| `access` 只能 `owner`、`surfaces` 只能 `["dm"]` | 用擁有者的帳號、在擁有者的電腦上跑；不給成員、不進頻道 |
+| 一定要寫 `publisher`，**連接與每次重新核准都要一字不差輸入** | 服務本體沒掃、沒鎖，要人明確說「我信這個」 |
+| 不准 `runtime.*: "auto"`、`runtime.container`、`web.app` | SYNOX 不替它建環境、裝套件；不給手機入口 |
+| `cli.timeout`／`commands[].timeout` 最多 600 秒 | 要更久的做成服務自己的背景工作＋一個查狀態的 `READ` 指令 |
+| 有 `DANGER` 指令的服務要先設定手機驗證器才能連接 | 設計稿第 9 節 Q6 的建議（較嚴的那一邊） |
+| `DANGER` 指令預設不能排程；要排程得在 `callers` 明寫 `"schedule"` | 危險動作不自己跑 |
+
+**寫入權**（每個連接的服務一個開關，存在 `data/packs.lock` 那一筆，不在宣告裡）：**連接之後是關的**——只有 `READ` 指令能用，
+`WRITE`／`DANGER` 在 `policy.decide` 被擋（人打了回固定的一句、AI 的工具清單沒有、排程不跑）。要開：在這台電腦上
+`python -m synox links writer <名字> on`（設定了手機驗證器就要輸入 6 位數）。每次重新核准之後退回關。
+
+**改了之後**：宣告資料夾任何一個檔（`SKILL.md` 改一個字也算）、或核准時記下的「要跑的程式」（解析後的 `{python}`、外部程式、
+資料夾的真實路徑）變了＝`changed`：不載入、已經載入的下一次呼叫不執行、通知你一次。看改了什麼：`python -m synox links show <名字>`；
+重新核准：`python -m synox links reapprove <名字>`（只在這台電腦）。
+
+指令：`python -m synox link <資料夾> [--yes] [--trust-publisher <名字>]`、`python -m synox unlink <名字>`（不碰服務的任何檔）、
+`python -m synox links`（狀態：✅ 核准有效／⚠️ 改過了／❓ 資料夾不見了／❌ 宣告不合／⛔ SYNOX 以系統管理員身分在跑）。
+網頁「設定 → 功能與安裝」那一塊還沒做。
+
 ### `mcp`（stdio）
 
 接一個 **MCP 伺服器**（任何語言寫的，包括 [synox_sdk](sdk.md) 的 `serve()` 的 `--mcp`）。SYNOX 開子程序、用 stdin／stdout 講

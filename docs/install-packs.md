@@ -84,3 +84,15 @@ SYNOX 網頁的任何一頁都可以把 `.synoxpack` 拖進來：畫面會出現
 - **工程師（config.json 的 `packs.dirs`）**：`packs.dirs` 指過去的資料夾（例如別的 repo 裡的 pack）一樣不載入，而且不能「送去安裝頁」
   （那個資料夾不歸 SYNOX 管、搬不了）。在電腦上跑 `.venv\Scripts\python.exe -m synox packs lock --approve <名字>`：
   它會跑同樣的檢查、印報告，過了才鎖起來；之後重新載入（或重開 SYNOX）就會載入。改了檔案要再跑一次。
+
+## 接這台電腦上已經有的程式（連接的本機服務）
+
+自己的專案或別的工具已經在這台電腦上、會印 JSON 的話，不用打包：在它的資料夾裡放一個宣告資料夾（pack.json＋SKILL.md），然後
+
+```
+python -m synox link <它的資料夾>
+```
+
+看報告、輸入發行者、確認。SYNOX 不複製任何檔、只鎖宣告資料夾；**連接之後只能讀**，要讓它可以寫再跑
+`python -m synox links writer <名字> on`。格式、規則與限制見 [pack-format.md](pack-format.md)「連接的本機服務」，
+安全的部分見 [security.md](security.md)「連接的本機服務」。網頁上的那一塊還沒做。

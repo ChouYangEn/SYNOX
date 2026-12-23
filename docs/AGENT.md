@@ -383,6 +383,16 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     `llm.prompt_cache`（auto＝只有 Anthropic API 來源送 `cache_control`）、`llm.keep_alive`（auto＝不送）、本地 Qwen3 系列關思考（`llm.think: true` 不關）：
     伺服器回 400 而且提到我們補的欄位＝拿掉再送**一次**；使用者在 `source_options` 寫了的不蓋。工具結果 auto 上限：有預算（設定或伺服器回報）3000、沒有 12000。
 
+38. **連接的本機服務一律經 `packs/link.py`**（[adr/0039](adr/0039-local-project-link.md)＋[adr/0067](adr/0067-local-service-bridge.md)，提案）：鎖的那一筆 `linked: true`＋`link`
+    （`source`、`root`、`binding`、`writer`；`packs.lock` 2 版，`datastore/core.py` 的 1→2 步驟），`files` 多一個不是檔名的記號 `lock.LINK_MARKER`
+    （讀 `files` 一律經 `lock.files_of`）。**連接、重新核准、取消、開關寫入權只在這台電腦**（`link.here_problem`：via 只收 `console`／`web-local`，
+    來源是聊天／手機入口／AI／排程／背景工作一律拒；網頁那條路要先過 `guard.web_api.is_local` 才准用 `web-local`），發行者每次都要輸入，
+    要解鎖的照 `link.unlock_problem`。**寫入權的判斷只在 `policy.decide`（`link_check` → `link.policy_refusal`）**：關著＝`WRITE`／`DANGER` 不給
+    （人、AI、排程同一條）；`DANGER` 沒在 `callers` 明寫 `schedule`＝排程不給；寫入權每次都讀鎖（`link.writer_on`），不要快取在 `Pack` 上。
+    loader 載入前過 `link.load_gate`（提權＝`blocked-elevated`、收緊表、`changed`），每次叫子程序前 `Pack.tampered_since_load` 連綁定一起對；
+    同一個服務的寫入用 `link.lock_for(pack)` 排隊。不要加讓連接的服務繞過這些的捷徑（自動重核准、只改說明自動放行、聊天裡核准、提權照載入）；
+    要放寬任何一條先寫 ADR、由維護者決定。測試一律換掉 `link._probe`（提權）與 `JsonCli.call`（不執行外部程式）。
+
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；
   0＝450 秒），`llm.max_total_timeout` 是很寬的總上限（1800）——不要改回「總時限」，CPU 上的模型一直在吐字時不能砍。
