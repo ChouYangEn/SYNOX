@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0066，下一份是 **0067**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0067，下一份是 **0068**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -96,5 +96,6 @@
 | [0064](0064-child-process-lifecycle.md) | （原本叫 0058，與 dev 撞號改號）子程序與記憶體的一生：一本帳（`synox/procs.py`，`app.on_stop`＋atexit 全收）、會開孫程序的一律整棵樹開與收（Windows KILL_ON_JOB_CLOSE 的 Job Object，SYNOX 當掉也收）、`claude -p` 逾時也殺整棵樹、同時最多 4 個、`--no-session-persistence`；只有重開才放得掉的（移除／升級過的 Python 工具）列進「🔄 重新啟動」的原因；修訂 0051 §8 | 已實作第一批（分支 `claude/process-lifecycle`；Windows 真機待驗） |
 | [0065](0065-deferred-recovery-and-catch-up.md) | （原本叫 0059，與 dev 撞號改號）AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；免費的用量查詢（§2 已被 0066 取代）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
 | [0066](0066-quota-oracle-hook.md) | （原本叫 0060，與 dev 撞號改號）工具提供的額度查詢（quota oracle）接點：pack.json `quota.sources`＋`pack.quota_oracle(fn)`（SDK 0.2.7、只收 kind=python）、只問載入成功且有鎖的工具、系統來源＋45 秒逾時、不疊執行緒、回的只當資料；說用完了＝晚點再試，說還有＝仍要真的探測，最多 6 小時一定真的探測；取代 0065 §2 | 已實作（分支 `claude/quota-oracle-hook`；真機待驗） |
+| [0067](0067-local-service-bridge.md) | （原本叫 0063，與 dev 撞號改號）本機服務接頭（0039 的增補）：連接的服務預設唯讀（每個服務一個寫入開關，預設關）、核准蓋到綁定（解析後的直譯器與程式路徑進指紋）、SYNOX 提權時不載入、本機 HTTP 的 `kind: "http"`（固定 loopback、端點白名單、一定要權杖）；設計稿 [design/20261218-local-service-bridge.md](../design/20261218-local-service-bridge.md) | 提案（還沒有程式；待決題在設計稿第 9 節） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。
