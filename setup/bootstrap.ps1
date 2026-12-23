@@ -314,7 +314,19 @@ function Invoke-OtherSynox {
     $setUpHere = Test-Path -LiteralPath (Join-Path $Root 'config.json')
     if ($setUpHere) { Stop-SynoxIn $Root }                      # 這裡也裝過、也許正開著：先關掉，免得兩份互搶
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'update.ps1') -Into $other -Yes | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw (Tr 'other_handoff_failed') }
+    $handoff = $LASTEXITCODE
+    if ($handoff -eq 4) {
+        # 4＝下載的比原本那一份舊，update.ps1 沒有換（-Yes 不會換回舊版）：不是失敗。說清楚，問要不要在這裡另外裝（預設不要）
+        Write-Host ''
+        $answer = "$(Read-Host (Tr 'other_older_question' $other))".Trim()
+        if ($answer -match '^[nN]') {
+            Say (Tr 'other_stopping' $other)
+            Stop-SynoxIn $other
+            return 'continue'
+        }
+        return 'done'
+    }
+    if ($handoff -ne 0) { throw (Tr 'other_handoff_failed') }
     Write-Host ''
     Say (Tr 'other_done' $other)
     if ($setUpHere) {

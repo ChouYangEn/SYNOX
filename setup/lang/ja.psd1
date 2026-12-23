@@ -86,6 +86,7 @@
     other_question        = 'Enter で既存のものを更新、N で別にインストール、Q で終了'
     other_stopping        = '既存の SYNOX（{0}）を止めています…'
     other_handoff_failed  = '既存の SYNOX を更新できませんでした（理由は上）。既存のものは壊れていません。'
+    other_older_question  = 'ダウンロードしたものは既存の SYNOX（{0}）より古いため、何も変更していません。N を入力すると、この古い版をここに別にインストールします。Enter だけ＝終了して既存のものを使い続けます'
     other_done            = '既存の SYNOX を更新して再起動しました：{0}。今後はデスクトップの SYNOX ショートカットを使ってください。'
     other_delete_setup    = 'このフォルダー（{0}）にも別の設定とデータがあります。削除するには DELETE と入力して Enter、Enter だけなら残します'
     other_delete_fresh    = 'このダウンロードしたフォルダーはもう不要です：{0}。Enter で削除、N で残します'

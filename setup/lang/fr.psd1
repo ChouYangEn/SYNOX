@@ -86,6 +86,7 @@
     other_question        = 'Entrée = mettre à jour la copie existante ; N = copie séparée ; Q = quitter'
     other_stopping        = 'Arrêt du SYNOX existant ({0})...'
     other_handoff_failed  = 'Impossible de mettre à jour la copie existante (raison ci-dessus) ; elle n’a pas été abîmée.'
+    other_older_question  = 'Le téléchargement est plus ancien que la copie existante ({0}) : rien n’a été changé. Tapez N pour installer cette ancienne version comme copie séparée ici ; Entrée seule = quitter et garder la copie existante'
     other_done            = 'Le SYNOX existant est à jour et a redémarré : {0}. Utilisez désormais le raccourci SYNOX du bureau.'
     other_delete_setup    = 'Ce dossier ({0}) a aussi été installé et a ses propres réglages et données. Tapez DELETE puis Entrée pour le supprimer ; Entrée seule = le garder'
     other_delete_fresh    = 'Ce dossier téléchargé n’est plus utile : {0}. Entrée = le supprimer ; N = le garder'

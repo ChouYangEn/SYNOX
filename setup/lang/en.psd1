@@ -86,6 +86,7 @@
     other_question        = 'Press Enter to update the existing copy; type N for a separate copy; type Q to exit'
     other_stopping        = 'Stopping the existing SYNOX ({0})...'
     other_handoff_failed  = 'Could not update the existing copy (reason above); it was not damaged.'
+    other_older_question  = 'The download is older than the existing copy ({0}), so nothing was changed. Type N to install this older version as a separate copy here; just Enter = exit and keep using the existing copy'
     other_done            = 'The existing SYNOX is updated and running again: {0}. From now on just use the SYNOX shortcut on the desktop.'
     other_delete_setup    = 'This folder ({0}) was also set up and has its own settings and data. Type DELETE and press Enter to delete it; just Enter = keep it'
     other_delete_fresh    = 'This downloaded folder is no longer needed: {0}. Press Enter to delete it; type N to keep it'

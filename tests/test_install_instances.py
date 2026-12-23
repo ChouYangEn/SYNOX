@@ -372,6 +372,25 @@ def test_update_can_hand_a_download_over_to_the_installed_copy():
     assert text.encode("utf-8").count(b"\r\n") > 100                        # CRLF
 
 
+def test_setup_handoff_to_a_newer_copy_is_not_reported_as_a_failure():
+    """Setup.bat 交棒一定帶 -Yes，「下載的比較舊，真的要換回去嗎？」永遠問不到：以前 update.ps1 回 1，
+    Setup.bat 當成「更新失敗」（other_handoff_failed）整個停掉。現在沒換＝結束碼 4，Setup.bat 說清楚、問要不要另外裝。"""
+    update = _ps("update.ps1")
+    into = update[update.index("function Invoke-Into"):update.index("function Invoke-InstallHere")]
+    older = into[into.index("-eq 'ahead'"):into.index("Say (T 'into_copy')")]
+    assert older.count("return 4") == 2 and "return 1" not in older and "return 0" not in older
+    assert "into_older_kept" in update.split("'en' = @{", 1)[1]                 # 兩種語言都有這句
+    assert "into_older_kept" in update.split("'zh' = @{", 1)[1].split("'en' = @{", 1)[0]
+    boot = _ps("bootstrap.ps1")
+    other = boot[boot.index("function Invoke-OtherSynox"):boot.index("# ── Python")]
+    handoff = other[other.index("-Into $other -Yes"):]
+    assert handoff.index("-eq 4") < handoff.index("other_handoff_failed")       # 4 先接住，不是失敗
+    older_branch = handoff[handoff.index("-eq 4"):handoff.index("other_handoff_failed")]
+    assert "other_older_question" in older_branch and "'^[nN]'" in older_branch
+    assert older_branch.index("Stop-SynoxIn $other") < older_branch.index("return 'continue'")
+    assert "return 'done'" in older_branch                                      # 預設：結束，原本那一份照舊
+
+
 def test_keep_lists_agree():
     from synox.update.prepare import KEEP
     assert set(KEEP) <= set(instances.KEEP)
