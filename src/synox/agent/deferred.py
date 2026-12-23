@@ -173,6 +173,7 @@ def backoff(tries: int, rand: Callable[[], float] = random.random) -> float:
 KEEP_AFTER_RESET = 3600.0                        # 知道幾點恢復時，期限至少到恢復後一小時（0065 §1）
 EXPIRES_MAX_H = 8 * 24                           # 延長的期限最多幾小時（週額度最長 7 天，多留一天）
 JITTER_MAX_S = 120.0                             # retry_after 之後最多再多等幾秒（docs/adr/0065 §1：額度一回來就要做）
+QUOTA_MIN_RECHECK_S = 60.0                       # 額度查詢說「用完了」之後，最快多久再問（說「0 秒後恢復」也一樣，不要每 5 秒問一次）
 
 
 def jitter(seconds: float, rand: Callable[[], float] = random.random) -> float:
@@ -1049,6 +1050,8 @@ class Releaser:
         wait = answer.wait
         left = quota.MAX_SKIP_S - (now - self.quota_skip_since)
         if wait is not None:
+            if wait < QUOTA_MIN_RECHECK_S:        # 說用完了、又說馬上恢復（wait_s 0、reset_at 已經到了）：自相矛盾，照退避（至少 60 秒）
+                wait = max(QUOTA_MIN_RECHECK_S, backoff(self.probe_failures, self._rand))
             wait = max(0.0, min(wait, left))      # 最晚到「一定要真的探測」那一刻
         self.unclear = 0
         self._probe_failed(job, now, wait)
