@@ -490,16 +490,18 @@ def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, 
         say(res["lines"][-1])
         return res
 
-    busy = [i for i in todo if (loaded or _loaded)(i.name)]
-    if busy:
-        # 這個程序已經載入了它（例如讀設定就載入了 cryptography）：在這裡跑 pip 會在檔案被鎖住時換到一半，
-        # 留下一半新一半舊的套件（真的發生過）。交給 Start.bat 在開 SYNOX 之前、乾淨的程序裡補（synox/envcheck.py）。
+    # 這個程序已經載入了的套件（例如讀設定就載入了 cryptography）：在這裡跑 pip 會在檔案被鎖住時換到一半，
+    # 留下一半新一半舊的套件（真的發生過）。只有**這幾個**交給 Start.bat 在開 SYNOX 之前、乾淨的程序裡補
+    # （synox/envcheck.py）；其他的（例如網頁上剛選的「安裝 LLOP」）照常裝。
+    busy_names = {canonical(i.name) for i in todo if (loaded or _loaded)(i.name)}
+    now_todo = [i for i in todo if canonical(i.name) not in busy_names]
+    if not now_todo:
         result["busy"] = True                                # 不是失敗：下次開之前會補，不能觸發退避
         return _finish(data_dir, state, result, todo, {i.name: TEXT["why_busy"] for i in todo},
                        TEXT["how"].format(cmd=cmd_hint), say, log=False)
-    say(TEXT["fixing"].format(items=_items_text(todo)))
+    say(TEXT["fixing"].format(items=_items_text(now_todo)))
     cmd = [python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--timeout", "20",
-           "--retries", "1", *args]
+           "--retries", "1", *pip_args(now_todo)]
     env = dict(os.environ if environ is None else environ)
     env["PIP_NO_INPUT"] = "1"
     env.pop("PIP_USER", None)
@@ -515,7 +517,7 @@ def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, 
     except OSError as e:
         output, why = f"$ {' '.join(cmd)}\n{e}", TEXT["why_no_pip"].format(e=e)
     _write_log(data_dir, output)
-    logging.info("[DEPS] pip install %s -> %s", args, why or "ok")
+    logging.info("[DEPS] pip install %s -> %s", pip_args(now_todo), why or "ok")
     after = plan(proj, extras, have, requires, pk=pk)
     left = {canonical(i.name) for i in after}
     fixed = [i for i in todo if canonical(i.name) not in left]
@@ -527,7 +529,10 @@ def _sync(root, data_dir, *, say, run, have, requires, python, prefix, environ, 
         state["last"] = result
         _save_quietly(data_dir, state)
         return result
-    reasons = {i.name: (why or TEXT["why_still"]) for i in after}
+    reasons = {i.name: (TEXT["why_busy"] if canonical(i.name) in busy_names else (why or TEXT["why_still"]))
+               for i in after}
+    if all(canonical(i.name) in busy_names for i in after):
+        result["busy"] = True                                # 剩下的都是「正在用」：不是失敗，不觸發退避
     return _finish(data_dir, state, result, after, reasons, TEXT["how"].format(cmd=cmd_hint), say)
 
 

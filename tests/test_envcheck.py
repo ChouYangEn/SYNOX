@@ -126,6 +126,69 @@ def test_running_synox_never_pips_a_package_it_has_loaded(tmp_path):
     assert not result.get("busy") and "上次自動補裝沒成功" not in " ".join(result["lines"])
 
 
+def test_clean_process_does_not_load_what_it_has_to_repair(tmp_path):
+    """Start.bat 的乾淨程序：`from synox.update import deps` 以前會連帶載入 synox.packs → 保管箱 → cryptography，
+    於是 busy 檢查把整張清單跳過，舊的 cryptography 永遠升不上去。現在乾淨程序真的升得到它。"""
+    import subprocess
+    import sys
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "synox"\ndependencies = ["cryptography>=99"]\n')
+    (root / ".venv").mkdir()
+    script = (
+        "import json, sys\n"
+        "from synox import envcheck\n"
+        "from synox.update import deps\n"
+        "ran = []\n"
+        "class Done:\n"
+        "    returncode, stdout, stderr = 0, '', ''\n"
+        "def run(cmd, **kw):\n"
+        "    ran.append(cmd)\n"
+        "    return Done()\n"
+        "out = {}\n"
+        "def sync(root, data, say):\n"
+        "    out['r'] = deps.sync(root, data, say=say, run=run, have=lambda n: '44.0.0', requires=lambda n: [],\n"
+        "                         prefix=root + '/.venv', environ={})\n"
+        "envcheck.run_check(sys.argv[1], dists_fn=lambda: [], say=lambda s: None, sync=sync)\n"
+        "print(json.dumps({'loaded': sorted(m for m in sys.modules if m.split('.')[0] == 'cryptography'),\n"
+        "                  'busy': bool(out['r'].get('busy')), 'pip': [c[-1] for c in ran]}))\n")
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(envcheck.__file__)), "PYTHONUTF8": "1"}
+    proc = subprocess.run([sys.executable, "-c", script, str(root)], capture_output=True, text=True, env=env,
+                          timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got == {"loaded": [], "busy": False, "pip": ["cryptography>=99"]}
+
+
+def test_only_the_loaded_packages_wait_for_the_next_start(tmp_path):
+    """網頁「安裝 LLOP」：正在跑的 SYNOX 載入了 cryptography（而它剛好也要升）——選裝組的套件照樣裝，
+    只有 cryptography 等下次開之前補。"""
+    root = tmp_path
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "synox"\ndependencies = ["cryptography>=45"]\n'
+        '[project.optional-dependencies]\nllop = ["llopkit>=1.0"]\n')
+    (root / ".venv").mkdir()
+    deps.set_extras(str(root / "data"), add=["llop"])
+    have = {"cryptography": "44.0.0"}
+    ran = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        have["llopkit"] = "1.2"
+        return Done()
+
+    result = deps.sync(str(root), str(root / "data"), say=lambda s: None, run=run, have=have.get,
+                       requires=lambda n: [], prefix=str(root / ".venv"), environ={}, force=True,
+                       loaded=lambda name: name == "cryptography")
+    assert [c[-1] for c in ran] == ["llopkit>=1.0"]                     # 沒有 cryptography：它被這個程序鎖著
+    assert [i["name"] for i in result["fixed"]] == ["llopkit"]
+    assert [(p["name"], p["reason"]) for p in result["problems"]] == [("cryptography", deps.TEXT["why_busy"])]
+    assert result["busy"] and not result["ok"]                          # 剩下的只是「正在用」：不觸發退避
+
+
 def test_cli_turns_a_broken_package_into_instructions(monkeypatch, capsys):
     def boom(args):
         raise ImportError("cannot import name 'fernet' from 'cryptography.hazmat.bindings._rust'",
