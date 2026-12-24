@@ -33,7 +33,7 @@ env:
   LIBS_REPO: "ChouYangEn/SYNOX_Libs"
   LIBS_TAG: "v0.7.0-alpha.1"
   LIBS_TOOLS_ZIP: "tools-0.7.0-alpha.1.zip"
-  LIBS_TOOLS_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  LIBS_TOOLS_SHA256: "17395d7d36f485ee8fdb62862a81103bbad65bbab2cbfaff058753805a3cefc6"
   # Inno Setup 6 (synox.iss is written for 6.x), official installer from the jrsoftware/issrc GitHub release.
   INNO_VERSION: "6.7.4"
   INNO_TAG: "is-6_7_4"
