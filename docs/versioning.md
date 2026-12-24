@@ -2,7 +2,7 @@
 
 - 狀態：**已採用**（擁有者 2026-11-14；2026-11-19 補齊排序、升級矩陣、錯版補救、通道與相容欄位：[adr/0043](adr/0043-version-order-and-upgrade-matrix.md)）。
   工具：`scripts/release.py`（升號、檢查、發佈說明、簽章）、`scripts/check_version_consistency.py`（發佈前的版本一致檢查）。
-- 目前版本：`0.3.0-alpha.7`（dev 上的下一版，還沒發佈；最新發佈的是 tag `v0.3.0-alpha.6`，見 §13）
+- 目前版本：`0.3.0-alpha.7`（tag `v0.3.0-alpha.7` 跟著這一版打；上一個 tag 是 `v0.3.0-alpha.6`，見 §13）
 - 自己會更新：**有**（[adr/0023](adr/0023-updates-and-hotfixes.md)、[adr/0047](adr/0047-web-update-and-deps-sync.md)）：「檢查更新」（按了才查；每週檢查要自己打開）、
   ZIP 裝的在網頁按「更新到 X」（有簽章的版本）或用 `Update.bat`、退回用網頁「回到上一版」或 `Update.bat -Rollback`；換了版本之後啟動時自動補齊套件。
 
@@ -299,7 +299,7 @@ python scripts/release.py bump alpha --planned # dev → 0.2.3-alpha.1（未發�
 |---|---|---|---|
 | **SYNOX 本體** | `pyproject.toml`＋`src/synox/__init__.py` | `0.2.2-alpha.4`（2026-11-23，tag `v0.2.2-alpha.4` 待打）；上一個 tag `v0.2.2-alpha.3` | 這份文件；tag `vX.Y.Z`（SYNOX repo） |
 | **SDK**（給工具的介面合約） | 只寫在 `src/synox/sdk/author.py` 的 `SDK_VERSION`；`sdk/synox_sdk.py`、`sdk/pyproject.toml`（`synox-sdk` 套件）都讀它 | 0.2.7 | **跟著 SYNOX 一起發**（在 `sdk/` 裡），沒有自己的 tag／PyPI。不相容的改動升 MINOR（0.x），只加 API 升 PATCH（[sdk.md](sdk.md)「SDK 版本」） |
-| **工具庫 SYNOX_Libs** | 另一個 repo；`VERSION`、每個工具 pack.json 的 `version`；發佈頁的 `index.json`（名字、版本、`requires`、sha256）與 `tools-<版本>.zip` | `v0.3.1`（安裝程式帶 `tools-0.3.1.zip`；網頁工具庫讀 `v0.3.1` 的 `index.json`；都還是 pre-release） | 自己的 tag 與 release。SYNOX 的網頁工具庫固定讀 `OFFICIAL_INDEX_URL`（釘一個 tag；工具庫標成 Latest 之後改成 `latest/download`，[release-playbook.md](release-playbook.md) 第 2 節），安裝程式的 workflow 釘 `LIBS_TAG`／sha256 |
+| **工具庫 SYNOX_Libs** | 另一個 repo；`VERSION`、每個工具 pack.json 的 `version`；發佈頁的 `index.json`（名字、版本、`requires`、sha256）與 `tools-<版本>.zip` | `v0.7.0-alpha.1`（安裝程式帶 `tools-0.7.0-alpha.1.zip`；網頁工具庫讀 `v0.7.0-alpha.1` 的 `index.json`；都還是 pre-release） | 自己的 tag 與 release。SYNOX 的網頁工具庫固定讀 `OFFICIAL_INDEX_URL`（釘一個 tag；工具庫標成 Latest 之後改成 `latest/download`，[release-playbook.md](release-playbook.md) 第 2 節），安裝程式的 workflow 釘 `LIBS_TAG`／sha256 |
 
 **誰改了什麼、誰要跟著升**：
 
