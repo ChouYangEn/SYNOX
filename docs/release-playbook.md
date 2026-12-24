@@ -9,7 +9,7 @@
 | | 版本 | GitHub 發佈 | 會影響什麼 |
 |---|---|---|---|
 | SYNOX | `0.2.2-alpha.4`（2026-11-23 準備中，tag `v0.2.2-alpha.4` 還沒打；[versioning.md](versioning.md) §13） | 已發：`v0.2.1-alpha.1`、`v0.2.1-beta.2`、`v0.2.2-alpha.1`、`v0.2.2-alpha.2`、`v0.2.2-alpha.3`（`v0.2.1-beta.1` 有 tag 沒發佈）；全是預覽版，**沒有正式版**。GitHub 的 Latest 標在 `v0.2.2-alpha.2` | `Update.bat`／「檢查更新」問 `releases/latest`：版本有尾巴＝「還沒有正式版」；測試版那一行列最新的預覽版（[versioning.md](versioning.md) §7） |
-| SYNOX_Libs（工具庫＋衣櫃） | `v0.3.1`（安裝程式與發佈 ZIP 都帶它的 `tools-0.3.1.zip`） | `v0.2.0`、`v0.3.0`、`v0.3.1` 都是 pre-release，還沒有標成 Latest 的 | SYNOX 網頁工具庫的 `catalog.OFFICIAL_INDEX_URL` 釘在 `v0.3.1`（第 2 節）、Libs 的 `LINK_MODE = "tag"` |
+| SYNOX_Libs（工具庫＋衣櫃） | `v0.7.0-alpha.1`（安裝程式與發佈 ZIP 都帶它的 `tools-0.7.0-alpha.1.zip`；24 個工具＋28 套外觀） | `v0.2.0`～`v0.7.0-alpha.1` 都是 pre-release，還沒有標成 Latest 的 | SYNOX 網頁工具庫的 `catalog.OFFICIAL_INDEX_URL` 釘在 `v0.7.0-alpha.1`（第 2 節）、Libs 的 `LINK_MODE = "tag"` |
 | 發佈簽章公鑰 | 兩把（現用＋備用，`signing.RELEASE_PUBLIC_KEYS`）；`v0.2.2-alpha.1` 起每一版都附 `release.json`＋`.sig` | — | 有簽章的版本：`Update.bat` 一定驗簽章、網頁可以一鍵更新；沒簽章的版本仍要 `Update.bat -AllowUnsigned` |
 
 ---
@@ -144,8 +144,8 @@ python scripts/release.py bump alpha --planned     # dev → 下一版（未發�
 |---|---|---|
 | SYNOX「⬇ 下載」（介紹頁、安裝教學） | `docs/landing/page.html`、`docs/guide/index.html` | 指**這一版**發佈頁上的 `SYNOX-<版本>.zip`（`…/releases/download/v<版本>/SYNOX-<版本>.zip`）與 `SYNOX-Setup-<版本>.exe`；版本、檔名、網址是組頁面時從 `pyproject.toml` 算的（`scripts/release.py` 的 `download_info`），不手改。**每次發版重組＋重新發佈**（第 7 節）。不用 `releases/latest`：GitHub 標成 Latest 的不一定是最新的測試版 |
 | `Update.bat`、「檢查更新」 | `update/check.py` 寫死 `api.github.com/repos/…/SYNOX/releases/latest` | GitHub 的 Latest 標記；**不用改程式**。只有標成 Latest、不是 pre-release、不是草稿的才算 |
-| 工具庫的公開頁、README | SYNOX_Libs `scripts/links.py` 的 `LINK_MODE` | `"tag"`（現在）：`releases/download/v<VERSION>/<name>-<版本>.synoxpack`（現在是 `v0.3.1`）；`"latest"`：`releases/latest/download/<name>.synoxpack`（別名，網址不用再改） |
-| SYNOX 網頁的工具庫、`synox tools check／update`、每週檢查 | SYNOX `src/synox/packs/catalog.py` 的 `OFFICIAL_INDEX_URL` | 現在釘 `…/releases/download/v0.3.1/index.json`（見下） |
+| 工具庫的公開頁、README | SYNOX_Libs `scripts/links.py` 的 `LINK_MODE` | `"tag"`（現在）：`releases/download/v<VERSION>/<name>-<版本>.synoxpack`（現在是 `v0.7.0-alpha.1`）；`"latest"`：`releases/latest/download/<name>.synoxpack`（別名，網址不用再改） |
+| SYNOX 網頁的工具庫、`synox tools check／update`、每週檢查 | SYNOX `src/synox/packs/catalog.py` 的 `OFFICIAL_INDEX_URL` | 現在釘 `…/releases/download/v0.7.0-alpha.1/index.json`（見下） |
 | 安裝程式帶的工具庫 | `.github/workflows/build-installer.yml` 的 `LIBS_TAG`＋sha256 | 每次換工具庫 tag 都要改（[release-build.md](release-build.md)「釘住的版本與 sha256」） |
 
 **SYNOX 的 `OFFICIAL_INDEX_URL` 什麼時候要改**：SYNOX_Libs 有一個**不是 pre-release、標成 Latest** 的發佈之後

@@ -29,14 +29,21 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "skill": "SKILL.md",
       "storage": "vault",                        vault（pack.store 落地是密文）｜plain
       "web": {"panel": "panel.html",             選用：Web UI 工具頁的面板（pack 資料夾裡的一個 .html）
-              "api": ["GET /summary"]}           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "api": ["GET /summary"],           面板能打的 GET /api/packs/<name>/<route>（pack 用 pack.web_route 掛）
+              "glance": {"route": "today",       選用：工具摘要卡由這個 route 回答（字串＝只有 route）；
+                         "actions": ["checkin"]}}  卡片上可以按的自己的指令（白名單；packs/glance.py、ADR 0060）
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
+      "quota": {"sources": ["claude_code"]}      選填（kind=python）：這個工具提供「額度查詢」——AI 來源的額度用完了沒、
+                                                 幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0066）
       "warnings": [{"code": "vendor_no_security_guarantee",   選填：標記警告（packs/packwarn.py、ADR 0041）；
                     "text": "官方不保證安全",                 列表、安裝報告、/help、doctor、給 AI 的清單都顯示；
                     "advice": "建議在 docker 或 sandbox 執行"}],  第一次啟用要擁有者確認（--accept-warning <code>）
       "help": {"featured": ["add"],              選填：指令的白話說明與範例（/help 的卡片、網頁「💡 範例」；只給人看、不進 AI）
                "commands": {"add": {"plain": "把一筆花掉的錢記下來", "examples": [{"text": "120 午餐", "note": "…"}],
                                     "alias_suggest": ["記帳"]}}}      規則在 synox/helpui/examples.py（安裝時嚴格、載入時壞的丟掉）
+      "schedule": [{"id": "daily", "command": "summary", "at": "08:00", "every": "day"}],   選填：時間觸發（kind=cli／python）
+      "on": [{"id": "x", "when": {"task": "pack.a", "tag": "t"}, "command": "c"}]            選填：事件觸發（連動規則）
+                                                 規則在 synox/packs/automation.py（ADR 0061；安裝時嚴格、載入時壞的那一條不排）
     }
 
 pack.json v2（架構 v1 §4；在上面之上加欄位，舊的 pack 照舊可讀）：
@@ -298,7 +305,7 @@ class Manifest:
     cli: dict = field(default_factory=dict)
     auth: str = ""
     requires: dict = field(default_factory=dict)
-    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …]}（已檢查）
+    web: dict = field(default_factory=dict)       # {"panel": "panel.html"|"", "api": ["summary", …], "glance": ""}（已檢查）
     raw: dict = field(default_factory=dict, repr=False)
     # ── v2 ──
     v2: bool = False
@@ -321,6 +328,8 @@ class Manifest:
     stage_declared: bool = False
     # 工具健康的自我檢查（選填；{"check": "<這個 pack 的一個唯讀指令名>"}，docs/tool-health.md）
     health: dict = field(default_factory=dict)
+    # 額度查詢（選填；{"sources": ["claude_code", …]}，ADR 0066、agent/quota.py）：沒寫或寫壞了（載入時）＝{}
+    quota: dict = field(default_factory=dict)
     # 指令的白話說明與範例（選填；最上層的 help 區塊＋cli 的 commands[].plain／examples，synox/helpui/examples.py）
     help: dict = field(default_factory=dict)
     # 範圍（ADR 0025 §3，只能收緊）：哪些指令只收誰叫（human／remote／ai／schedule／system）、哪些一定要先解鎖
@@ -338,6 +347,8 @@ class Manifest:
     warning_problems: List[str] = field(default_factory=list)
     # 資料版本（選填的 data_schema；synox/datastore/packdata.py、ADR 0044）：{"version": N, "files": [...]}；沒寫＝{}
     data_schema: dict = field(default_factory=dict)
+    # 排程與自動化（選填的 schedule／on；packs/automation.py、ADR 0061）：整理過的 {"schedule": [...], "on": [...]}；沒寫＝兩個空清單
+    automation: dict = field(default_factory=lambda: {"schedule": [], "on": []})
 
     @property
     def warning_codes(self) -> List[str]:
@@ -536,14 +547,15 @@ def parse_app(raw, folder: str, kind, problems: List[str]) -> Optional[dict]:
             "exports": exports, "files": files, "remote": bool(remote)}
 
 
-def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False) -> dict:
-    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None}；不合的寫進 problems。
+def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = False, cli_commands=None) -> dict:
+    """pack.json 的 web → {"panel": 相對路徑或 "", "api": [route…], "app": C2 或 None, "glance": route 或 "",
+    "glance_actions": [指令名…]}；不合的寫進 problems。
     web.app 寫壞了：安裝時（strict）拒；已裝的舊工具載入時當作沒有 app（整個工具照樣載入）。"""
     if raw in (None, {}):
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     if not isinstance(raw, dict):
         problems.append("web 要是物件")
-        return {"panel": "", "api": [], "app": None}
+        return {"panel": "", "api": [], "app": None, "glance": "", "glance_actions": []}
     app_problems: List[str] = []
     app = parse_app(raw.get("app"), folder, kind, app_problems)
     if app_problems:
@@ -571,7 +583,19 @@ def parse_web(raw, folder: str, problems: List[str], kind=None, strict: bool = F
             problems.append(f"web.api 的 {item!r} 要寫成 \"GET /名字\"（小寫英數字、-、_；只支援 GET）")
         else:
             routes.append(m.group(1))
-    return {"panel": panel, "api": routes, "app": app}
+    # 工具摘要卡（ADR 0060）：web.glance 的 route 寫了＝也宣告了 GET /<route>（沿用 web.api 的管線）；
+    # actions 是卡片上可以按的自己的指令（白名單）。安裝時（strict）寫錯就拒；已裝的舊工具載入時只丟掉 glance、記 log。
+    from synox.packs import glance as pack_glance
+    glance, glance_actions, glance_bad = pack_glance.parse_decl(
+        raw, kind, cli_commands if kind == "cli" and isinstance(cli_commands, list) else None)
+    if glance_bad:
+        if strict:
+            problems.extend(glance_bad)
+        else:
+            logging.warning("[PACKS] %s: web.glance ignored: %s", os.path.basename(folder), "；".join(glance_bad))
+    if glance and glance not in routes:
+        routes.append(glance)
+    return {"panel": panel, "api": routes, "app": app, "glance": glance, "glance_actions": glance_actions}
 
 
 def norm_effect(value) -> str:
@@ -761,6 +785,28 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
     return out
 
 
+QUOTA_SOURCES = ("claude_code", "anthropic", "openai", "gemini", "openai_compat", "local")   # 跟 agent/quota.py 同一份
+
+
+def quota_problem(raw: dict, kind) -> "tuple[dict, str]":
+    """pack.json 的 quota（選填，ADR 0066）：{"sources": ["claude_code", …]}——這個工具提供「額度查詢」，
+    延後佇列（agent/deferred.py）探測之前先問它「那個 AI 來源的額度用完了沒、幾點恢復」。
+    只收 kind=python（install 裡用 pack.quota_oracle(fn) 登記函式）；sources 是 QUOTA_SOURCES 裡的名字、不重複、不空。
+    回 (整理過的 quota, 問題)；沒寫＝({}, "")。"""
+    if "quota" not in raw:
+        return {}, ""
+    value = raw.get("quota")
+    if not isinstance(value, dict) or set(value) - {"sources"}:
+        return {}, 'quota 要是 {"sources": ["claude_code"]}（這個工具能查哪些 AI 來源的額度）'
+    if kind != "python":
+        return {}, f"quota（額度查詢）只給 kind=python 的工具（現在是 {kind}）"
+    sources = value.get("sources")
+    if (not isinstance(sources, list) or not sources or len(set(map(str, sources))) != len(sources)
+            or any(s not in QUOTA_SOURCES for s in sources)):
+        return {}, f"quota.sources 要是不重複、不空的清單，只能寫 {'、'.join(QUOTA_SOURCES)}"
+    return {"sources": list(sources)}, ""
+
+
 def health_problem(raw: dict, kind, cli: dict) -> "tuple[dict, str]":
     """pack.json 的 health（選填）：{"check": "<指令名>"}——工具壞掉、冷卻到了，SYNOX 用它重新檢查（不叫 AI）。
     指到的一定要是這個 pack 裡**唯讀**、不用填參數的指令：kind=cli 是 cli.commands 裡 effect=READ、沒有沒預設值的必填欄位、
@@ -812,10 +858,10 @@ def _cli_routes(web_raw: dict, api: List[str], commands: List[dict], problems: L
         target = mapping.get(route, route)
         c = by_name.get(target)
         if c is None:
-            problems.append(f"web.api 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
+            problems.append(f"web.api／web.glance 的 {route} 沒有對應的 command（cli pack 用同名的 command 或 web.routes 指定）")
         elif norm_effect(c.get("effect")) not in ("", "READ") or \
                 any(isinstance(f, dict) and f.get("required") for f in c.get("fields") or []):
-            problems.append(f"web.api 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
+            problems.append(f"web.api／web.glance 的 {route} 對應的 command {target} 要是 READ、而且沒有必填欄位")
         else:
             out[route] = target
     return out
@@ -1229,8 +1275,15 @@ def pack_version_problem(name: str, spec: str, version: Optional[str]) -> str:
 
 # ── agent 區塊（ADR 0030；agent/index.py 彙整成索引） ──────────────────
 
-AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs", "trace")
+AGENT_KEYS = ("index", "triggers", "load", "skill", "provides", "promises", "always", "prefs", "trace",
+              # 讀說明書就載入工具（docs/adr/0056）：載入哪些、別組的、不是什麼、容易混淆的一組、給不給遠端來源
+              "tools", "also", "not", "confusable", "remote")
 AGENT_LOADS = ("on_trigger", "on_call", "always")
+AGENT_LOAD_TOOLS_MAX = 16                # agent.tools／主題的 tools：一次載入最多幾個（跟 agent/skillload.PER_LOAD_TOOLS 一樣）
+AGENT_ALSO_MAX = 8
+AGENT_NOT_MAX = 60
+ALSO_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}__[a-z0-9][a-z0-9_]{0,63}$")
+CONFUSABLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 AGENT_TRACE = ("omit",)                  # agent.trace：這個工具的內容不寫進 AI 的追蹤檔（docs/adr/0048 §6）
 PROMISE_KINDS = ("schedule", "watch")
 AGENT_INDEX_MAX = 60
@@ -1341,15 +1394,28 @@ def parse_agent(raw: dict, folder: str, kind, cli: dict, strict: bool) -> "tuple
             if not isinstance(topics, dict) or len(topics) > AGENT_TOPICS_MAX:
                 bad.append(f"agent.skill.topics 要是 {{\"主題名\": \"檔案\"}}（最多 {AGENT_TOPICS_MAX} 個）")
             else:
+                known = declared_commands(raw, kind, cli)
                 for name, rel in topics.items():
                     if not isinstance(name, str) or not TOPIC_RE.match(name):
                         bad.append(f"agent.skill.topics 的主題名 {name!r} 只能用小寫英數字、-、_（32 字內）")
                         continue
+                    tools = None
+                    if isinstance(rel, dict):        # {"file": "skills/x.md", "tools": ["add"]}（docs/adr/0056）
+                        if sorted(set(rel) - {"file", "tools"}) or "file" not in rel:
+                            bad.append(f"agent.skill.topics.{name} 要是檔名，或 {{\"file\": \"檔案\", \"tools\": [\"指令名\"]}}")
+                            continue
+                        tools, problem = _load_tools(rel.get("tools", []), known, f"agent.skill.topics.{name}.tools")
+                        if problem:
+                            bad.append(problem)
+                            continue
+                        rel = rel["file"]
                     problem = _pack_file_problem(folder, rel, f"agent.skill.topics.{name}")
                     if problem:
                         bad.append(problem)
                     else:
                         out["topics"][name] = rel.replace("\\", "/")
+                        if tools:
+                            out.setdefault("topic_tools", {})[name] = tools
     if "provides" in value:
         provides = value["provides"]
         if not isinstance(provides, list) or len(provides) > AGENT_PROVIDES_MAX or \
@@ -1386,7 +1452,48 @@ def parse_agent(raw: dict, folder: str, kind, cli: dict, strict: bool) -> "tuple
             bad.append(f"agent.trace 只能是 {'、'.join(AGENT_TRACE)}（這個工具的結果不寫進 AI 的追蹤檔）")
         else:
             out["trace"] = value["trace"]
+    # 讀說明書就載入工具（docs/adr/0056）：跟 trace 一樣，只有寫了才有這幾個鍵（沒寫的工具 agent 區塊跟以前一模一樣）
+    if "tools" in value:
+        tools, problem = _load_tools(value["tools"], declared_commands(raw, kind, cli), "agent.tools")
+        if problem:
+            bad.append(problem)
+        else:
+            out["tools"] = tools
+    if "also" in value:
+        also = value["also"]
+        if not isinstance(also, list) or len(also) > AGENT_ALSO_MAX or \
+                not all(isinstance(a, str) and ALSO_RE.match(a) for a in also):
+            bad.append(f"agent.also 要是別組工具的完整名字清單（群組__指令，例如 notes__add；最多 {AGENT_ALSO_MAX} 個）")
+        else:
+            out["also"] = list(dict.fromkeys(also))
+    if "not" in value:
+        problem = _ai_text_problem(value["not"], "agent.not", AGENT_NOT_MAX)
+        if problem:
+            bad.append(problem)
+        else:
+            out["not"] = value["not"].strip()
+    if "confusable" in value:
+        if not isinstance(value["confusable"], str) or not CONFUSABLE_RE.match(value["confusable"]):
+            bad.append("agent.confusable 要是一組的代號（小寫英數字、-、_，32 字內），容易搞混的幾個工具寫同一個")
+        else:
+            out["confusable"] = value["confusable"]
+    if "remote" in value:
+        if not isinstance(value["remote"], bool):
+            bad.append("agent.remote 只能是 true 或 false（false＝私人／機密：預設不給遠端的 AI 來源）")
+        else:
+            out["remote"] = value["remote"]
     return out, bad
+
+
+def _load_tools(value, known: Optional[set], label: str) -> "tuple[List[str], str]":
+    """agent.tools／主題的 tools：這個工具自己的指令名（不帶群組）。kind=python（known＝None）載入後才對得到。"""
+    if not isinstance(value, list) or len(value) > AGENT_LOAD_TOOLS_MAX or \
+            not all(isinstance(n, str) and COMMAND_RE.match(n) for n in value):
+        return [], f"{label} 要是這個工具的指令名清單（不帶群組；最多 {AGENT_LOAD_TOOLS_MAX} 個）"
+    missing = [n for n in value if known is not None and n not in known]
+    if missing:
+        return [], f"{label} 的 {'、'.join(missing)} 不是這個工具宣告過的指令"
+    return list(dict.fromkeys(value)), ""
 
 
 def agent_needs_core(m: "Manifest") -> List[str]:
@@ -1628,13 +1735,21 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
         problems.append("requires 要是物件")
         requires = {}
     _check_requires(requires, problems)
-    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict)
+    web = parse_web(raw.get("web"), folder, problems, kind=kind, strict=strict, cli_commands=cli.get("commands"))
     if kind == "cli" and web["api"] and isinstance(cli.get("commands"), list):
         web["routes"] = _cli_routes(raw.get("web") or {}, web["api"], cli["commands"], problems)
     extra.update(check_callers(raw, kind, cli, problems, strict))
     health, health_bad = health_problem(raw, kind, cli)
     if health_bad and strict:                  # 新欄位：安裝時說清楚；載入時壞的當作沒寫（只是少了自我檢查）
         problems.append(health_bad)
+    quota, quota_bad = quota_problem(raw, kind)
+    if quota_bad:                              # 新欄位：安裝時拒；載入時壞的當作沒寫（只是沒有額度查詢，記 log）
+        if strict:
+            problems.append(quota_bad)
+        else:
+            logging.warning("[PACKS] %s: quota ignored: %s", name, quota_bad)
+    if quota:
+        extra["quota"] = quota
     from synox.helpui import examples as help_examples
     help_block, help_bad = help_examples.from_manifest(
         raw, kind, cli.get("commands") if kind == "cli" and isinstance(cli.get("commands"), list) else [], strict)
@@ -1654,6 +1769,15 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
     if strict and data_schema:
         problems += packdata.step_problems(data_schema, folder, kind)[0]
     extra["data_schema"] = data_schema
+    # 排程與自動化（ADR 0061）：安裝時（strict）壞的＝拒；載入時壞的那一條不排（記 log，主控看不到它＝不會偷偷跑）
+    from synox.packs import automation as pack_automation
+    auto, auto_bad = pack_automation.parse(raw, kind, cli, name=name)
+    if auto_bad:
+        if strict:
+            problems += auto_bad
+        else:
+            logging.warning("[PACKS] %s: schedule/on problems ignored: %s", name, "；".join(auto_bad))
+    extra["automation"] = auto
     if problems:
         raise ManifestError("；".join(problems))
     # 標記警告（ADR 0041）：寫壞了不擋（安裝、載入都一樣），但一定記下來；看不懂的那條換成「警告寫壞了」照樣顯示

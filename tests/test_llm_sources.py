@@ -414,3 +414,17 @@ def test_subscription_reason_is_chinese_only():
     # 網址或來源路徑裡的斜線不切
     assert sources.unavailable_text("remote/subscription/x", "連不到 http://127.0.0.1:1/v1") \
         .endswith("連不到 http://127.0.0.1:1/v1。")
+
+
+def test_paste_a_url_services_use_synox_names_not_openai():
+    """「貼網址」那兩種服務用 SYNOX 自己的名字（ntu_easy_llm 寫的「OpenAI 相容」使用者看不懂）。"""
+    from types import SimpleNamespace
+    from synox.llm import sources
+    for path in ("local/openai_compatible", "remote/api_key/openai_compatible"):
+        node = SimpleNamespace(path=path, label="其他 OpenAI 相容伺服器", available=True, unavailable_reason="",
+                               fields=[], detail_fields=[])
+        label = sources._service(node, "" if path.startswith("local") else "api_key", True)["label"]
+        assert "OpenAI" not in label and "LLOP" in label and "網址" in label
+    other = SimpleNamespace(path="local/ollama", label="Ollama", available=True, unavailable_reason="",
+                            fields=[], detail_fields=[])
+    assert sources._service(other, "", True)["label"] == "Ollama"

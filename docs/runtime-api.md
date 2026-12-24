@@ -116,6 +116,40 @@
 
 事件與待處理**沒有任務訊息**（訊息可能有個人資料，只在記憶體）。
 
+### `ai`（AI 狀態與排著等它恢復的事，[adr/0065](adr/0065-deferred-recovery-and-catch-up.md)）
+
+2026-12-18 起；`agent.deferred` 關著（沒有延後佇列）或舊後端＝**沒有這個鍵**，前端當作沒有這一塊。
+
+```json
+"ai": {
+  "health": {"state": "down", "kind": "quota_exhausted", "label": "額度用完",
+             "until": "2026-12-18T17:00:00+08:00", "since": "2026-12-18T14:02:11+08:00"},
+  "deferred": {
+    "saved": true, "total": 2, "waiting": 1, "asked": 1, "running": 0,
+    "next_check_at": "2026-12-18T17:01:40+08:00",
+    "paused": null,
+    "last_probe": {"at": "2026-12-18T14:30:00+08:00", "result": "quota-limited"},
+    "quota": {"tool": "⏱ 額度工具", "checked_at": "2026-12-18T14:30:00+08:00", "limited": true, "percent": 100, "problem": null},
+    "mine": [{"id": "d0a1b2c3", "label": "幫我整理這週的…", "created_at": "2026-12-18T14:02:00+08:00",
+              "state": "waiting", "mode": "auto", "kind": "quota_exhausted",
+              "due_at": "2026-12-18T17:01:40+08:00", "expires_at": "2026-12-19T14:02:00+08:00", "channel": "telegram"}]
+  }
+}
+```
+
+| 欄位 | 說明 |
+|---|---|
+| `health.state` | `"ok"`（上一次叫 AI 成功）｜`"down"`（上一次是可排的錯：額度、限流、過載、逾時、連不上）｜`"unknown"`（還沒叫過、或剛換來源） |
+| `health.kind`、`label` | `down` 時的錯誤種類與短標籤；其他＝`null` |
+| `health.until` | 知道幾點恢復時（訊息裡的「resets …」、Retry-After、重置標頭）；不知道＝`null` |
+| `deferred.total`、`waiting`、`asked`、`running` | 全部人排著的件數：等 AI 恢復／等人決定（做到一半、排太久）／正在重跑。**只有件數，沒有別人的句子** |
+| `deferred.next_check_at` | 下一次看 AI 恢復了沒（探測）的時間；沒有在等的＝`null` |
+| `deferred.paused` | AI 來源要修（金鑰、模型名…）＝`{"kind", "label", "since"}`：排著的全部留著、每小時再看一次；沒有＝`null` |
+| `deferred.last_probe.result` | `"ok"`｜`"quota-limited"`（額度查詢工具說還沒恢復，沒有叫 AI）｜`"crashed"`｜錯誤種類 |
+| `deferred.quota` | 問過工具提供的額度查詢（[adr/0066](adr/0066-quota-oracle-hook.md)）才有：`tool`（工具的標題）、`checked_at`、`limited`、`percent`、`problem`（上一次問不到的原因，SYNOX 自己的字）；沒有這種工具、或主要來源不是它宣告的＝`null` |
+| `deferred.mine[]` | **擁有者自己**排著的（句子只到前幾個字的標籤）；`state`：`waiting`｜`asked`｜`running` |
+| `deferred.saved` | `false`＝沒有保管箱，排著的只在記憶體（重開就沒了） |
+
 ## `POST /api/runtime/activator/rules/<id>/reset`
 
 解除一條規則的暫停（連同連續失敗數、這一小時的次數）。`<id>` 跟 `rules[].id` 一樣（`[a-z0-9._-]`，最多 128 字）。body 可以是 `{}`。
@@ -400,6 +434,72 @@ body：`{"text": "某個詞", "confirm": false}`。`text` 至少 2 個字。
 
 - 沒有這個 id → `404 {"error": "沒有這個任務。"}`。
 - 日誌只在記憶體（重開 SYNOX 就清掉）；每行最多 300 字，像密鑰的片段換成 `***`。
+
+## 排程與自動化（`/api/agenda`；[ADR 0061](adr/0061-agenda-and-pack-automation.md)）
+
+不在 `/api/runtime/` 前綴下：**每個登入的人都能叫**，只看得到自己的那一份（提醒、排程指令、AI 重跑）；心跳、背景任務、連動、
+工具的排程只有擁有者才會出現（`is_owner`，跟上面一樣；管理員也看不到）。CSRF、Origin、錯誤格式照「共同規則」。
+後端：`src/synox/runtime/agenda.py`（只讀的聚合，每個來源一個 adapter）、`src/synox/runtime/agenda_api.py`（動作）。
+
+### `GET /api/agenda`
+
+```json
+{"agenda": 1, "generated_at": "2026-11-12T14:05:00+08:00",
+ "next": {"id": "alarm:3", "kind": "alarm", "title": "吃藥", "next_at": "2026-11-13T08:00:00+08:00", "…": "…"},
+ "items": [
+  {"id": "alarm:3", "kind": "alarm", "source": "core", "title": "吃藥",
+   "next_at": "2026-11-13T08:00:00+08:00", "every": "每天 08:00",
+   "trigger": {"type": "time", "event": null}, "state": "active",
+   "last_at": null, "last_result": null, "owner": 123, "actions": ["delete"], "detail": ""},
+  {"id": "sched:demo.morning", "kind": "pack_schedule", "source": "pack:demo", "title": "平日早上的摘要",
+   "next_at": "2026-11-13T08:00:00+08:00", "every": "平日（一到五）08:00",
+   "trigger": {"type": "time", "event": null}, "state": "active",
+   "last_at": "2026-11-12T08:00:02+08:00", "last_result": "ok", "owner": null,
+   "actions": ["run_now", "pause"], "detail": ""},
+  {"id": "auto:1a2b3c4d", "kind": "pending", "source": "pack:demo", "title": "整理前先問我",
+   "next_at": null, "every": null, "trigger": {"type": "time", "event": null}, "state": "waiting",
+   "last_at": "2026-11-12T13:30:00+08:00", "last_result": null, "owner": null,
+   "actions": ["run_now", "dismiss"], "detail": "工具把這一條寫成「等你按」"},
+  {"id": "rule:pack.demo.ask-checkin", "kind": "rule", "source": "pack:demo", "title": "日記圖好了：問打卡",
+   "next_at": null, "every": null,
+   "trigger": {"type": "event", "event": "pack.diary#diary-image 變成 ok → 程式（工具 demo）"},
+   "state": "active", "last_at": null, "last_result": null, "owner": null, "actions": [], "detail": ""}
+ ]}
+```
+
+| 欄位 | 值 |
+|---|---|
+| `kind` | `alarm`（⏰ 提醒）｜`task`（`command:` 排程指令、`task:` 背景任務）｜`heartbeat`｜`rule`（連動規則；工具的 `on` 也是）｜`pending`（等你處理）｜`retry`（AI 恢復後重跑的那句）｜`pack_schedule`（工具的 `schedule`） |
+| `source` | `core`｜`pack:<名字>` |
+| `trigger.type` | `time`（某個時刻）｜`interval`（每隔一段）｜`event`（某件事發生；`trigger.event` 是白話的條件） |
+| `state` | `active`｜`paused`｜`blocked`（不會跑；`detail` 說為什麼，例如工具停用、還沒核准、指令是 DANGER）｜`waiting`（等你處理）｜`done` |
+| `last_result` | `ok`｜`failed`｜`pending`｜`blocked`｜`skipped`｜`null` |
+| `owner` | 使用者 id（自己的提醒、排程指令、重跑）；系統的是 `null` |
+| `actions` | `run_now`｜`pause`｜`resume`｜`delete`｜`dismiss`｜`reset` 的子集合：只有那個來源本來就做得到的 |
+
+- `items` 依 `next_at` 排（沒有的排後面）；`next`＝最早的提醒／排程指令／工具排程（不算心跳與系統任務），沒有＝`null`。
+- 待辦（沒有時間的提醒）、收掉的提醒不在裡面；只有回報狀態、沒有排程的任務（`pack.<名字>`）不在裡面。
+- `agenda` 是版本：只加欄位不改意思；改意思才升號。一個來源讀壞了只少那一個來源（其他照出）。
+
+### `POST /api/agenda/<id>/<action>`
+
+body `{}`。一律轉交那個來源本來的 API／函式；回的就是那個 API 回的（`{"ok", "message"}` 或那個 API 自己的形狀）。
+
+| `<id>` | `<action>` | 等於 |
+|---|---|---|
+| `alarm:<n>` | `delete`、`dismiss`（正在響的那一次「我知道了」） | `POST /api/alarms/<n>/delete`；提醒引擎的 ack（要能用提醒） |
+| `command:<n>` | `delete` | `/schedule_rm`（要能用它） |
+| `retry:<id>` | `delete` | `/ai_retry_list` 的取消 |
+| `heartbeat` | `run_now`、`pause`、`resume` | `POST /api/runtime/heartbeat/run-now`、`POST /api/runtime/heartbeat {"enabled": false｜true}` |
+| `rule:<規則 id>` | `reset` | `POST /api/runtime/activator/rules/<id>/reset` |
+| `activator` | `resume` | `POST /api/runtime/activator/resume` |
+| `pending:<8hex>` | `run_now`（留給心跳的**全部**做掉）、`dismiss` | `POST /api/runtime/activator/pending/run`、`…/pending/<id>/dismiss` |
+| `sched:<pack>.<id>` | `run_now`、`pause`、`resume` | 工具的排程（擁有者）→ `{"ok", "message"}`；正在跑＝`{"ok": false, "message"}` |
+| `auto:<8hex>` | `run_now`、`dismiss` | 等你處理的那一件（擁有者）。`run_now` → `{"ok", "result", "message"}`：以**你**的身分（BUTTON）跑一次，`result` 是 `ok`｜`failed`｜`pending`｜`blocked`（`blocked`＝沒跑，那一件留著） |
+
+- 擁有者才有的項目，別人叫 → `403`；這一項沒有這個動作 → `400`；認不得的 id、已經不在了 → `404`。
+- 開了「敏感動作要先解鎖」（手機驗證器）：轉交到 `/api/runtime/` 的、以及 `sched:`／`auto:`（當作 `/api/runtime/automation/…`），
+  跟直接打那個 API 一樣要先在這個入口解鎖 → 沒解鎖＝`403 {"code": "stepup", …}`。提醒、排程指令、重跑跟原本一樣不用。
 
 ## 不在這個合約裡（之後要加先改這份）
 

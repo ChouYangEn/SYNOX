@@ -210,10 +210,22 @@ class FileLock:
                 os.close(self._fd)
             finally:
                 self._fd = None
-                try:
-                    os.remove(self.path)
-                except OSError:
-                    pass
+                self._remove()
+
+    def _remove(self, tries: int = 40, pause: float = 0.025) -> None:
+        """刪鎖檔。Windows 上別的程序正打開鎖檔看是不是殘骸（_stale）時刪不掉（PermissionError）：短暫重試，
+        不然鎖檔留著，等的那一個要等滿 wait 才放棄（兩個程序同時開時遇過）。還是刪不掉就留給殘骸判斷。"""
+        for i in range(tries):
+            try:
+                os.remove(self.path)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if i + 1 < tries:
+                    time.sleep(pause)
+            except OSError:
+                return
 
     def __enter__(self) -> "FileLock":
         self.acquire()

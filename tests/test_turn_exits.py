@@ -439,6 +439,18 @@ def test_e14_cannot_do_without_a_reason(turn, owner):
     assert exits(loop) == [K.EXIT_CANNOT_DO]
 
 
+def test_e22_asked_with_buttons(turn, owner):
+    """system__ask_user（docs/adr/0059）：一則問題＋按鈕（直接送，不經 say）、記憶記問題與選項、後面的呼叫不執行。"""
+    bot, loop, rec, user = turn([[{"tool": tools_mod.ASK_USER, "args": {"question": "要記在哪一天？",
+                                                                          "options": ["今天", "昨天"]}},
+                                  {"tool": "note__add", "args": {"text": "不該跑"}}]])
+    loop.run_turn(rec, owner, user, "記一筆")
+    assert rec.log == [("raw", owner, "要記在哪一天？", True)]
+    assert mem(loop, owner) == pair("記一筆", "要記在哪一天？\n（選項：今天／昨天；也可以自己輸入。等使用者回答）")
+    assert loop.last_ledger() == []
+    assert exits(loop) == [K.EXIT_ASKED]
+
+
 def test_e15_carded_in_dm(turn, owner):
     """刻意的行為改變（docs/adr/0054，agent.keep_text 預設開）：AI 同一個回覆裡說的話經 say 先送、再出卡；
     記憶是「說的話＋換行＋carded_note」。關掉的樣子見下一題（跟 ADR 0048 §5 的 E15 一字不差）。"""

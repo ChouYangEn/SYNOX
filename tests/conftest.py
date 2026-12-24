@@ -48,8 +48,15 @@ def make_bot(tmp_path):
     def factory(script=None, *, adapter=None, llm=None, raw=None, supports_tools=True, pack_dirs=None,
                 lock_packs=True):
         data = tmp_path / "data"
+        raw = dict(raw or {})
+        # 穩定開頭（agent.stable_prefix，docs/adr/0063；產品預設開）：這裡預設關，讓既有測試照舊檢查「系統提示尾端是第 7 層、
+        # 使用者那一則就是原話」。開著的版面與它跟記憶、插話、看圖、soul、context 預算的配合在 tests/test_stable_prefix.py；
+        # 要開就在 raw 的 agent 寫 "stable_prefix": true。
+        agent_block = dict(raw.get("agent") or {})
+        agent_block.setdefault("stable_prefix", False)
+        raw["agent"] = agent_block
         cfg = {"owner_id": OWNER_ID, "data_dir": str(data), "vault": {"mode": "file"},
-               "llm": llm or {"kind": "fake"}, **(raw or {})}
+               "llm": llm or {"kind": "fake"}, **raw}
         config = SynoxConfig.from_dict(cfg, require_token=False, root=str(tmp_path))
         api = FakeChannel()
         vault = Vault(b"k" * 32, str(data))
@@ -72,10 +79,49 @@ def _test_pack_dirs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clean_process_book():
+    """synox/procs.py 的帳本與「要重開才放得掉」是整個程序共用的：每個測試從空的開始、結束時清掉（docs/adr/0064）。"""
+    from synox import procs
+    from synox.packs import admin
+    procs.clear_restart()
+    admin._LEFT_IN_MEMORY.clear()
+    yield
+    procs.clear_restart()
+    admin._LEFT_IN_MEMORY.clear()
+    with procs._LOCK:
+        procs._LIVE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_pip(monkeypatch):
     """`synox run` 開頭的套件補裝（update/deps.py，ADR 0047）在測試裡只看不裝：在開發機的主 checkout 跑測試時，
     Python 剛好就是 repo 的 .venv，不關掉就會真的叫 pip。要測補裝的測試自己傳 environ／run。"""
     monkeypatch.setenv("SYNOX_DEPS_SYNC", "off")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_startup_folder(monkeypatch, tmp_path_factory):
+    """Windows「啟動」資料夾（wizard.shortcuts.startup_dir）在測試裡換成暫存資料夾：`app.start()` 的 on_start 會照設定放上
+    提醒哨兵的啟動檔（notify/deskapp.py），不換的話在 Windows 開發機上跑測試，會在使用者真的「啟動」資料夾留下一支指向
+    測試用 config.json 的 SYNOX-remind-sentinel.cmd（還會蓋掉真的那一支）。要測啟動資料夾的測試自己傳 folder。"""
+    from synox.wizard import shortcuts
+    made = []
+
+    def folder() -> str:
+        if not made:
+            made.append(str(tmp_path_factory.mktemp("startup")))
+        return made[0]
+
+    monkeypatch.setattr(shortcuts, "startup_dir", folder)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_budget_notes():
+    """context 預算提醒的「12 小時內不重複」記在模組裡（agent/loop.py）：每個測試從空的開始。"""
+    from synox.agent import loop
+    loop._NOTE_SEEN.clear()
+    yield
+    loop._NOTE_SEEN.clear()
 
 
 @pytest.fixture

@@ -46,6 +46,7 @@ R_NOTHING = "巡過了，沒有要通知你的事。"
 R_NO_AI = "巡過了；沒有可用的 AI，只看了任務狀態"
 R_CAP = "巡過了；今天叫 AI 的次數用完了，只看了任務狀態"
 R_MOTHER_OFF = "巡過了；常駐助理關著（runtime.mother.enabled=false），只看了任務狀態"
+R_AI_DOWN = "巡過了；AI 現在叫不動，只看了任務狀態（AI 恢復後下一次巡會補看這次的狀況）"
 
 HOLD_REPEAT = "上次說過一樣的"
 HOLD_SAME_FAILED = "這批失敗之前已經通知過"
@@ -253,10 +254,15 @@ class Heartbeat:
                 self._calls_today += 1
                 when = self._now().strftime("%Y-%m-%d %H:%M")
                 verdict = self.mother.supervise(snap.text, summary=f"{failed} 個任務失敗", when=when)
-                news = snap.context != self._last_context      # 提醒或對話也變了：AI 可能在講別的事
-                self._last_hash, self._last_context = snap.digest, snap.context
-                self._held_failures = {}
-                result = self._act(verdict, manual, snap.failures, news=news)
+                if getattr(verdict, "skipped", False):
+                    # AI 已知暫時不能用、這次沒叫：不記成「看過了」（不然恢復後同樣的快照會被當成沒變、永遠不給 AI 看）
+                    self._calls_today = max(0, self._calls_today - 1)
+                    result = f"{R_AI_DOWN}（{failed} 個失敗）。" if failed else f"{R_AI_DOWN}。"
+                else:
+                    news = snap.context != self._last_context      # 提醒或對話也變了：AI 可能在講別的事
+                    self._last_hash, self._last_context = snap.digest, snap.context
+                    self._held_failures = {}
+                    result = self._act(verdict, manual, snap.failures, news=news)
             if drained:
                 result += f"（另外處理了 {drained} 件留給心跳的連動）"
             self.last_result = clean_text(result, MESSAGE_MAX)

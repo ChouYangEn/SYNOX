@@ -250,7 +250,45 @@ def summary_of(m: Manifest, report: ScanReport, hashes: Dict[str, str], problems
             "scan": {**report.to_dict(m), "problems": problems, "ok": not problems},
             "warnings": warnings_for(m, report), "env": env_plan(m).to_dict(), "mcp": mcp_report(m), **scope_of(m),
             "tier": tier_of(m, report), "runtime": runtime_report(m), "app": app_of(m),
-            "agent": agent_report(m), "pack_warnings": pack_warnings_report(m, config), **theme_report(m, problems)}
+            "agent": agent_report(m), "automation": automation_report(m),
+            "pack_warnings": pack_warnings_report(m, config), **theme_report(m, problems),
+            **official_trust_report(m, sig.status)}
+
+
+AUTOMATION_NOTE = "到點會以你的身分自動跑這些指令（會改資料的也會；要確認卡的指令一律排進「等你處理」）"
+
+
+def automation_report(m: Manifest) -> dict:
+    """安裝報告的「⏰ 排程與自動化」（ADR 0061）：pack.json 的 schedule／on。沒寫＝lines 空的（同一個形狀）。"""
+    from synox.packs import automation as pack_automation
+    spec = getattr(m, "automation", None) or {}
+    lines = pack_automation.owner_lines(spec)
+    return {"lines": lines, "count": len(lines), "note": AUTOMATION_NOTE if lines else ""}
+
+
+def format_automation(summary: dict) -> List[str]:
+    """終端機的「⏰ 排程與自動化」那一段。"""
+    auto = summary.get("automation") or {}
+    if not auto.get("lines"):
+        return []
+    return [f"⏰ 排程與自動化：{auto.get('note')}"] + [f"  · {line}" for line in auto["lines"]]
+
+
+OFFICIAL_TRUST_TEXT = "核心（core）：官方簽章驗過，SYNOX 自動用核心，不用你選"
+
+
+def official_trust(trust: Optional[str], status: str) -> Optional[str]:
+    """ADR 0057：簽章驗出是官方（signing.OFFICIAL）而且沒有明確選 trust → core。明確選的（終端機 --trust）照選的。"""
+    if trust in (None, "") and status == signing.OFFICIAL:
+        return pack_lock.CORE
+    return trust
+
+
+def official_trust_report(m: Manifest, status: str) -> dict:
+    """報告：官方的不給選（trust_fixed），預設就是 core；其他照舊（擁有者選，預設 third-party）。"""
+    if m.kind == "theme" or status != signing.OFFICIAL:
+        return {}
+    return {"trust_default": pack_lock.CORE, "trust_fixed": True, "trust_fixed_text": OFFICIAL_TRUST_TEXT}
 
 
 def pack_warnings_report(m: Manifest, config=None, installing: bool = True) -> dict:
@@ -458,6 +496,9 @@ def format_scope(summary: dict) -> List[str]:
         return []
     data = summary.get("data_text") or summary.get("data")
     note = "" if summary.get("data_declared") else "（沒寫，照預設推的）"
+    if summary.get("trust_fixed"):
+        return [f"🧭 在哪裡用：{summary.get('surfaces_text')}　資料：{data}{note}",
+                f"🔑 信任：{summary.get('trust_fixed_text')}"]
     return [f"🧭 在哪裡用：{summary.get('surfaces_text')}　資料：{data}{note}",
             f"🔑 信任：預設 {summary.get('trust_default')}（終端機加 --trust core 改成核心；"
             f"網頁在報告上選）"]
@@ -682,6 +723,7 @@ def format_summary(summary: dict, details: bool = False) -> str:
     lines += format_scope(summary)
     lines += format_tier(summary.get("tier") or {})
     lines += format_agent(summary)                # 給 AI 的登記：每輪佔用、承諾、agent.always（ADR 0030）
+    lines += format_automation(summary)           # 排程與自動化（ADR 0061）：到點以擁有者的身分跑
     lines += format_runtime(summary)
     env = summary.get("env") or {}
     if env.get("needed"):
@@ -808,6 +850,7 @@ def install_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, 
     trust_publisher：T2 pack（packs/tier.py）一定要給，而且跟 pack.json 的 publisher 一字不差；寫進鎖的
     trusted_publisher／trusted_at。T0／T1 不用（給了也不記）。
     runtime：container｜host（S2；沒給＝有提供容器就 container），寫進鎖的 runtime（跟 trust 並列）。"""
+    chosen = trust
     trust = _trust(trust)
     root = _staged_root(token, data_dir)
     folder = os.path.join(root, "pack")
@@ -822,6 +865,7 @@ def install_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, 
         raise PackAdminError("暫存的檔案在你看報告之後被改過了，不裝（重新上傳一次）："
                              + "、".join(pack_lock.diff(reviewed, hashes)[:10]))
     sig = verified_signature(m, report, hashes, folder)
+    trust = _trust(official_trust(chosen, sig.status))                 # 官方簽章＋沒選＝core（ADR 0057）
     target = os.path.join(packs_dir, m.name)
     if os.path.exists(target):                     # 同名＝升級：看過「改了什麼」再用 upgrade.upgrade_staged
         raise PackAdminError(f"已經裝了 {m.name}：這是升級，要先看「改了什麼」再按「確認升級」"
@@ -948,15 +992,35 @@ def remove(name: str, packs_dir: str, now=None, data_dir: Optional[str] = None) 
     return dest
 
 
+RESTART_KEY = "python_packs"
+RESTART_TEXT = "移除或更新過的工具（{names}）舊版的程式還留在記憶體裡，重新啟動才會放掉"
+_LEFT_IN_MEMORY: set = set()             # 這次執行中卸不掉的 Python 工具名字（重開就清掉）
+
+
+def _note_left_in_memory(before: dict, after) -> None:
+    """重新載入之後：之前載入過、現在不見了或換了版本的 Python 工具＝舊的程式碼、它 import 的套件、它開的執行緒
+    還在這個程序裡（Python 沒辦法安全地卸載）。記下來，網頁的「🔄 重新啟動」會亮小點並列出原因（docs/adr/0064 §6）。"""
+    now = {p.manifest.name: p.manifest.version for p in after or () if p.manifest.kind == "python"}
+    left = sorted(name for name, version in before.items() if now.get(name) != version)
+    if not left:
+        return
+    from synox import procs
+    _LEFT_IN_MEMORY.update(left)
+    procs.note_restart(RESTART_KEY, RESTART_TEXT.format(names="、".join(sorted(_LEFT_IN_MEMORY))))
+
+
 def reload(app, config, vault, dirs) -> loader.LoadReport:
     """在跑著的 app 上重新載入全部 pack：拿掉現在每個 pack 的群組，再跑一次 loader。
     限制：pack 自己 bind_callback 的按鈕前綴拿不掉（registry 沒有解除綁定），那種 pack 重新載入會失敗、記在報告裡。"""
     packs = app.extras.setdefault("synox_packs", [])
+    before = {}
     for pack in list(packs):
         loader._drop_group(app.registry, pack.manifest.group)
         if pack.manifest.kind == "python":
             loader.pkgload.forget(pack.manifest.name)   # sys.modules 裡 synox_pack_<名字> 與子模組全部清掉
+            before[pack.manifest.name] = pack.manifest.version
     packs.clear()
     report = loader.load_all(app, config, vault, dirs=dirs)
+    _note_left_in_memory(before, app.extras.get("synox_packs", []))
     logging.info("[PACKS] reloaded: %s", ", ".join(f"{i.name}={i.status}" for i in report.items))
     return report

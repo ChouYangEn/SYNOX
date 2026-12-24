@@ -7,7 +7,9 @@
  * - 提示音、桌面通知都要自己按才打開（不會自己跳出瀏覽器的詢問）；只記在這個瀏覽器（localStorage）。
  * - 工具畫面的「現在關掉」「再給我 N 分鐘」直接叫 /api/apps/<名>/stop、/keep（擁有者、手機驗證照舊）。
  * - 設定 → 電腦與備份 →「🔔 通知要送到哪裡」：每一類 × 網頁／Telegram／Discord。
- * 字一律 textContent；字串集中在 TEXT。app.html 拿到 /api/me 之後叫 window.SynoxNotify.init({ api, toast, me })。
+ * - 「通知」「鬧鐘」後面：釘上去的工具各一個分頁（最多 4 個），其他的與釘選、順序的管理在「⋯」
+ *   （static/glance.js、ADR 0060）；打開才讀、按「重新整理」再讀，不輪詢。
+ * 字一律 textContent；字串集中在 TEXT。app.html 拿到 /api/me 之後叫 window.SynoxNotify.init({ api, toast, me, renderMessage })。
  */
 (function (root) {
   "use strict";
@@ -17,6 +19,8 @@
     title: "通知",
     tabList: "通知",
     tabAlarms: "鬧鐘",
+    tabMore: "其他工具與分頁設定",
+    refresh: "重新整理",
     allRead: "全部已讀",
     empty: "目前沒有通知。",
     ok: "知道了",
@@ -60,7 +64,8 @@
   var opts = null, me = null, rev = 0, primed = false, timer = null;
   var items = {};                 // id → item
   var pops = {};                  // id → 小卡 DOM
-  var nextAlarm = null, unread = 0, panelTab = "list";
+  var nextAlarm = null, unread = 0, panelTab = "list", glanceFocus = "";   // 工具分頁是 "tool:<名字>"、「⋯」是 "more"
+                                                                          // glanceFocus：「⋯」裡先打開哪一個工具的摘要
   var audio = null;
 
   function $(id) { return document.getElementById(id); }
@@ -299,8 +304,13 @@
   }
 
   // ── 清單 ─────────────────────────────────────────────────────────
-  function openPanel(tab) {
+  function openPanel(tab, focus) {
     panelTab = tab || "list";
+    glanceFocus = "";
+    if (panelTab === "tool") {                    // 點了側欄的小標籤：有分頁就打開那一頁，沒有（排在後面的）就在「⋯」裡打開
+      var on = root.SynoxGlance ? root.SynoxGlance.tabs().map(function (t) { return t.pack; }) : [];
+      if (on.indexOf(String(focus)) >= 0) { panelTab = "tool:" + focus; } else { panelTab = "more"; glanceFocus = String(focus || ""); }
+    }
     $("ntf-panel").classList.remove("hidden");
     document.body.classList.add("ntf-open");
     $("ntf-bell").setAttribute("aria-expanded", "true");
@@ -313,25 +323,66 @@
     document.body.classList.remove("ntf-open");
     $("ntf-bell").setAttribute("aria-expanded", "false");
   }
+  // 分頁：通知｜鬧鐘｜釘上去的工具（最多 4 個，static/glance.js 給）｜⋯（其他工具＋釘選與順序）
+  function tabList() {
+    var list = [["list", TEXT.tabList, ""], ["alarms", TEXT.tabAlarms, ""]];
+    var g = root.SynoxGlance;
+    if (g) {
+      g.tabs().forEach(function (t) { list.push(["tool:" + t.pack, t.text, t.label]); });
+      if (g.hasTools()) { list.push(["more", "⋯", TEXT.tabMore]); }
+    }
+    return list;
+  }
+  function paintTabs() {
+    var tabs = $("ntf-tabs");
+    if (!tabs) { return; }
+    clear(tabs);
+    var list = tabList();
+    if (!list.some(function (t) { return t[0] === panelTab; }) && panelTab.indexOf("tool:") === 0) {
+      list.push([panelTab, panelTab.slice(5), ""]);           // 剛拿掉的那一頁：這次還留著標籤（下次打開就沒了）
+    }
+    list.forEach(function (t) {
+      var b = btn(t[1], "sm" + (panelTab === t[0] ? " on" : " ghost"), function () { panelTab = t[0]; glanceFocus = ""; paintPanel(); });
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", panelTab === t[0] ? "true" : "false");
+      if (t[2]) { b.title = t[2]; b.setAttribute("aria-label", t[2]); }
+      tabs.appendChild(b);
+    });
+  }
   function paintPanel() {
     var p = $("ntf-panel");
     clear(p);
     var head = el("div", "ntf-head");
     var tabs = el("div", "ntf-tabs");
+    tabs.id = "ntf-tabs";
     tabs.setAttribute("role", "tablist");
-    [["list", TEXT.tabList], ["alarms", TEXT.tabAlarms]].forEach(function (t) {
-      var b = btn(t[1], "sm" + (panelTab === t[0] ? " on" : " ghost"), function () { panelTab = t[0]; paintPanel(); });
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", panelTab === t[0] ? "true" : "false");
-      tabs.appendChild(b);
-    });
     head.appendChild(tabs);
     if (panelTab === "list") { head.appendChild(btn(TEXT.allRead, "sm ghost", function () { read(); })); }
+    if (panelTab.indexOf("tool:") === 0) {
+      var again = btn("⟳", "sm ghost", function () { paintGlances(); });
+      again.title = TEXT.refresh; again.setAttribute("aria-label", TEXT.refresh);
+      head.appendChild(again);
+    }
     p.appendChild(head);
+    paintTabs();
     var body = el("div", "ntf-body");
     body.id = "ntf-body";
     p.appendChild(body);
-    if (panelTab === "list") { paintList(); } else { paintAlarms(); }
+    if (panelTab === "list") { paintList(); }
+    else if (panelTab === "alarms") { paintAlarms(); }
+    else { paintGlances(); }
+  }
+  // 工具分頁、「⋯」（static/glance.js）。打開才讀；面板關掉或換分頁之後回來的結果不畫
+  function paintGlances() {
+    var body = $("ntf-body"), tab = panelTab;
+    if (!body || !root.SynoxGlance) { return; }
+    var ctx = {
+      api: opts.api, toast: opts.toast, renderMessage: opts.renderMessage || null, close: closePanel, focus: glanceFocus,
+      repaint: function (to) { panelTab = to || panelTab; glanceFocus = ""; paintPanel(); },
+      alive: function () { return panelTab === tab && $("ntf-body") === body && !$("ntf-panel").classList.contains("hidden"); }
+    };
+    if (tab === "more") { root.SynoxGlance.loadMore(body, ctx); }
+    else { root.SynoxGlance.loadOne(body, tab.slice(5), ctx); }
   }
   function paintList() {
     var body = $("ntf-body");
@@ -502,6 +553,14 @@
     init: function (o) {
       opts = o; me = o.me || null;
       build(); prefsCard();
+      if (root.SynoxGlance) {                     // 釘上去的工具：面板的分頁＋側欄 ⏰ 旁邊的小標籤（點了打開那一頁）
+        root.SynoxGlance.initBar({
+          api: o.api, toast: o.toast,
+          open: function (pack) { openPanel("tool", pack); },
+          manage: function () { openPanel("more"); },
+          onBar: function () { if (!$("ntf-panel").classList.contains("hidden")) { paintTabs(); } }
+        });
+      }
       root.addEventListener("hashchange", onHash);
       document.addEventListener("visibilitychange", function () { if (!document.hidden) { poll(); } });
       onHash();

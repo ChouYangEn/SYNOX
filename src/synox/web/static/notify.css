@@ -16,11 +16,12 @@
   .brand-row .ntf-chip { order: 6; flex: 1 1 150px; max-width: none; text-align: left; }
 }
 
-.ntf-panel { position: fixed; z-index: 60; top: 12px; left: calc(var(--side-w) + 8px); width: 380px; max-width: calc(100vw - 16px);
+.ntf-panel { position: fixed; z-index: 60; top: 12px; left: calc(var(--side-w) + 8px); width: 420px; max-width: calc(100vw - 16px);
   max-height: calc(100vh - 24px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line);
   border-radius: var(--r-lg); box-shadow: var(--shadow-lg); padding: 10px 12px 12px; }
-.ntf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.ntf-tabs { display: flex; gap: 4px; }
+.ntf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ntf-tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }   /* 釘了工具：分頁多一排也看得到「⋯」 */
+.ntf-tabs button { flex: 0 0 auto; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .ntf-tabs button.on { background: var(--soft); border-color: var(--accent-line); color: var(--text); }
 .ntf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ntf-list li { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--surface-2); }
@@ -48,6 +49,39 @@
 @keyframes ntf-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ntf-pop { animation: none; } }
 
+/* 釘上去的工具的分頁、「⋯」（static/glance.js、ADR 0060）：版面跟「鬧鐘」分頁一樣（ntf-where／ntf-acts／ntf-list／ntf-note），
+   這裡只補表單、標籤這幾樣。工具名稱與警告是 SYNOX 的，其他是作者給的字 */
+.gl-warn { color: var(--warn); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.gl-row { display: flex; align-items: baseline; gap: 6px; }
+.gl-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.gl-badge { flex: 0 0 auto; padding: 0 7px; border-radius: var(--pill); background: var(--soft); border: 1px solid var(--accent-line);
+  font-size: 11.5px; line-height: 18px; }
+.ntf-list .gl-item .ntf-acts { margin-top: 6px; }
+.ntf-list.gl-items, .ntf-list.gl-manage { margin-top: 8px; }
+.gl-form { align-items: flex-end; margin-top: 6px; }
+.gl-field { display: flex; flex-direction: column; gap: 2px; flex: 1 1 120px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.gl-field input, .gl-field select { min-height: 34px; width: 100%; font-size: 14px; }
+.gl-ask { margin-top: 8px; padding: 8px 10px; border-radius: var(--r); background: var(--warn-soft); font-size: 13px; }
+.gl-ask.hidden { display: none; }
+.gl-ask p { margin: 0 0 4px; }
+.gl-ask code { overflow-wrap: anywhere; }
+.gl-more, .gl-bad { font-size: 12.5px; margin: 6px 0 0; }
+.gl-out:empty { display: none; }
+.gl-out { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.gl-sub-card:empty { display: none; }
+.gl-sub-card { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* 側欄 ⏰ 旁邊的小標籤（選用）：釘上去的工具一個，點了打開面板的那一頁；〔＋〕打開「⋯」 */
+.gl-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 6px; }
+.gl-bar.hidden { display: none; }
+.gl-chip { min-height: 30px; padding: 3px 10px; border-radius: var(--pill); border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--text); font-size: 12.5px; max-width: 140px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.gl-chip.bad { color: var(--muted); }
+.gl-chip.gl-add, .gl-chip.gl-more-btn { padding: 3px 9px; color: var(--text-2); }
+.gl-hint { margin: 8px 0; padding: 8px 10px; border-radius: var(--r); background: var(--soft);
+  border: 1px solid var(--accent-line); font-size: 13.5px; }
+
 .ntf-prefs th, .ntf-prefs td { text-align: center; }
 .ntf-prefs tbody th { text-align: left; font-weight: 500; }
 .ntf-prefs input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; }
@@ -63,5 +97,8 @@
   .ntf-chip { min-height: 40px; }
   .ntf-panel { top: 60px; left: 8px; right: 8px; width: auto; max-height: calc(100vh - 150px); }
   .ntf-stack { top: auto; bottom: 84px; left: 8px; right: 8px; width: auto; }
+  /* 手機：側欄小標籤一行，放不下就左右滑（不換行，不把上方列撐高） */
+  .gl-bar { flex-wrap: nowrap; overflow-x: auto; padding: 0; scrollbar-width: none; }
+  .gl-chip { min-height: 36px; flex: 0 0 auto; }
   body.ntf-open .ntf-stack { display: none; }          /* 清單開著時小卡先收起來（清單裡同一則也按得到） */
 }

@@ -109,8 +109,36 @@ synox-sdk zip .
 | 失敗時告訴 SYNOX 怎麼辦 | `fail("code", "訊息", remedy="needs_config")`，見 [tool-health.md](tool-health.md) |
 | 要給別人用、驗證不是被改過 | `synox-sdk keygen`／`sign`／`verify`，見 [sdk.md](sdk.md) 與 [signing.md](signing.md) |
 | 同一個檔當 MCP server 給別的 AI 用戶端 | `python tool.py --mcp`，見 [sdk.md](sdk.md)「serve()」 |
+| 讓工具出現在 🔔 面板（今天的東西＋可以按的按鈕） | 見下面「讓你的工具出現在 🔔 面板」 |
 
 完整可跑的範例：[`../examples/hello/`](../examples/hello/)。
+
+## 讓你的工具出現在 🔔 面板
+
+使用者把你的工具「放到面板」之後，SYNOX 網頁的 🔔 面板在「通知」「鬧鐘」後面多一個你的分頁：看得到今天的東西、按得到你的按鈕
+（打卡、記一筆、加一行），不用打開你的工具。你只給資料，SYNOX 自己畫。
+
+1. 範本：`synox-sdk init mytool --kind cli --name mytool --glance`（或 `--kind python`）。會多一個 `today`，和一顆帶輸入格的按鈕。
+2. pack.json 寫 route 與**可以按的指令**（白名單；沒列的按鈕不會出現）：
+
+   ```json
+   "web": {"glance": {"route": "today", "actions": ["spend"]}}
+   ```
+
+3. `today` 回（kind=cli 是印出來）：
+
+   ```json
+   {"glance": 1, "title": "今天花了 205 元", "badge": "今天 205",
+    "actions": [{"label": "記一筆", "command": "spend",
+                 "input": [{"field": "amount", "kind": "number", "label": "金額", "min": 0, "step": 1},
+                           {"field": "note", "kind": "text", "label": "備註", "maxlen": 40}]}],
+    "items": [{"text": "120 元", "sub": "午餐"}], "empty": "今天還沒記帳"}
+   ```
+
+4. 看長怎樣、有沒有寫錯：`synox-sdk run today --pack mytool`（文字預覽＋問題清單）、`synox-sdk check mytool --run-glance`。
+
+每個欄位的上限、輸入格的種類（text／number／choice／date／time）、按下去 SYNOX 會驗什麼、三個完整例子：
+[sdk.md「摘要卡」](sdk.md#摘要卡webglance讓你的工具出現在--面板)。
 
 ## 文件地圖：SDK 的文件在哪
 

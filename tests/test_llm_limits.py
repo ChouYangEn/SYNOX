@@ -53,6 +53,24 @@ def test_retry_after_from_attribute_or_header():
     assert kinds.retry_after_of(Exception("plain")) is None
 
 
+def test_retry_after_http_date_and_reset_headers():
+    """Retry-After 的 HTTP 日期寫法、Anthropic 的 anthropic-ratelimit-*-reset（docs/adr/0065 §1）。"""
+    from datetime import datetime, timezone
+    now = datetime(2026, 10, 21, 7, 0, tzinfo=timezone.utc).timestamp()
+    assert kinds.retry_after_of(FakeEasyError(headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}),
+                                now=now) == 28 * 60
+    reset = {"anthropic-ratelimit-requests-reset": "2026-10-21T07:00:30Z",
+             "anthropic-ratelimit-tokens-reset": "2026-10-21T07:01:00Z"}
+    assert kinds.retry_after_of(FakeEasyError(headers=reset), now=now) == 60      # 取最晚的
+    assert kinds.retry_after_of(FakeEasyError(headers={"anthropic-ratelimit-unified-reset": str(int(now) + 3600)}),
+                                now=now) == 3600                                  # epoch 秒
+    assert kinds.retry_after_of(FakeEasyError(headers={"Retry-After": "5", **reset}), now=now) == 5   # Retry-After 優先
+    assert kinds.retry_after_of(FakeEasyError(headers={"anthropic-ratelimit-tokens-reset": "not a time"}),
+                                now=now) is None
+    assert kinds.retry_after_of(FakeEasyError(headers={"anthropic-ratelimit-tokens-reset": "2026-10-20T07:00:00Z"}),
+                                now=now) is None                                  # 已經過了
+
+
 def test_rate_limit_429_says_how_long_to_wait():
     body = '{"error":{"code":"rate_limit_exceeded","message":"Too many requests per minute for this key; retry in 30 s."}}'
     err = error_from(FakeEasyError("llop HTTP 429", kind="rate_limited", status=429, body=body, retry_after=30), "LLOP")

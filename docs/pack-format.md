@@ -58,8 +58,11 @@
 | `requires.pip` | | 要的 Python 套件。`runtime.python` 是 `"auto"`（只給 kind=cli）時，安裝會建 venv 照這份裝，每一項都要是 `名字==版本`（見下面「依賴與環境自動建置」）；沒有 `auto`＝SYNOX 不會幫你裝，只是給人看 |
 | `web.panel` | | Web UI 工具頁的面板：pack 資料夾裡的一個 `.html`（不能用 `..`、絕對路徑）。**一律隔開**（官方的也一樣，ADR 0028 §5）：工具頁先替看得到這個 pack 的人拿一張票（綁這個 pack＋那個登入，8 小時、登出就作廢），再用 `<iframe sandbox="allow-scripts">`（沒有 `allow-same-origin`）掛 `/packs/<name>/panel/<票>/`；回應的 CSP 也帶 `sandbox allow-scripts`。面板是「沒有來源」的小頁：沒有 cookie、讀不到登入、打不到 `/api/`、碰不到主頁，也不能開新視窗、送表單、導頁。要資料只能打**相對網址** `fetch("api/<route>")`（＝`/packs/<name>/panel/<票>/api/<route>`，只有 `web.api` 宣告的 GET，以拿票的那個人的身分）；**舊的 `fetch("/api/packs/<name>/<route>", {credentials: …})` 從面板打會被擋（401），要改成相對網址**。面板上方一定有 SYNOX 自己畫的一行說明與標章（「這個小畫面是工具作者做的…」），面板蓋不到。舊網址 `/packs/<name>/panel` 不再提供 |
 | `web.app` | | **完整的網頁畫面（工具服務，ADR 0024）**：只給 kind=python。擁有者在 SYNOX 開服務之後，在另一個本機位址（`127.0.0.2`）上看這個工具自己的畫面。規則見下面「完整網頁畫面（`web.app`）」與 [docs/tool-apps.md](tool-apps.md) |
+| `web.glance` | | **摘要卡（ADR 0060）**：`{"route": "today", "actions": ["checkin"]}`（或只寫 route 字串＝沒有按鈕）。使用者「放到面板」之後，🔔 面板多一個這個工具的分頁：route 回 `glance: 1` 的資料（SYNOX 自己畫、截斷、不給 AI），`actions` 是卡片上可以按的自己的指令（白名單）。kind=cli 的 route 由同名、`READ`、沒有必填欄位的 command 回答，`actions` 要每個都在 `commands` 裡。格式、上限、輸入格、按下去驗什麼：[sdk.md「摘要卡」](sdk.md#摘要卡webglance讓你的工具出現在--面板) |
 | `web.api` | | 面板能打的資料：`["GET /summary"]`（只支援 GET，名字小寫英數字）。pack 在 `install` 裡用 `pack.web_route("summary", fn)` 掛，`fn(user)` 回可以轉 JSON 的東西（**只回這個人自己的**：用 `pack.store.of(user)`）。沒宣告的 route 掛了也打不到 |
 | `health.check` | | **建議寫**：`{"check": "<這個 pack 的一個唯讀指令名>"}`。工具連續失敗被暫停、冷卻到了，SYNOX 用它**重新檢查**（不叫 AI；過了才放回 AI 的工具清單）。一定要是唯讀、不用填參數的指令：kind=cli 是 `cli.commands` 裡 `effect: READ`、沒有沒預設值的必填欄位、不是 `background`／`confirm`；kind=mcp 是 `tools_allow` 裡 `mcp.effects` 寫 `READ` 的工具；kind=python 寫指令名（執行時再確認是 READ）。安裝時寫錯＝拒裝；已裝的寫壞了＝當作沒寫（沒有自我檢查的工具冷卻結束後放回清單試用一次，每天最多 4 次）。見 [tool-health.md](tool-health.md) |
+| `quota.sources` | | 選填，只給 kind=python（SDK 0.2.7 起）：這個工具提供**額度查詢**——某個 AI 來源（`claude_code`、`anthropic`、`openai`、`gemini`、`openai_compat`、`local`）的額度用完了沒、幾點恢復。例：`"quota": {"sources": ["claude_code"]}`，再在 `install` 裡 `pack.quota_oracle(fn)` 登記。AI 叫不動、延後佇列要探測之前，SYNOX 先問它；說用完了＝晚點再試（最多 6 小時一定真的試一次），說還有＝照樣真的試。安裝時寫錯＝拒裝；載入時寫壞的＝當作沒寫。見 [sdk.md](sdk.md)「額度查詢」、[adr/0066](adr/0066-quota-oracle-hook.md) |
+| `schedule`、`on` | | kind=cli／python：**宣告的排程與事件觸發**（SDK 0.2.6 起）。`schedule`＝每天／平日／每週幾的幾點、或每 N 分鐘（≥ 15）／N 小時跑這個工具自己的一個 READ／WRITE 指令；`on`＝某個任務（例如 `pack.diary` 的 `diary-image`）變成 ok 時跑。到點以擁有者的身分、經權限判斷與第 4 關；要確認卡的指令不自己跑，排進「等你處理」。安裝時寫錯＝拒裝；已裝的寫壞了＝那一條不排。格式與例子見 [sdk.md](sdk.md)「排程與自動化」、[adr/0061](adr/0061-agenda-and-pack-automation.md) |
 
 面板範例：SYNOX 工具庫的 `packs/money/panel.html`（這個月的總額＋預算條，打相對網址 `fetch("api/summary")`；不要帶 `credentials`，面板沒有 cookie）。
 面板是 pack 自己的 HTML＋JS，SYNOX 把它隔開：它只看得到自己 pack 在 `web.api` 宣告的資料，不能代替你在網頁上做事。畫面裡的字和按鈕是作者寫的，不是 SYNOX 的。
@@ -230,6 +233,39 @@ SYNOX 載入完所有工具後，把系統能力（提醒、排程…）和每�
 - 系統能力（⏰ 提醒、🗓 排程、🔔 通知）走同一個登記口（`agent.index.register_system`），規則跟工具一樣。
 - `synox-sdk init` 產生的新工具骨架已經寫好一個 `agent` 區塊（`index` 改成你的、`triggers` 填上使用者常說的字）。
 
+#### 讀說明書就載入工具：`tools`、`also`、`not`、`confusable`、`remote`（[ADR 0056](adr/0056-skill-read-loads-tools.md)）
+
+小模型（本地、context 小的分享來源）每輪只拿到一部分工具。`agent.skill_load` 開著時（預設 auto＝這類來源），
+AI 呼叫 `skill_read(name)` 讀你的說明書，**你在這裡宣告的工具同時加進它的工具清單**，下一步就能直接叫；
+還沒讀過的工具它叫了也不會執行（會被告知先讀哪一份）。全部選填：沒寫＝讀了就載入整組指令（一次最多 16 個，超過的再讀一次載入下一批）。
+
+```json
+"agent": {
+  "index": "記一筆支出或收入、看這個月花多少、設預算",
+  "triggers": ["記帳", "花了"],
+  "skill": { "file": "SKILL.md",
+             "topics": { "budget": { "file": "skills/budget.md", "tools": ["budget"] } } },
+  "tools": ["add", "list"],
+  "also": ["note__add"],
+  "not": "要「到時間提醒我」不是這個，是提醒",
+  "confusable": "writing",
+  "remote": false
+}
+```
+
+| 欄位 | 意思 | 規則 |
+|---|---|---|
+| `tools` | 讀說明書（總表）時載入的指令，照這個順序 | 這個工具自己的指令名（不帶群組）、最多 16 個；kind=cli 對 `commands`、kind=mcp 對 `tools_allow`，kind=python 載入後對不到的丟掉並記 log |
+| `skill.topics.<主題>` | 原本寫檔名；也可以寫 `{"file": "…", "tools": ["指令名"]}`：帶 `topic` 讀那一章時載入那幾個（沒寫 `tools` 的章載入總表那幾個） | 同 `tools` |
+| `also` | 說明書會叫到的**別組**工具 | 完整名字 `群組__指令`、最多 8 個；沒裝那個工具＝不載入（doctor 提醒）。升級時新增＝升級報告**紅字** |
+| `not` | 不是什麼／容易跟誰搞混：能力清單那一行附「（不是：…）」 | 一行、60 字，同 `index` 的檢查 |
+| `confusable` | 容易混淆的一組的代號（例如筆記、記事板、暫存都寫 `writing`）：讀其中一個時，結果最前面先列同組每個一行＋「分不清就先問」 | 小寫英數字、`-`、`_`，32 字內；同組只有自己一個＝doctor 提醒 |
+| `remote` | `false`＝私人／機密：**遠端的 AI 來源預設看不到這個工具**（能力清單、說明書、工具都不給，叫到了也當作沒有），使用者在 config 的 `agent.remote_skills` 寫上工具名才給。本機模型照常 | 只收 true／false。拿掉 `false`＝升級報告**紅字** |
+
+- 載入的範圍**只看這裡的宣告**，再跟「這個人、這一輪能用的工具」取交集：宣告不會多給權限，每次呼叫照舊過驗證、權限與確認卡。
+  工具結果、說明書內文、使用者的話裡出現的工具名不會讓任何工具被載入。
+- 「使用者會怎麼講」沿用 `triggers`。這幾鍵跟 `trace` 一樣，**認得它們的 SYNOX 才裝得進去**，寫了就用 `requires.synox` 擋掉舊版。
+
 ### `requires.packs`／`requires.system`（相依）
 
 ```json
@@ -294,7 +330,7 @@ SYNOX 載入完所有工具後，把系統能力（提醒、排程…）和每�
 | `runtime.python`、`runtime.python_posix` | 另一種寫法（放在自己 repo 裡、用那個 repo 的 venv 的外部 pack 常用）：相對於 pack 資料夾（或絕對路徑），Windows 用 `python`、其他用 `python_posix`。`cli.python` 有寫就用它。**`"auto"`**＝安裝時自動建 venv（見下面「依賴與環境自動建置」；跟 `cli.python` 不能同時寫）。一樣要是 Python 直譯器的檔名；`..` 只收 `../.venv/Scripts/python.exe`、`../venv/bin/python` 這種「pack 旁邊的 venv」 |
 | `runtime.node` | **只給 kind=cli**（kind=mcp 寫了＝pack.json 不合；mcp 的 `{node}` 一律是系統的 node）。`{node}` 換成什麼：相對於 pack 資料夾（或絕對路徑）；**`"auto"`**＝系統的 node＋安裝時照 `package-lock.json` 裝套件；沒寫＝系統的 node。用到 `{node}` 的 pack 是 T2 |
 | `env`（最上層）、`cli.env` | 子程序多帶的環境變數；兩個合併，`cli.env` 優先。值可以用下面的代換。名字像密鑰的（`*_TOKEN`…）一樣會被拿掉，除非列在 `requires.env`。名字只能用英數字和 `_`；**不收**會讓直譯器先載入別的程式的名字（`manifest.env_name_problem`，不分大小寫）：`PYTHON*`（只放行 `PYTHONIOENCODING`、`PYTHONUTF8`、`PYTHONUNBUFFERED`；`PYTHONPATH` 只收 `{pack_dir}` 或 `{pack_dir}/子資料夾`）、`NODE_OPTIONS`、`NODE_PATH`（`runtime.node: auto` 由 SYNOX 自己給）、`PATH`、`PATHEXT`、`COMSPEC`、`SYSTEMROOT`、`WINDIR`、`LD_*`、`DYLD_*`、`PIP_*`、`npm_config_*`、`PERL5*`、`RUBYLIB`／`RUBYOPT`、`BASH_ENV`、`JAVA_TOOL_OPTIONS`、`DOTNET_STARTUP_HOOKS`、`COR_*`…；`mcp.env`、`auth.fields[].env` 同一條。SYNOX 開子程序時另外明寫 `PYTHONNOUSERSITE=1`（不讀使用者層的 site-packages） |
-| `web.routes` | cli pack 的面板資料：`{"route": "command"}`；沒寫＝同名。對應的 command 要是 `READ`、沒有必填欄位 |
+| `web.routes` | cli pack 的面板資料（`web.api`、`web.glance` 的 route）：`{"route": "command"}`；沒寫＝同名。對應的 command 要是 `READ`、沒有必填欄位 |
 
 ### 信任層級：T0／T1／T2
 
@@ -663,7 +699,7 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
 ```
 
 - **第 1 關**：`theme` 的格式；`tokens.light`、`tokens.dark` 都要給齊核心 12 色；slot 名字要在合約裡、檔案在 pack 裡；
-  不能寫 `python`、`cli`、`commands`、`mcp`、`runtime`、`env`、`capabilities`、`web`、`auth`、`health`、`storage`、`group`、`surfaces`、`data`、`skill`、`callers`、`stepup`；
+  不能寫 `python`、`cli`、`commands`、`mcp`、`runtime`、`env`、`capabilities`、`web`、`auth`、`health`、`quota`、`storage`、`group`、`surfaces`、`data`、`skill`、`callers`、`stepup`；
   `requires` 只能有 `synox`。
 - **第 2 關**：只能有 `pack.json`、`.svg`、`.html`、`.css`、`.woff2`、說明文字；每個 SVG／HTML／CSS 過消毒（`synox/theme/sanitize.py`：
   `<script>`、事件屬性、`javascript:`、外部網址、`@import`、`<foreignObject>`…＝拒）；字型要真的是 woff2。

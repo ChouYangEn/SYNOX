@@ -35,7 +35,7 @@ TEXT_EXT = (".md", ".txt")
 ALLOWED_EXT = (".svg", ".html", ".css", ".woff2") + TEXT_EXT
 TEXT_NAMES = ("LICENSE", "NOTICE", "COPYING", "AUTHORS")
 # 外觀包不能有的 pack.json 欄位（有＝第 1 關就拒：外觀不能帶程式、不能要權限）
-CODE_KEYS = ("python", "cli", "commands", "mcp", "runtime", "env", "capabilities", "web", "auth", "health",
+CODE_KEYS = ("python", "cli", "commands", "mcp", "runtime", "env", "capabilities", "web", "auth", "health", "quota",
              "storage", "group", "surfaces", "data", "skill",
              "callers", "stepup")                    # 範圍（ADR 0025）：外觀包沒有指令，寫了＝拒，不靜靜忽略
 _FAMILY_RE = re.compile(r"^[A-Za-z0-9 _-]{1,40}$")

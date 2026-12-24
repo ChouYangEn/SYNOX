@@ -35,13 +35,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from synox.llm import context_window, kinds
+from synox.llm import context_window, efficiency, kinds
 from synox.llm.base import (ASSISTANT, USER, ChatAdapter, LLMError, Message, Reply, ToolCall, ToolSpec, has_images,
                             http_error, no_vision)
 
 INSTALL_HINT = ("在 SYNOX 資料夾跑 `.venv\\Scripts\\python.exe -m pip install -e .[llm]`（裝官方 release 的 wheel），"
                 "或改選 Claude Code／本地模型／先不用 AI。")
-MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic、Gemini、相容端點）要靠它。" + INSTALL_HINT
+MISSING = "還沒安裝 ntu_easy_llm：用 API 金鑰的 AI（OpenAI、Anthropic、Gemini、遠端 AI 伺服器）要靠它。" + INSTALL_HINT
 MIN_VERSION = (0, 5, 0)
 CONTRACT_VERSION = (0, 6, 0)        # get_adapter、ErrorKind、catalog、waterfall 的型別從這一版起才有
 NEEDS_06 = "這個來源要 ntu_easy_llm 0.6 以上（現在的版本沒有來源目錄）。" + INSTALL_HINT
@@ -60,7 +60,7 @@ PROVIDERS = {
     "openai": ("openai", "OpenAI"),
     "anthropic": ("anthropic", "Anthropic"),
     "gemini": ("gemini", "Gemini"),
-    "openai_compat": ("openai_compatible", "OpenAI 相容"),
+    "openai_compat": ("openai_compatible", "遠端 AI 伺服器"),
 }
 # 舊的四種 kind 在 0.6 分類樹上的位置（設定照舊存舊 kind；這張表只用來找新路的 adapter、在目錄上對位置）
 LEGACY_SOURCES = {
@@ -160,11 +160,36 @@ def from_easy_reply(reply) -> Reply:
     calls = [ToolCall(name=c.name, args=dict(c.arguments or {}), id=c.id) for c in (reply.tool_calls or [])]
     usage = getattr(reply, "usage", None)
     finish = str(getattr(reply, "finish", "") or "")
-    return Reply(text=strip_think(reply.text or "")[0], tool_calls=calls,
-                 usage={"input": int(getattr(usage, "input_tokens", 0) or 0),
-                        "output": int(getattr(usage, "output_tokens", 0) or 0)},
+    counted = {"input": int(getattr(usage, "input_tokens", 0) or 0),
+               "output": int(getattr(usage, "output_tokens", 0) or 0)}
+    counted.update(cache_usage(reply))
+    return Reply(text=strip_think(reply.text or "")[0], tool_calls=calls, usage=counted,
                  warnings=[str(w) for w in (getattr(reply, "warnings", None) or [])],
                  finish=finish if finish in ("length", "thinking") else "")
+
+
+def cache_usage(reply) -> dict:
+    """提示快取讀到／寫進的 token（docs/adr/0063）：新版 ntu_easy_llm 的 Usage.cache_read_tokens／cache_write_tokens；
+    舊版沒有這兩欄就看原始回覆（Anthropic 的 usage.cache_read_input_tokens／cache_creation_input_tokens）。都沒有＝{}。
+    只給 log 與這一輪的統計看（用量檔照舊只記 input／output）。"""
+    usage = getattr(reply, "usage", None)
+    read = int(getattr(usage, "cache_read_tokens", 0) or 0)
+    write = int(getattr(usage, "cache_write_tokens", 0) or 0)
+    if not (read or write):
+        raw = getattr(reply, "raw", None)
+        u = raw.get("usage") if isinstance(raw, dict) else None
+        if isinstance(u, dict):
+            try:
+                read = int(u.get("cache_read_input_tokens") or 0)
+                write = int(u.get("cache_creation_input_tokens") or 0)
+            except (TypeError, ValueError):
+                read = write = 0
+    out = {}
+    if read:
+        out["cache_read"] = read
+    if write:
+        out["cache_write"] = write
+    return out
 
 
 def error_from(e: BaseException, where: str) -> LLMError:
@@ -238,8 +263,12 @@ class SourceAdapter(ChatAdapter):
 
     def __init__(self, adapter, *, kind: str = "source", name: str = "", tools=None, vision: str = "auto",
                  max_tokens: int = 1024, temperature=None, timeout: Optional[float] = None, where: str = "",
-                 context=None):
+                 context=None, fallback=None, fallback_keys: Sequence[str] = ()):
         self.inner = adapter
+        # 省 token 的欄位（docs/adr/0063：提示快取、關思考）伺服器不認得時：fallback() 給一個沒帶那些欄位的 adapter，
+        # 換過去再送一次（只一次）；fallback_keys＝錯誤內文裡要看的字
+        self.fallback = fallback
+        self.fallback_keys = tuple(fallback_keys or ())
         self.context = context              # context_window.ContextWindow（本地與 LLOP 來源）；雲端＝None（docs/adr/0055）
         self.kind = kind
         profile = getattr(adapter, "profile", None)
@@ -306,6 +335,9 @@ class SourceAdapter(ChatAdapter):
             if not self._overflowed(err):
                 raise
             out, send = self._resend_smaller(messages, use, stop, want, send, err)
+        if out.usage.get("cache_read") or out.usage.get("cache_write"):     # 提示快取（docs/adr/0063）：看得到有沒有命中
+            logging.info("[LLM] %s prompt cache: read=%d write=%d uncached input=%d", self.where,
+                         out.usage.get("cache_read", 0), out.usage.get("cache_write", 0), out.usage.get("input", 0))
         if self.context is not None:
             try:
                 self.context.learn_success(out.usage)
@@ -320,6 +352,26 @@ class SourceAdapter(ChatAdapter):
         return out
 
     def _send(self, messages: Sequence[Message], tools: Sequence[ToolSpec], stop: Sequence[str], max_tokens: int) -> Reply:
+        try:
+            return self._send_once(messages, tools, stop, max_tokens)
+        except LLMError as err:
+            if self.fallback is None or not efficiency.rejected(err, self.fallback_keys):
+                raise
+            logging.warning("[LLM] %s rejected %s; sending again without them", self.where,
+                            "、".join(self.fallback_keys))
+            make, self.fallback = self.fallback, None
+            try:
+                plain = make()
+            except Exception:
+                logging.exception("[LLM] could not rebuild the adapter without the extra fields")
+                raise err
+            if plain is None:
+                raise
+            self.inner = plain
+            return self._send_once(messages, tools, stop, max_tokens)
+
+    def _send_once(self, messages: Sequence[Message], tools: Sequence[ToolSpec], stop: Sequence[str],
+                   max_tokens: int) -> Reply:
         specs = to_easy_tools(tools) if tools else None
         try:
             reply = self.inner.chat(to_easy_messages(messages), specs, max_tokens=int(max_tokens),
@@ -443,11 +495,12 @@ def models_view(found) -> List[dict]:
 class EasyLLMAdapter(ChatAdapter):
 
     def __init__(self, kind: str, api_key: str = "", model: str = "", *, base_url: str = "", tools: bool = True,
-                 max_tokens: int = 1024, timeout: float = 90.0, session=None, vision: str = "auto"):
+                 max_tokens: int = 1024, timeout: float = 90.0, session=None, vision: str = "auto",
+                 prompt_cache: bool = False):
         if kind not in PROVIDERS:
             raise LLMError(f"不認得的 AI 來源 {kind}。")
         if kind == "openai_compat" and not (base_url or "").strip():
-            raise LLMError("相容端點要填網址（例如 http://localhost:11434/v1 或公司給的 https://…/v1）。")
+            raise LLMError("遠端 AI 伺服器要填網址（例如 http://localhost:11434/v1 或公司給的 https://…/v1）。")
         self.kind = kind
         self.provider, label = PROVIDERS[kind]
         self.api_key = api_key or ""
@@ -463,21 +516,31 @@ class EasyLLMAdapter(ChatAdapter):
         self.name = f"{label}（{self.model or '未指定模型'}）"
         self._native = None
         self._looked = False
+        # Anthropic 的提示快取（docs/adr/0063，llm.prompt_cache）：只有 kind=anthropic 才會是 True
+        self.prompt_cache = bool(prompt_cache) and kind == "anthropic"
 
     def native(self) -> Optional[SourceAdapter]:
         """新路（0.6 有這個來源的 adapter）；沒有＝None（走舊路）。只找一次。"""
         if self._looked:
             return self._native
         self._looked = True
+        source = LEGACY_SOURCES[self.kind]
+        options, added = efficiency.source_options(source, self.model, {"prompt_cache": "on" if self.prompt_cache
+                                                                         else "off"}, {})
+
+        def build(opts):
+            return native_adapter(source, self.model, base_url=self.base_url, api_key=self.api_key,
+                                  http=self._session, options=opts)
         try:
-            inner = native_adapter(LEGACY_SOURCES[self.kind], self.model, base_url=self.base_url,
-                                   api_key=self.api_key, http=self._session)
+            inner = build(options)
         except LLMError:
             inner = None
         if inner is not None:
             self._native = SourceAdapter(inner, kind=self.kind, name=self.name, tools=self.supports_tools,
                                          vision="on" if self.supports_vision else "off", max_tokens=self.max_tokens,
-                                         timeout=self.timeout, where=self.base_url or PROVIDERS[self.kind][1])
+                                         timeout=self.timeout, where=self.base_url or PROVIDERS[self.kind][1],
+                                         fallback=(lambda: build(efficiency.without(options, added))) if added else None,
+                                         fallback_keys=fallback_keys(added))
         return self._native
 
     @property
@@ -523,7 +586,7 @@ class EasyLLMAdapter(ChatAdapter):
         try:
             reply = agent.chat(self.provider, self.model, self.to_neutral(messages), specs, api_key=self.api_key,
                                base_url=self.base_url or None, max_tokens=self.max_tokens, timeout=self.timeout,
-                               session=self._session)
+                               session=self._session, **self._cache_kw(agent))
         except agent.LLMHTTPError as e:
             if kinds.kind_of(e) is None:              # 0.5 沒有種類：訊息照舊，種類照狀態碼補（測一下才分得出模型打錯）
                 raise LLMError(http_error(e.status, e.body, retry_after=kinds.retry_after_of(e)),
@@ -539,6 +602,22 @@ class EasyLLMAdapter(ChatAdapter):
         except ValueError as e:
             raise LLMError(f"設定不完整：{e}")
         return from_easy_reply(reply)
+
+    def _cache_kw(self, agent) -> dict:
+        """舊路的提示快取（docs/adr/0063）：這版 agent.chat 收 prompt_cache 就用它；只收 extra_body 就送 top-level 自動快取；
+        都不收（很舊的版本）或沒開＝{}（呼叫跟以前一字不差）。"""
+        if not self.prompt_cache:
+            return {}
+        import inspect
+        try:
+            params = inspect.signature(agent.chat).parameters
+        except (TypeError, ValueError):
+            return {}
+        if "prompt_cache" in params:
+            return {"prompt_cache": True}
+        if "extra_body" in params:
+            return {"extra_body": dict(efficiency.CACHE_BODY)}
+        return {}
 
     def probe(self) -> Optional[str]:
         if not self.model:
@@ -614,8 +693,13 @@ def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto
     timeout = options.get("timeout")
     temperature = options.get("temperature")
     tools = options.get("tools")
-    inner = native_adapter(s["source"], s["model"], base_url=s["base_url"], api_key=api_key, options=options,
+    sent_options, added = efficiency.source_options(s["source"], s["model"], llm, options)   # 省 token（0063）
+    inner = native_adapter(s["source"], s["model"], base_url=s["base_url"], api_key=api_key, options=sent_options,
                            http=http, required=True)
+
+    def plain():
+        return native_adapter(s["source"], s["model"], base_url=s["base_url"], api_key=api_key,
+                              options=efficiency.without(sent_options, added), http=http, required=True)
     label = sources.label_of(s["source"])
     name = f"{label}（{s['model'] or '預設模型'}）"
     if timeout in (None, ""):
@@ -624,4 +708,11 @@ def build_source(llm: dict, api_key: str = "", *, http=None, vision: str = "auto
                           inner=inner, opener=opener, clock=clock)
     return SourceAdapter(inner, kind=sources.KIND, name=name, tools=tools, vision=vision, max_tokens=max_tokens,
                          temperature=temperature, timeout=float(timeout), where=s["base_url"] or label,
-                         context=context)
+                         context=context, fallback=plain if added else None, fallback_keys=fallback_keys(added))
+
+
+def fallback_keys(added) -> tuple:
+    """source_options 補的欄位 → 錯誤內文裡要找的字（伺服器不認得時會在訊息裡提到它）。"""
+    names = {"prompt_cache": "cache_control", "cache_control": "cache_control", "think": "think",
+             "chat_template_kwargs": "chat_template_kwargs"}
+    return tuple(dict.fromkeys(names.get(a, a) for a in added or ()))

@@ -372,6 +372,40 @@ test("habits client is a GET", async () => {
   assert.deepStrictEqual([f.calls[0].method, f.calls[0].url], ["GET", "/api/runtime/soul/habits"]);
 });
 
+test("ai card: hidden without the ai block, plain words when the AI is down", () => {
+  assert.strictEqual(C.aiView(undefined, NOW), null);
+  assert.strictEqual(C.viewModel({}, NOW).ai, null);
+  const v = C.aiView({
+    health: { state: "down", kind: "quota_exhausted", label: "額度用完", until: minutes(90) },
+    deferred: { saved: true, total: 3, waiting: 2, asked: 1, running: 0, next_check_at: minutes(91), paused: null,
+                last_probe: { at: minutes(-5), result: "quota-limited" },
+                quota: { tool: "⏱ 額度工具", checked_at: minutes(-5), limited: true, percent: 100, problem: null },
+                mine: [{ id: "d1", label: "幫我整理信", created_at: minutes(-30), state: "waiting", due_at: minutes(91),
+                         expires_at: minutes(1400) }, { label: "記一筆", created_at: minutes(-20), state: "asked" }] }
+  }, NOW);
+  assert.strictEqual(v.label, "現在叫不動");
+  assert.strictEqual(v.why, "額度用完");
+  assert.ok(v.eta.indexOf("15:35") === 0);
+  assert.strictEqual(v.brief, "排著 3 件：2 件等 AI 恢復、1 件等你決定");
+  assert.ok(v.alert && v.next.indexOf("15:36") === 0);
+  assert.ok(v.probe.indexOf("沒有花一次 AI") > 0);
+  assert.strictEqual(v.usage, "⏱ 額度工具：額度用完了（100%）");
+  assert.strictEqual(v.mine.length, 2);
+  assert.ok(v.mine[0].due && v.mine[0].state === "等 AI 恢復");
+  assert.ok(v.mine[1].state.indexOf("等你決定") === 0 && v.mine[1].due === "");
+});
+
+test("ai card: paused source, nothing queued, junk does not break it", () => {
+  const p = C.aiView({ health: { state: "ok" }, deferred: { total: 1, waiting: 1,
+    paused: { kind: "auth_invalid", label: "金鑰不對或已失效" }, saved: false } }, NOW);
+  assert.ok(p.paused.indexOf("金鑰不對或已失效") > 0 && p.alert && p.unsaved);
+  const e = C.aiView({ health: "x", deferred: { total: "nope", mine: [null, 3] } }, NOW);
+  assert.strictEqual(e.label, "還沒叫過");
+  assert.strictEqual(e.brief, "沒有排著的事。");
+  assert.deepStrictEqual(e.mine, []);
+  assert.strictEqual(e.next, "");
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

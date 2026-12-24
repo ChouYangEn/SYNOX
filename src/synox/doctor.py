@@ -443,9 +443,15 @@ def agent_lines(config, manifests) -> tuple:
             lines.append(f"  ❌ {m.name} {m.version}：不會載入。{untrusted}")
             bad += 1
             ok.remove(m)
-    usage = agent_index.usage_lines(agent_index.static_index(ok))
+    static = agent_index.static_index(ok)
+    usage = agent_index.usage_lines(static)
     lines.append(f"• {usage[0]}")
     lines += [f"  {line}" for line in usage[1:]]
+    from synox.agent import skillload                # 讀說明書就載入工具（ADR 0056）：宣告的問題只提醒、不算問題數
+    lines += [f"  ⚠️ {p}" for p in skillload.problems(static.entries)]
+    private = sorted(skillload.private_packs(ok))
+    if private:
+        lines.append(f"  · {skillload.remote_note(private)}")
     return lines, bad
 
 

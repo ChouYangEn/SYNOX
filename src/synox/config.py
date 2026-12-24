@@ -34,12 +34,17 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                ＋ "keep_text": true, "forged_marks": true, "plain_errors": true, "answer_rules": true,
                  "note_expired": true        一輪的幾個小改（工具呼叫前寫的字不掉、先說話再出卡、擋偽造的分隔符、
                                                未知例外只給固定一句、答案的兩條要求、卡過期記進 AI 記憶；docs/adr/0054）
+               ＋ "stable_prefix": true      系統提示多輪逐字相同，這一輪才有的（時間、偏好、本輪規則）接在使用者那一則後面
+                                               （本地模型少重算、雲端提示快取接得上；docs/adr/0063）
                ＋ "subagents": false, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                  "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
                ＋ "persist_memory": true, "memory_days": 30   AI 對話記憶存進保管箱，重開 SYNOX 還記得；
                                                多少天沒動的段丟掉（0＝不丟）；沒有保管箱＝不存（docs/adr/0049）
                ＋ "status_card": false, "status_card_end": "delete"   AI 跑一輪時聊天最下面一張不響的狀態卡、
                                                送出順序「答案 → 面板 → 核准卡 → 提醒 → 錯誤」；預設關（docs/adr/0050）
+               ＋ "skill_load": "auto", "remote_skills": []   AI 讀了說明書（skill_read）才把那個工具宣告的工具加進清單
+                                               （auto＝有每輪工具上限的來源）；私人工具（agent.remote=false）預設不給遠端的
+                                               AI 來源，寫在 remote_skills 才給（docs/adr/0056）
     }
 - 多個 Discord bot：channels.discord.bots.<名字> = {"token": "vault:…", "surface": "dm", "packs": "all", "ai": true}
   （synox/discord/bots.py 解析與檢查；舊寫法＝bots.default）。
@@ -203,7 +208,9 @@ AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (
                          "deferred_claude_retries": (0, 10)}
 # 一輪的幾個小改（docs/adr/0054）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝用的地方（AgentLoop.opt）套這些值。
 AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": True, "answer_rules": True,
-                       "note_expired": True}
+                       "note_expired": True,
+                       "ask_buttons": True,       # AI 問使用者：選項畫成按鈕＋我自己輸入（docs/adr/0059）
+                       "stable_prefix": True}     # 穩定開頭：會變的層接在這一輪使用者那一則後面（docs/adr/0063）
 # 子 agent 派工（docs/adr/0052 §7）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/delegate.py 套這些值（預設關）。
 AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                            "subagent_seconds": 180}
@@ -407,6 +414,12 @@ def parse_llm_extras(llm: dict) -> dict:
         raise ConfigError(f"config.json：{e}")
     if "think" in llm and not isinstance(llm["think"], bool):
         raise ConfigError("config.json 的 llm.think 只能是 true 或 false。")
+    if "prompt_cache" in llm:                           # Anthropic 的提示快取（docs/adr/0063）：auto｜on｜off
+        from synox.llm.efficiency import parse_prompt_cache
+        try:
+            llm = {**llm, "prompt_cache": parse_prompt_cache(llm["prompt_cache"])}
+        except ValueError as e:
+            raise ConfigError(f"config.json：{e}")
     llm = parse_harness_extras(llm)
     if "waterfall" in llm:
         llm = {**llm, "waterfall": parse_waterfall(llm["waterfall"])}
@@ -551,6 +564,10 @@ def parse_agent(value) -> "tuple[dict, list]":
             else:
                 problems.append(f"config.json 的 agent.{key} 要是 {low}–{high} 的整數，"
                                 f"先用預設 {AGENT_DEFERRED_DEFAULTS[key]}。")
+    # 開發分支上短暫有過的鍵（沒發佈過）：額度查詢改成工具提供（docs/adr/0066）。照樣能啟動，只提醒一句、不用它
+    if "deferred_usage_tool" in value:
+        problems.append("config.json 的 agent.deferred_usage_tool 已經不用了（額度查詢改由工具提供，裝一個有「額度查詢」的工具就好），"
+                        "這一項會被忽略，可以刪掉。")
     # 一輪的幾個小改（docs/adr/0054）：只有寫了才放進來，寫錯＝不放＋一句
     for key, default in AGENT_LOOP_DEFAULTS.items():
         if key in value:
@@ -599,6 +616,19 @@ def parse_agent(value) -> "tuple[dict, list]":
             out["status_card_end"] = value["status_card_end"]
         else:
             problems.append("config.json 的 agent.status_card_end 只能是 delete 或 line，先用預設 delete。")
+    # 讀說明書就載入工具、私人工具給不給遠端來源（docs/adr/0056）：只有寫了才放進來，寫錯＝不放＋一句
+    from synox.agent import skillload
+    if skillload.MODE_KEY in value:
+        try:
+            out[skillload.MODE_KEY] = skillload.parse_mode(value[skillload.MODE_KEY])
+        except ValueError:
+            problems.append("config.json 的 agent.skill_load 只能是 auto、on 或 off，先用預設 auto。")
+    if skillload.REMOTE_KEY in value:
+        try:
+            out[skillload.REMOTE_KEY] = skillload.parse_remote(value[skillload.REMOTE_KEY])
+        except ValueError:
+            problems.append(f"config.json 的 agent.remote_skills 要是工具名的清單（最多 {skillload.REMOTE_MAX} 個），"
+                            "先當作沒寫（私人工具都不給遠端的 AI 來源）。")
     return out, problems
 
 

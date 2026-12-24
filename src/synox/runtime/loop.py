@@ -15,6 +15,8 @@ Runtime loop（docs/adr/0001 §1、§2）：一條排程執行緒＋登記的任
   做完時的 next_hint 會看到新的）。
 - fn(ctx) 回字串（或 None）＝ok；丟例外＝failed。ctx.log(line) 寫日誌尾巴。
 - 逾時：超過 timeout 標 failed（算一次失敗）；那次執行晚回來的結果丟掉（generation 對不上）。上一次沒結束不開下一次。
+  **逾時的那條執行緒還在跑（Python 沒辦法強制停一條執行緒）＝也不開下一次**（`straggler`，docs/adr/0065 §5）：
+  不然一個卡死的任務（例如 AI 一直不回）每個間隔就多留一條停不掉的執行緒，越積越多。它真的回來了才照常排下一次。
 - 失敗退避：下一次＝min(間隔, RETRY_BASE × 2^(n-1))；連續 NOTIFY_AFTER 次通知擁有者一次、退避拉長到 max(間隔, LONG_BACKOFF)
   （登記時給 max_backoff 的任務最多等那麼久，例如系統提醒 60 秒）；
   成功歸零（通知過的話說一聲「恢復了」）。例外、逾時、回報失敗全部算失敗。
@@ -52,6 +54,7 @@ DEFAULT_TIMEOUT = 120.0
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 STATE_FILE = os.path.join("runtime", "state.json")
+SAVE_GAP = 300.0                # 只有「上次跑的時間」變了（state、失敗數都沒變）：最多每幾秒才真的寫一次 state.json
 
 
 class Cause(NamedTuple):
@@ -151,6 +154,7 @@ class Task:
         self.generation = 0
         self.before_run = "idle"              # 開始跑之前的 state（做完時當作 prev，判斷「從失敗恢復」用）
         self.cause: Optional[Cause] = None    # 這一次執行是哪一串連動叫的（沒有＝排程或手動）
+        self.straggler: Optional[int] = None  # 判逾時、但那條執行緒還沒回來的那一次（generation）；回來之前不開新的一次
         self.log: Deque[str] = deque(maxlen=LOG_LINES)
         self.lock = threading.Lock()
 
@@ -189,6 +193,7 @@ class RuntimeLoop:
         data_dir = getattr(getattr(app, "config", None), "data_dir", "") or ""
         self.state_path = state_path if state_path is not None else (os.path.join(data_dir, STATE_FILE) if data_dir else "")
         self._saved = self._load_saved()
+        self._written: Optional[tuple] = None    # 上一次真的寫進檔的「狀態指紋」（state、失敗數）與時間
         self.started = False
         self.listeners: List[Callable[[dict], None]] = []    # 狀態變了叫（activator.observe）
 
@@ -207,18 +212,26 @@ class RuntimeLoop:
     def saved(self, key: str, default=None):
         return self._saved.get(key, default)
 
-    def save(self, **extra) -> None:
-        """寫 data/runtime/state.json：每個任務的 state、時間、連續失敗數＋呼叫端給的（心跳的上一次）。"""
+    def save(self, *, force: bool = False, **extra) -> None:
+        """寫 data/runtime/state.json：每個任務的 state、時間、連續失敗數＋呼叫端給的（心跳的上一次）。
+        常駐時每幾秒就有任務跑完：只有「上次跑的時間」變了（每個任務的 state、失敗數都跟上次寫的一樣、
+        呼叫端也沒給東西）就最多每 SAVE_GAP 秒寫一次，不用一直重寫檔案；force＝一定寫（stop 時）。"""
         if not self.state_path:
             return
         with self._lock:
             self._saved.update(extra)
             self._saved["tasks"] = {t.id: {"state": t.state, "last_run_at": t.last_run_at, "failures": t.failures}
                                     for t in self.tasks.values()}
+            sig = tuple(sorted((k, v["state"], v["failures"]) for k, v in self._saved["tasks"].items()))
+            now = self._clock()
+            if (not force and not extra and self._written is not None and self._written[0] == sig
+                    and 0 <= now - self._written[1] < SAVE_GAP):
+                return
             data = dict(self._saved)
         try:
             os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
             jsonstore.save_json(self.state_path, data)
+            self._written = (sig, now)               # 寫成功才記：寫不進去的下一次照樣再試
         except Exception:
             logging.exception("[RUNTIME] cannot write %s", self.state_path)
 
@@ -257,6 +270,19 @@ class RuntimeLoop:
                 task.next_due = None
         self._wake.set()
         return task
+
+    def unregister(self, task_id: str) -> bool:
+        """拿掉一個任務（pack 的排程：工具被停用、移除、改了 pack.json 之後重新載入；docs/adr/0061）。
+        正在跑的那一次照樣跑完（結果丟掉：generation 對不上）。沒有這個任務＝False。"""
+        with self._lock:
+            task = self.tasks.pop(task_id, None)
+        if task is None:
+            return False
+        with task.lock:
+            task.generation += 1
+            task.next_due = None
+        self._wake.set()
+        return True
 
     def poke(self, task_id: str) -> bool:
         """有東西變了，這個任務現在就該再看一次（例如新增／延後了一個提醒）：next_due 拉到現在、叫醒排程執行緒。
@@ -372,6 +398,7 @@ class RuntimeLoop:
         self._stop.set()
         self._wake.set()
         self.started = False
+        self.save(force=True)                    # 省下來沒寫的「上次跑的時間」收尾時寫進去
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -401,6 +428,7 @@ class RuntimeLoop:
             timed_out = None
             with task.lock:
                 if task.running_since is not None and now - task.running_since > task.timeout:
+                    task.straggler = task.generation      # 那條執行緒還在跑：回來之前不開新的
                     task.generation += 1
                     task.running_since = None
                     timed_out = (task.before_run, task.cause)
@@ -412,6 +440,9 @@ class RuntimeLoop:
             with task.lock:
                 due = (task.fn is not None and task.next_due is not None and task.running_since is None
                        and now >= task.next_due)
+                if due and task.straggler is not None:
+                    due = False                           # 上一次逾時的還沒回來：不疊一條新的；回來時會叫醒排程
+                    task.next_due = now + min(task.interval or RETRY_BASE, RETRY_BASE)
             if due:
                 self.run_now(task.id, manual=False)
                 started.append(task.id)
@@ -425,8 +456,8 @@ class RuntimeLoop:
             return False
         cause = cause or current_cause()
         with task.lock:
-            if task.running_since is not None:
-                return False
+            if task.running_since is not None or task.straggler is not None:
+                return False                      # 還在跑，或上一次逾時的那條還沒回來
             now = self._clock()
             task.running_since = now
             task.generation += 1
@@ -448,6 +479,14 @@ class RuntimeLoop:
             logging.exception("[RUNTIME] task %s failed", task.id)
             result, error = None, f"{type(e).__name__}: {e}"
         now = self._clock()
+        with task.lock:
+            late = gen != task.generation or task.running_since is None
+            if late and task.straggler == gen:
+                task.straggler = None                     # 逾時的那條終於回來了：之後可以照常開新的一次
+                task.add_log("逾時的那一次終於結束了（結果不算）")
+        if late:
+            self._wake.set()
+            return                                        # 已經判逾時了：晚回來的結果不算
         hint = self._hint(task, now) if error is None else None
         with task.lock:
             if gen != task.generation or task.running_since is None:

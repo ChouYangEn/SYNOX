@@ -18,7 +18,8 @@ package-lock.json 跟舊版不同、或現在的 data/envs/<name>/ 對不上 →
 effect 變寬（READ→WRITE→DANGER）、capabilities 新增、執行方式（kind、runtime、cli.argv／python／cwd／env、python.module）
 或 auth 改動、access 變寬、多要密鑰環境變數、新加網頁面板、surfaces 多了 channel、data 變寬（none → user → shared）、
 trust（擁有者這次選的，跟舊鎖不同；不在 pack.json）、publisher 改了、mcp.schema_tools 多了工具（巢狀參數給 AI）、
-agent.promises 新增或改了、agent.always 新加或改了、agent.load 變成 always（agent_changes，ADR 0030）
+agent.promises 新增或改了、agent.always 新加或改了、agent.load 變成 always（agent_changes，ADR 0030）、
+schedule／on 新增或改了指令、參數、時間、觸發（automation_changes，ADR 0061）
 ——這些 alert=True，畫面上用紅字標出來。第三方信任的新版寫了 agent.always／load=always＝不升級。
 容器（S2）：runtime.container 改了（映像 digest、network、resources、mounts、user…）＝「執行方式改了」紅字；
 network false → true、映像換了另外各一行紅字；原本用容器、升級後不用（新版不再提供或這次選 host）＝紅字。
@@ -170,7 +171,14 @@ def diff_manifests(old: Manifest, new: Manifest) -> List[dict]:
         add("publisher", f"發行者 publisher {old.publisher or '（沒寫）'} → {new.publisher or '（沒寫）'}", True)
     out += scope_changes(old, new)
     out += agent_changes(old, new)
+    out += automation_changes(old, new)
     return out
+
+
+def automation_changes(old: Manifest, new: Manifest) -> List[dict]:
+    """schedule／on 的變化（ADR 0061；到點以擁有者的身分跑 WRITE 指令）：新增、改了指令／參數／時間／觸發＝紅字。"""
+    from synox.packs import automation as pack_automation
+    return pack_automation.changes(getattr(old, "automation", None) or {}, getattr(new, "automation", None) or {})
 
 
 def agent_changes(old: Manifest, new: Manifest) -> List[dict]:
@@ -205,6 +213,20 @@ def agent_changes(old: Manifest, new: Manifest) -> List[dict]:
     if sorted(a.get("topics") or {}) != sorted(b.get("topics") or {}):
         out.append({"kind": "agent_topics", "alert": False,
                     "text": "說明書主題：" + ("、".join(sorted(b.get("topics") or {})) or "（沒有）")})
+    # 讀說明書就載入工具（docs/adr/0056）：載入範圍伸進別組（also 新增）、私人改成可以給遠端＝紅字；其他一般字
+    new_also = [t for t in (b.get("also") or []) if t not in (a.get("also") or [])]
+    if new_also:
+        out.append({"kind": "agent_also", "alert": True,
+                    "text": "讀說明書時另外載入別組的工具：" + "、".join(new_also)})
+    if a.get("remote") is False and b.get("remote") is not False:
+        out.append({"kind": "agent_remote", "alert": True,
+                    "text": "不再標私人（agent.remote）：之後遠端的 AI 來源也看得到這個工具"})
+    elif b.get("remote") is False and a.get("remote") is not False:
+        out.append({"kind": "agent_remote", "alert": False, "text": "標成私人（agent.remote=false）：預設不給遠端的 AI 來源"})
+    if list(a.get("tools") or []) != list(b.get("tools") or []) or \
+            (a.get("topic_tools") or {}) != (b.get("topic_tools") or {}):
+        out.append({"kind": "agent_tools", "alert": False,
+                    "text": "讀說明書時載入的工具：" + ("、".join(b.get("tools") or []) or "（整組）")})
     for key, label in (("packs", "相依的工具"), ("system", "要的系統能力")):
         before, after = (old.requires or {}).get(key) or [], (new.requires or {}).get(key) or []
         if before != after:
@@ -516,8 +538,10 @@ def staged_upgrade(token: str, data_dir: str, packs_dir: str, trust: Optional[st
     except admin.PackAdminError:
         exec_bits = ()
     from synox.packs import signing
-    return report_for(old, old_folder, new, pack_lock.hash_files(folder), data_dir, trust=trust,
-                      report=scan(new, exec_bits), signature=signing.verify_folder(folder).lock_block())
+    sig = signing.verify_folder(folder)
+    return report_for(old, old_folder, new, pack_lock.hash_files(folder), data_dir,
+                      trust=admin.official_trust(trust, sig.status),
+                      report=scan(new, exec_bits), signature=sig.lock_block())
 
 
 def format_upgrade(upg: dict) -> str:
@@ -660,6 +684,7 @@ def upgrade_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, 
     if trust is not None:
         trust = admin._trust(trust)
     root, folder, m, report, hashes, sig = _verified_staged(token, data_dir)
+    trust = admin.official_trust(trust, sig.status)                    # 官方簽章＋沒選＝core（ADR 0057）
     found = installed_manifest(packs_dir, m.name)
     if found is None:
         raise admin.PackAdminError(f"還沒裝過 {m.name}，不是升級（用一般的「確認安裝」）")

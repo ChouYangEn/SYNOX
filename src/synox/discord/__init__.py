@@ -388,11 +388,15 @@ class DiscordEntry:
         if self.bots is not None:
             self.bots.saw_dm(inbound.user_id, self.name)
         if inbound.button is None:
-            from synox.agent import steer
+            from synox.agent import ask, steer
             token = steer.set_inbound(None, _message_id(d)) if event == "MESSAGE_CREATE" else None
+            # 這則在回覆哪一則（AI 問使用者的「我正在聽」，docs/adr/0059）：只拿來比對，dispatch 完就清
+            ref = (d.get("message_reference") or {}) if event == "MESSAGE_CREATE" and isinstance(d, dict) else {}
+            reply = ask.set_reply_to(ref.get("message_id") if isinstance(ref, dict) else None)
             try:                                   # 這則訊息的 id（輪中插話按 👀 用，docs/adr/0051）：dispatch 完就清
                 return self._handle(inbound)
             finally:
+                ask.reset_reply_to(reply)
                 if token is not None:
                     steer.reset_inbound(token)
         cq_id = inbound.button.cq_id

@@ -87,6 +87,35 @@ def test_fit_text_protocol_results():
     assert context.is_result(first) and out.omitted_results >= 1
 
 
+def test_fit_turn_room_keeps_this_turns_results_when_the_fixed_part_is_over():
+    """docs/adr/0058：系統提示＋這一輪的話就超過預算時，把這一輪的結果砍光也到不了預算——有保底就不砍。"""
+    msgs = _conversation(n_turns=3, results=3, result_chars=100)
+    start = 7
+    fixed = context.total_tokens([msgs[0]] + [m for m in msgs[start:] if m.role != TOOL])
+    results = context.total_tokens([m for m in msgs if m.role == TOOL])
+    limit = fixed - 50                                                    # 光是固定的部分就放不下
+    old = context.fit(msgs, limit, start=start)                           # 沒有保底（以前）：全部省略、最後一則照截
+    assert old.omitted_results == 2 and old.over and old.fixed == fixed and old.room == 0
+    out = context.fit(msgs, limit, start=start, turn_room=results + 10)
+    assert out.dropped_turns == 3 and out.omitted_results == 0 and out.cut_chars == 0     # 舊對話照丟，結果都留著
+    assert [m.content for m in out.messages if m.role == TOOL] == [m.content for m in msgs if m.role == TOOL]
+    assert out.over and out.fixed == fixed and out.room == results + 10   # 仍然算超過：照樣告訴使用者
+    assert "fixed=" in out.log_text() and "room=" in out.log_text()
+
+
+def test_fit_turn_room_is_a_floor_not_a_licence():
+    msgs = _conversation(n_turns=0, results=3, result_chars=800)
+    fixed = context.total_tokens([m for m in msgs if m.role != TOOL])
+    out = context.fit(msgs, fixed - 50, start=1, turn_room=600)           # 結果比保底大：最舊的先省略、最新的截到放得下
+    tools = [m for m in out.messages if m.role == TOOL]
+    assert [t.content for t in tools[:-1]] == [context.OMITTED, context.OMITTED] and out.cut_chars > 0
+    assert tools[-1].content.startswith("結果2：") and "已經執行過" in context.OMITTED
+    assert context.total_tokens(out.messages) <= fixed + 600 + 60        # 兩則省略的那一行各算一點
+    roomy = context.fit(msgs, context.total_tokens(msgs) - 400, start=1, turn_room=600)
+    plain = context.fit(msgs, context.total_tokens(msgs) - 400, start=1)
+    assert [m.content for m in roomy.messages] == [m.content for m in plain.messages]    # 預算到得了：保底不改任何事
+
+
 def test_note_text():
     assert context.note_text(limit=8192) == ""
     text = context.note_text(limit=8192, dropped_turns=2, omitted_results=1, capped=["note__list", "note__list"])
@@ -100,6 +129,11 @@ def test_settings():
     assert context.result_chars({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
     assert context.result_chars({"tool_result_chars": 500}) == 500
     assert context.result_chars({"context_size": 8192, "tool_result_chars": 0}) == 0
+    # loop 截工具結果用的（docs/adr/0063）：auto 沒預算也有上限；伺服器回報的預算算數；明寫的 0 還是不限
+    assert context.result_cap({}) == context.OPEN_RESULT_CHARS
+    assert context.result_cap({}, budget=8192) == context.DEFAULT_RESULT_CHARS
+    assert context.result_cap({"context_size": 8192}) == context.DEFAULT_RESULT_CHARS
+    assert context.result_cap({"tool_result_chars": 0}) == 0 and context.result_cap({"tool_result_chars": 500}) == 500
     cfg = SynoxConfig.from_dict({"owner_id": 1, "llm": {"kind": "openai", "context_size": 16384,
                                                         "tool_result_chars": "2000"}}, require_token=False)
     assert cfg.llm["context_size"] == 16384 and cfg.llm["tool_result_chars"] == 2000
@@ -157,6 +191,23 @@ def test_loop_caps_long_tool_results(make_bot, owner):
     assert texts[-2] == "記好了" and "note__add" in texts[-1] and "context 預算" in texts[-1]
 
 
+def test_cloud_sources_without_a_budget_still_cap_huge_tool_results(make_bot, owner):
+    """auto 而沒有 context 預算（雲端、Claude Code）：工具結果上限 OPEN_RESULT_CHARS，不再整段原樣重送；
+    伺服器回報的預算（沒設 llm.context_size 的本地來源）也算預算＝3000（docs/adr/0063）。"""
+    bot = make_bot(["好"])
+    loop = bot.app.extras["synox_agent"]
+    huge = "頭" + "長" * (context.OPEN_RESULT_CHARS + 5000) + "尾"
+    call = ToolCall("web__fetch", {}, "c1")
+    loop._ctx.budget = {"limit": 0, "start": None, "soul": "", "stats": {}, "source": "server"}
+    out = loop._cap(call, huge)
+    assert "（省略" in out and len(out) < context.OPEN_RESULT_CHARS + 100 and out.startswith("頭") and out.endswith("尾")
+    assert loop._ctx.budget["stats"]["capped"] == ["web__fetch"]
+    loop._ctx.budget = {"limit": 8192, "start": None, "soul": "", "stats": {}, "source": "server"}
+    assert len(loop._cap(call, huge)) < context.DEFAULT_RESULT_CHARS + 100
+    loop._ctx.budget = None
+    assert loop._cap(call, "短") == "短"
+
+
 def test_local_truncation_warning_does_not_fire_after_fit(make_bot, owner):
     """規格 2 的截斷偵測（llm/local.py）在 fit 之後不該觸發：送出去的估算在 context 之內、伺服器回合理的 prompt_eval_count。"""
     import json as _json
@@ -198,3 +249,17 @@ def test_local_truncation_warning_does_not_fire_after_fit(make_bot, owner):
     assert len(sent[0]["messages"]) < 14                               # 有裁
     texts = bot.texts()
     assert "好" in texts and not any("AI 來源的提醒" in t for t in texts) and not adapter.last_warning
+
+
+def test_budget_note_is_not_repeated_for_the_same_situation():
+    """擁有者回饋：同樣的預算提醒一直跳很吵（處理上沒問題）。同一個聊天、同樣狀況 12 小時內只送一次；狀況變了馬上再送。"""
+    from synox.agent import loop as loop_mod
+    from synox.agent.context import NOTE_TAIL
+    agent = loop_mod.AgentLoop.__new__(loop_mod.AgentLoop)
+    key = (8192, "server", True)
+    assert agent._note_due(1, key, now=1000.0)
+    assert not agent._note_due(1, key, now=1000.0 + 3600)
+    assert agent._note_due(2, key, now=1000.0 + 3600)                       # 別的聊天照樣提醒
+    assert agent._note_due(1, (16384, "server", True), now=1000.0 + 3600)    # 換了模型／context：馬上再提醒
+    assert agent._note_due(1, (16384, "server", True), now=1000.0 + 3600 + loop_mod.NOTE_EVERY_S)
+    assert "照常運作" in NOTE_TAIL and "12 小時" in NOTE_TAIL

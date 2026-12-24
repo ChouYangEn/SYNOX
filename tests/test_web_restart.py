@@ -354,3 +354,17 @@ def test_app_page_wires_the_menu(owner_restart):
     assert "⟳" in html.split('id="restart-btn"', 1)[1][:200]
     assert "data-restart-now" in html.split('id="ch-restart"', 1)[1][:600]   # 黃色提示的「立即重新啟動」
     assert "window.SynoxUserMenu" in html and 'aria-haspopup="menu"' in html
+
+
+def test_status_lists_children_and_restart_only_memory(owner_restart):
+    """docs/adr/0064：GET 帶現在開著的子程序（每一種幾個）；只有重開才放得掉的記憶體讓小點亮起來、列在原因裡。"""
+    from types import SimpleNamespace
+
+    from synox import procs
+    _bot, _ui, c = owner_restart
+    st = c.get("/api/settings/restart")[1]
+    assert st["children"] == {} and st["pending"] is False
+    procs.track("claude_code", "x", SimpleNamespace(pid=1, poll=lambda: None), kill=lambda: None)
+    procs.note_restart("python_packs", "舊的程式還在記憶體裡")
+    st = c.get("/api/settings/restart")[1]
+    assert st["children"] == {"claude_code": 1} and st["pending"] is True and "舊的程式還在記憶體裡" in st["reasons"]

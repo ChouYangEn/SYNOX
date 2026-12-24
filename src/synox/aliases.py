@@ -400,7 +400,8 @@ def tool_prefixes(app, paths: Iterable[str]) -> Tuple[str, ...]:
     return tuple(out)
 
 
-def prompt_lines(app, user, tab: Table, query: str = "") -> List[str]:
+def prompt_lines(app, user, tab: Table, query: str = "", hidden=()) -> List[str]:
+    """hidden：不列的群組（私人工具不給遠端的 AI 來源，docs/adr/0056）。"""
     from synox.agent.tools import tool_name
     registry = app.registry
     first = mentioned(tab, query)
@@ -414,6 +415,8 @@ def prompt_lines(app, user, tab: Table, query: str = "") -> List[str]:
         node = registry.node(path)
         if node is None or not registry.visible(user, node):
             continue
+        if any(path == g or path.startswith(g + ".") for g in hidden or ()):
+            continue
         tool = "" if node.is_group else f"（工具 {tool_name(node)}）"
         for n in tab.names[path]:
             line = f"{tab.prefix}{n} ＝ {command_of(node)}{tool}"
@@ -424,14 +427,15 @@ def prompt_lines(app, user, tab: Table, query: str = "") -> List[str]:
     return lines
 
 
-def prompt_block(app, user, chat_id, nonce: str, query: str = "") -> str:
-    """對話助理系統提示的一段：這個人的符號與自訂名字。只給本人、只在私訊（chat_id 就是他自己）；沒設定＝""。"""
+def prompt_block(app, user, chat_id, nonce: str, query: str = "", hidden=()) -> str:
+    """對話助理系統提示的一段：這個人的符號與自訂名字。只給本人、只在私訊（chat_id 就是他自己）；沒設定＝""。
+    hidden：不列的群組（私人工具不給遠端的 AI 來源，docs/adr/0056）。"""
     if user is None or not nonce or getattr(user, "tg_id", None) != chat_id:
         return ""
     tab = table_of(app, user.tg_id)
     if tab.empty:
         return ""
-    lines = prompt_lines(app, user, tab, query)
+    lines = prompt_lines(app, user, tab, query, hidden)
     if not lines:
         return ""
     from synox.agent import delimit

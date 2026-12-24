@@ -12,6 +12,7 @@ from isdtelekit.testing import OWNER_ID, FakeChannel
 
 from synox.agent import delimit
 from synox.agent import memory_store as M
+from synox.agent import prompt as prompt_mod
 from synox.agent import wake as wake_mod
 from synox.agent.loop import AgentLoop
 from synox.agent.wake import CardOutcome
@@ -351,7 +352,8 @@ def test_no_vault_means_no_file_and_no_folder(tmp_path, owner):
     assert _loop(bot).memory is None
     bot.talk(owner, "嗨")
     bot.talk(owner, "我說了什麼")
-    assert _sent(_loop(bot).adapter) == [(USER, "嗨"), (ASSISTANT, "好"), (USER, "我說了什麼")]   # 記憶體照舊
+    sent = [(role, text.split("\n\n" + prompt_mod.TURN_NOTE)[0]) for role, text in _sent(_loop(bot).adapter)]
+    assert sent == [(USER, "嗨"), (ASSISTANT, "好"), (USER, "我說了什麼")]   # 記憶體照舊（這裡是產品預設：本輪資訊接在最後一則，0063）
     assert not os.path.exists(_folder(tmp_path))
 
 
