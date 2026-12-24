@@ -8,6 +8,10 @@
      exe-name、exe-url、release-url、releases-url；清單在 make_landing.py 的 release_text），組頁面時從 pyproject.toml 的版本算出來。
      每次發版（alpha、beta 也算）重組、重新發佈同一個線上網址：docs/release-playbook.md 第 7 節。 -->
 <title>SYNOX 本機助理</title>
+<meta name="artifact-url"  content="https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW">
+<meta name="artifact-rev"  content="2026-12-24.1">
+<meta name="artifact-lock" content="">
+<!-- artifact-lock format when taken:  session=<session-id>; since=<ISO time>; note=<what is being changed> -->
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -198,6 +202,13 @@ a.ver:hover { border-color: var(--accent); }
 .btn:hover { border-color: var(--accent); transform: translateY(-1px); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none } .btn:hover { transform: none } }
+
+/* ---------------------------------------------------------------- intro video */
+.video { padding-block: 40px 60px; }
+.video .head { margin-bottom: 26px; }
+.player { position: relative; max-width: 1040px; margin-inline: auto; border-radius: 18px; overflow: hidden; background: #0b0f14; border: 1px solid var(--line); box-shadow: var(--shadow-lg); aspect-ratio: 16 / 9; }
+.player video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.video .note { margin-top: 14px; }
 
 /* the signature: a chat with a confirm card, drawn in HTML */
 .chat { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-lg); padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 10px; margin: 0; }
@@ -834,6 +845,22 @@ footer a { color: var(--muted); }
     </div></div>
 </div>
 
+<!-- ============================================================ intro video -->
+<section class="video wrap" id="video">
+  <div class="head">
+    <p class="eyebrow">3 分鐘看完</p>
+    <h2>先看一支介紹影片</h2>
+    <p class="sub">它是什麼、能做什麼、怎麼裝；影片裡的畫面都是真的網頁、假的資料。</p>
+  </div>
+  <figure class="player" aria-label="SYNOX 介紹影片，2 分 43 秒，有中文字幕">
+    <video controls preload="metadata" playsinline poster="media/synox-intro-poster.jpg">
+      <source src="media/synox-intro.mp4" type="video/mp4">
+      你的瀏覽器放不了這支影片；可以直接下載 <a href="media/synox-intro.mp4">synox-intro.mp4</a>。
+    </video>
+  </figure>
+  <p class="note">2 分 43 秒 · 有字幕 · 影片錄於 0.2.0 alpha，細節以本頁為準</p>
+</section>
+
 <!-- ============================================================ what it does -->
 <section id="what">
   <div class="head">
@@ -842,19 +869,19 @@ footer a { color: var(--muted); }
     <p class="sub">SYNOX 本身是一個殼；它會做什麼，看你裝了哪些工具。</p>
   </div>
   <div class="feats">
-    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-note"/></svg></div><i class="tag lib">工具庫</i><b>隨手記</b><span>「幫我記：買牛奶」</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/notes-0.1.2.synoxpack" title="下載 notes-0.1.1.synoxpack">⬇ 下載</a><span class="info">說明：<a href="https://claude.ai/artifact/NpYbd3FtMAkXmASXc1pJzh" target="_blank" rel="noopener">隨手記</a></span></div></div>
-    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-wallet"/></svg></div><i class="tag lib">工具庫</i><b>記帳</b><span>「午餐 120」，月底自己算好</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/money-0.5.0-alpha.2.synoxpack" title="下載 money-0.2.0.synoxpack">⬇ 下載</a><span class="info">說明：<a href="https://claude.ai/artifact/6kA9jSkwVFPPBthsCjmz6d" target="_blank" rel="noopener">記帳</a></span></div></div>
-    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-calendar"/></svg></div><i class="tag lib">工具庫</i><b>行事曆與待辦</b><span>「下週二下午三點看牙醫」</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/calendar-0.2.0-alpha.1.synoxpack" title="下載 calendar-0.1.1.synoxpack">⬇ 行事曆</a> <a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/todo-0.1.3-alpha.1.synoxpack" title="下載 todo-0.1.1.synoxpack">⬇ 待辦</a><span class="info">說明：<a href="https://claude.ai/artifact/Fm6dXH5oiua8zPY3U5RYQ5" target="_blank" rel="noopener">行事曆</a> <a href="https://claude.ai/artifact/JuKURoMhZY58fWyR4j3961" target="_blank" rel="noopener">待辦</a></span></div></div>
-    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-link"/></svg></div><i class="tag lib">工具庫</i><b>接你的服務</b><span>Notion、Todoist、Google 日曆</span><i class="sim">🧪 只用模擬測過</i><div class="acts"><a class="dl" href="https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL" target="_blank" rel="noopener">看 4 個服務 →</a></div></div>
+    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-note"/></svg></div><i class="tag lib">工具庫</i><b>隨手記</b><span>「幫我記：買牛奶」</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.7.0-alpha.1/notes-0.2.0-alpha.1.synoxpack" title="下載 notes-0.2.0-alpha.1.synoxpack">⬇ 下載</a><span class="info">說明：<a href="https://claude.ai/artifact/NpYbd3FtMAkXmASXc1pJzh" target="_blank" rel="noopener">隨手記</a></span></div></div>
+    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-wallet"/></svg></div><i class="tag lib">工具庫</i><b>記帳</b><span>「午餐 120」，月底自己算好</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.7.0-alpha.1/money-0.5.0-alpha.5.synoxpack" title="下載 money-0.5.0-alpha.5.synoxpack">⬇ 下載</a><span class="info">說明：<a href="https://claude.ai/artifact/6kA9jSkwVFPPBthsCjmz6d" target="_blank" rel="noopener">記帳</a></span></div></div>
+    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-calendar"/></svg></div><i class="tag lib">工具庫</i><b>行事曆與待辦</b><span>「下週二下午三點看牙醫」</span><div class="acts"><a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.7.0-alpha.1/calendar-0.2.0-alpha.2.synoxpack" title="下載 calendar-0.2.0-alpha.2.synoxpack">⬇ 行事曆</a> <a class="dl" href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.7.0-alpha.1/todo-0.2.0-alpha.1.synoxpack" title="下載 todo-0.2.0-alpha.1.synoxpack">⬇ 待辦</a><span class="info">說明：<a href="https://claude.ai/artifact/Fm6dXH5oiua8zPY3U5RYQ5" target="_blank" rel="noopener">行事曆</a> <a href="https://claude.ai/artifact/JuKURoMhZY58fWyR4j3961" target="_blank" rel="noopener">待辦</a></span></div></div>
+    <div class="feat"><div class="icon"><svg class="ico"><use href="#i-link"/></svg></div><i class="tag lib">工具庫</i><b>接你的服務</b><span>Notion、Todoist、Google 日曆</span><i class="sim">🧪 只用模擬測過</i><div class="acts"><a class="dl" href="https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL" target="_blank" rel="noopener">看 5 個服務 →</a></div></div>
     <div class="feat"><div class="icon"><svg class="ico"><use href="#i-bell"/></svg></div><i class="tag">內建</i><b>提醒</b><span>每天 8 點提醒你吃藥</span></div>
     <div class="feat"><div class="icon"><svg class="ico"><use href="#i-clock"/></svg></div><i class="tag">內建</i><b>排程</b><span>每晚替你跑一次固定的事</span></div>
     <div class="feat"><div class="icon"><svg class="ico"><use href="#i-pulse"/></svg></div><i class="tag">內建</i><b>背景巡邏</b><span>定時看一輪，有事才叫你</span></div>
     <div class="feat"><div class="icon"><svg class="ico"><use href="#i-image"/></svg></div><i class="tag">內建</i><b>看照片</b><span>用 Telegram 傳圖，它看得懂</span><i class="sim">🧪 還沒用真的看圖模型試過</i></div>
     <div class="feat more">
       <div class="icon"><svg class="ico"><use href="#i-plus"/></svg></div>
-      <div><b>還想要別的？裝一個就會</b><span>官方工具庫現在有 9 個工具，下載後點兩下或拖進網頁就裝好。之後也要能裝 OpenClaw、Hermes 這些生態的工具（還在研究，見下面）。</span></div>
+      <div><b>還想要別的？裝一個就會</b><span>官方工具庫現在有 24 個工具（另有 28 套外觀），下載後點兩下或拖進網頁就裝好。之後也要能裝 OpenClaw、Hermes 這些生態的工具（還在研究，見下面）。</span></div>
       <div class="more-links">
-        <a href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.3.1/tools-0.3.1.zip">⬇ 一次下載全部工具</a>
+        <a href="https://github.com/ChouYangEn/SYNOX_Libs/releases/download/v0.7.0-alpha.1/tools-0.7.0-alpha.1.zip">⬇ 一次下載全部工具</a>
         <a href="https://claude.ai/artifact/M8zGBGy9kRtGTjNS24wBVL" target="_blank" rel="noopener">工具庫：每個工具的說明 →</a>
         <span class="soon-link">裝 OpenClaw／Hermes 的工具 <i class="wip">⏳ 尚未完成</i></span>
         <a href="#dev">看怎麼寫工具 →</a>
@@ -1140,7 +1167,7 @@ synox-sdk zip .   <span class="c">→ dist/hello-0.1.0.synoxpack</span></code></
   <span>Telegram、Discord、Claude、OpenAI、Gemini 等名稱與標誌屬於各自的所有者</span>
   <a href="https://github.com/ChouYangEn/SYNOX" target="_blank" rel="noopener">github.com/ChouYangEn/SYNOX</a>
 </footer>
-<p class="stamp">線上版 <a href="https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox">claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox</a> · 本機版 docs/landing/index.html · 頁面版本 <span data-stamp>b759ddfbf0 · 2026-12-24</span></p>
+<p class="stamp">線上版 <a href="https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox">claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox</a> · 本機版 docs/landing/index.html · 頁面版本 <span data-stamp>7f8ac6f85c · 2026-12-24</span></p>
 </div>
 
 <script>
