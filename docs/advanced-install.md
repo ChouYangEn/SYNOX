@@ -189,7 +189,7 @@ docker compose up -d        # 資料在 volume，不受影響
 
 | 平台 | 狀態 | 怎麼做 |
 |---|---|---|
-| Windows：登入後自動開 | ✅ | 精靈勾「開機自動啟動」→ 在啟動資料夾（`shell:startup`）放 `SYNOX.cmd`（路徑有中文時是 `SYNOX.lnk`），內容是 `Start.bat --no-browser`（[`src/synox/wizard/shortcuts.py`](../src/synox/wizard/shortcuts.py)）。刪掉那個檔就不會自動開。這是「使用者登入後」開一個最小化視窗，**不是** Windows 服務 |
+| Windows：登入後自動開 | ✅ | 精靈勾「開機自動啟動」（或 `synox autostart on`）→ Windows 工作排程器的「登入時」工作，以一般權限開監工，當掉會自己重開（[docs/autostart.md](autostart.md)、[ADR 0070](adr/0070-autostart-supervisor-tray.md)）。這是「使用者登入後」才跑，**不是** Windows 服務。以前的做法（啟動資料夾的 `SYNOX.cmd`）已經不再建立 |
 | Windows 服務（不用登入就跑） | ⏳ | 沒有做 |
 | Docker | 🧪 | compose 已設 `restart: unless-stopped`＋健康檢查；宿主開機時 Docker 起來就會跟著起來 |
 | Linux systemd | 🧪 | repo **沒有附** unit 檔（測試裡的 systemd 是工具沙盒的 `systemd-run`，不是服務）。前景的 `synox run` 在 Linux 跑得起來，可以自己寫一個，下面是範例（沒有實際用 systemd 跑過） |

@@ -337,6 +337,14 @@
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "autostart-web-card-and-setup",
+      "what": "登入時常駐的網頁卡（只有擁有者；停止／重開只收這台電腦上的、手機與經中繼只能看；網頁開不了）與精靈／Setup.bat／.exe 的勾選改用工作排程器、收掉舊的啟動資料夾捷徑（全部假的：排程器、身分、權限、監工、計時器）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_autostart_ui.py", "tests/test_installer_script.py", "tests/test_private_python.py", "tests/test_wizard.py", "tests/test_notify.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }

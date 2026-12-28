@@ -903,7 +903,8 @@ span.hl { display: inline-block; }
       body: ["打勾的地方保留原本的樣子就好。這一頁也提醒你：<b>打開 SYNOX 後打 /tutorial</b>，先做一次教學。",
              "按右下角的「<b>完成並開始</b>」。精靈會寫好設定、打開 SYNOX，然後按鈕會變成「關閉」，按它關掉精靈。"],
       mock: "wizard-finish", targets: [{ id: "tut", say: "記住這一句", place: "bs" }, { id: "next", say: "按這裡", place: "ae" }],
-      tips: [{ k: "note", t: "「開機後自動啟動 SYNOX」照建議已經勾好：電腦一開，SYNOX 就自己開好。不想要就把勾拿掉。" }] },
+      tips: [{ k: "note", t: "「開機後自動啟動 SYNOX」照建議已經勾好：登入 Windows，SYNOX 就自己開好（用 Windows 的工作排程器、一般權限，當掉會自己重開）。不想要就把勾拿掉。" },
+             { k: "note", t: "如果完成頁說「沒有設定登入時自動啟動」：多半是 SYNOX 放在別的帳號也改得到的地方（例如直接放在 C:\\ 底下）。先用桌面的 SYNOX 捷徑開，照畫面的說明搬家或修好權限之後，再設定一次。" }] },
 
     { id: "login", chapter: "開始使用", title: "SYNOX 開起來了：按「登入」",
       body: ["過幾秒，瀏覽器會打開「<b>登入 SYNOX</b>」，按「<b>登入</b>」，就看到 SYNOX 的網頁。",
