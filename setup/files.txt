@@ -510,6 +510,7 @@ src/synox/web/apps/site.py
 src/synox/web/apps/spec.py
 src/synox/web/apps/testing.py
 src/synox/web/apps/web_api.py
+src/synox/web/autostart_api.py
 src/synox/web/channel.py
 src/synox/web/chatmedia.py
 src/synox/web/chats.py

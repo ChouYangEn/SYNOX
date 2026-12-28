@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from datetime import datetime, timedelta
 from typing import List, Optional
@@ -67,12 +66,15 @@ def upcoming(app, uid: int, now: Optional[datetime] = None) -> List[dict]:
 
 
 def _autostart_on() -> Optional[bool]:
-    """Windows：啟動資料夾裡有 SYNOX 的捷徑嗎（精靈勾「開機自動啟動」放的）。其他系統＝None（不知道）。"""
+    """Windows：登入時會自己開 SYNOX 嗎——工作排程器的「登入時常駐」（ADR 0070；結果記一分鐘，不每次問排程器），
+    或舊的「啟動」資料夾捷徑。其他系統＝None（不知道）；讀不到排程器、也沒有舊捷徑＝None（不亂提醒）。"""
     if sys.platform != "win32":
         return None
-    from synox.wizard.shortcuts import STARTUP_NAME, startup_dir
-    folder = startup_dir()
-    return any(os.path.exists(os.path.join(folder, STARTUP_NAME + ext)) for ext in (".cmd", ".lnk"))
+    from synox import autostart
+    from synox.config import ROOT
+    if autostart.legacy_present():
+        return True
+    return autostart.registered_here(ROOT)
 
 
 def warnings(app, uid: int, owner: bool, *, platform: Optional[str] = None, autostart=_autostart_on) -> List[dict]:
@@ -102,8 +104,9 @@ def warnings(app, uid: int, owner: bool, *, platform: Optional[str] = None, auto
             on = None
         if on is False:
             out.append({"id": "autostart",
-                        "text": "電腦重開之後，要等你打開 SYNOX，鬧鐘才會響。想開機就自己開：再跑一次安裝程式，"
-                                "勾「開機自動啟動」。", "fix": None})
+                        "text": "電腦重開之後，要等你打開 SYNOX，鬧鐘才會響。想登入 Windows 就自己開：看設定 →"
+                                "「電腦與備份」的「登入時常駐」怎麼開。",
+                        "fix": {"label": "看怎麼開", "href": "#settings:system"}})
     return out
 
 

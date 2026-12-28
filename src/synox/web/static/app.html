@@ -1028,6 +1028,32 @@
         </div>
       </div>
 
+      <!-- 🔁 登入時常駐（docs/adr/0070、web/autostart_api.py）：狀態每個擁有者都看得到；「停止」「重新啟動」只有這台電腦上的網頁能按
+           （手機、經過中繼的只能看）；開啟只給終端機的指令：網頁、聊天都開不了（故意的） -->
+      <div id="set-autostart" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">🔁</span>
+          <div class="txt"><h2>登入時常駐</h2>
+            <p class="sub">登入 Windows 就自己開 SYNOX、當掉會自己重開；裝了托盤的話右下角有小圖示。用 Windows 內建的工作排程器，以你的一般權限執行，不存密碼、不開任何網路埠。</p></div></div>
+        <ul id="as-lines" class="plain-list"></ul>
+        <div id="as-folder" class="note-line hidden" role="status"></div>
+        <div id="as-how" class="note-line hidden"></div>
+        <p id="as-legacy" class="note-line hidden"></p>
+        <p id="as-remote" class="muted hidden"></p>
+        <div class="row">
+          <button id="as-stop" class="hidden" type="button">停止常駐的 SYNOX</button>
+          <button id="as-restart" class="hidden" type="button">重新啟動 SYNOX</button>
+          <button id="as-refresh" type="button">重新檢查</button>
+          <span id="as-msg" class="muted" role="status"></span>
+        </div>
+        <div id="as-ask" class="note-line hidden" role="alertdialog" aria-labelledby="as-ask-text">
+          <p id="as-ask-text"></p>
+          <div class="row">
+            <button id="as-ask-ok" class="primary" type="button">確定</button>
+            <button id="as-ask-cancel" type="button">先不要</button>
+          </div>
+        </div>
+      </div>
+
       <div id="set-data" class="card hidden">
         <div class="card-head"><span class="tile" aria-hidden="true">🗂️</span>
           <div class="txt"><h2>資料版本</h2>
@@ -1951,7 +1977,8 @@
       if (d.owner) { loadUsage(); fillLlm(d); fillPacks(d.packs || []); loadChannels(); loadAwake(); loadStaged(); loadUpdate(); }
       else { $("set-awake").classList.add("hidden"); $("set-update").classList.add("hidden"); }
       if (d.accounts) { loadAccounts(); }
-      if (d.owner) { loadDataVersions(); } else { $("set-data").classList.add("hidden"); }
+      if (d.owner) { loadDataVersions(); loadAutostart(); }
+      else { $("set-data").classList.add("hidden"); $("set-autostart").classList.add("hidden"); }
       loadLook();
     }).catch(function (e) { toast(e.message); });
   }
@@ -3122,6 +3149,91 @@
   function loadDataVersions() {
     api("GET", "/api/settings/data").then(drawDataVersions).catch(function () { $("set-data").classList.add("hidden"); });
   }
+  // 🔁 登入時常駐（ADR 0070；web/autostart_api.py）：只看＋本機才能按的「停止」「重新啟動」；開啟只給終端機指令
+  var asAsk = null;                     // 現在要確認的動作（"stop"｜"restart"）
+  function asLine(list, text) { list.appendChild(el("li", "", text)); }
+  function asWhen(sec) {
+    try { return new Date(sec * 1000).toLocaleString(); } catch (e) { return ""; }
+  }
+  function drawAutostart(d) {
+    var list = $("as-lines");
+    clear(list);
+    $("as-ask").classList.add("hidden");
+    asAsk = null;
+    if (!d.supported) {
+      asLine(list, d.not_supported || "登入時常駐目前只支援 Windows。");
+      ["as-folder", "as-how", "as-legacy", "as-remote", "as-stop", "as-restart"].forEach(function (id) { $(id).classList.add("hidden"); });
+      $("set-autostart").classList.remove("hidden");
+      return;
+    }
+    asLine(list, "登入時自動啟動：" + (d.registered ? "✅ 開著" : d.registered_elsewhere ? "⚠️ 有同名的工作，但指著別的地方"
+      : d.scheduler_error ? "⚠️ 讀不到工作排程器" : "沒有開"));
+    if (d.others) { asLine(list, "⚠️ 這台電腦還有別份 SYNOX 的登入時自動啟動（" + d.others + " 個）：在這一份開的時候會刪掉它們。"); }
+    asLine(list, "監工：" + (d.supervisor ? "在跑" : "沒在跑") + (d.updating ? "（正在更新）" : ""));
+    asLine(list, "托盤小圖示：" + (d.tray ? "在跑" : d.tray_installed ? "沒在跑" : "沒裝（選裝）"));
+    if (d.last_text) { asLine(list, "上次：" + d.last_text); }
+    asLine(list, "上次當掉、被自動重開：" + (d.last_crash_at ? asWhen(d.last_crash_at) : "沒有紀錄")
+      + (d.crashes_last_hour ? "（最近一小時 " + d.crashes_last_hour + " 次）" : ""));
+    asLine(list, "這個 SYNOX 的權限：" + d.identity + (d.identity_ok ? "" : "　⚠️ " + d.identity_problem));
+    asLine(list, "SYNOX 資料夾的權限：" + (!d.folder_checked ? "讀不到（看不出來）" : d.folder_ok ? "✅ 只有你寫得進去" : "⚠️ 別的帳號也寫得進去（看下面）"));
+    var folder = $("as-folder");
+    clear(folder);
+    if (d.folder_problems && d.folder_problems.length) {
+      d.folder_problems.forEach(function (p) { folder.appendChild(el("p", "", "• " + p.place + "：" + p.who.join("、"))); });
+      String(d.folder_fix || "").split("\n").forEach(function (line) { if (line) { folder.appendChild(el("p", "", line)); } });
+    }
+    folder.classList.toggle("hidden", !folder.firstChild);
+    var how = $("as-how");
+    clear(how);
+    if (d.registered) {
+      how.appendChild(el("p", "", d.off_text));
+    } else {
+      how.appendChild(el("p", "", d.can_enable_here ? "要開：在這台電腦的 SYNOX 資料夾開一般的命令列視窗（不要用「以系統管理員身分執行」），執行下面這一行，看完說明輸入 yes："
+        : "現在還不能開：先照上面的說明修好，再在這台電腦的命令列視窗執行："));
+      how.appendChild(el("code", "", d.on_command));
+      how.appendChild(el("p", "muted", "只能由你本人在這台電腦前、在命令列打字確認；網頁、手機、聊天都開不了（這是故意的）。"));
+    }
+    if (!d.tray_installed) {
+      how.appendChild(el("p", "muted", "托盤小圖示是選裝的，要的話執行："));
+      how.appendChild(el("code", "", d.tray_command));
+    }
+    how.classList.remove("hidden");
+    $("as-legacy").textContent = d.legacy_text || "";
+    $("as-legacy").classList.toggle("hidden", !d.legacy_text);
+    $("as-remote").textContent = d.not_here || "";
+    $("as-remote").classList.toggle("hidden", !d.not_here);
+    $("as-stop").classList.toggle("hidden", !d.can_stop);
+    $("as-restart").classList.toggle("hidden", !d.can_restart);
+    $("set-autostart").classList.remove("hidden");
+  }
+  function loadAutostart() {
+    api("GET", "/api/settings/autostart").then(drawAutostart).catch(function () { $("set-autostart").classList.add("hidden"); });
+  }
+  function askAutostart(action) {
+    asAsk = action;
+    $("as-ask-text").textContent = action === "stop"
+      ? "停止 SYNOX？監工不會再把它開回來，這一頁會斷線。要再開：托盤的「啟動」、桌面的 SYNOX 捷徑，或下次登入 Windows。"
+      : "重新啟動 SYNOX？會先關掉再自己開起來（大約 10～30 秒），這段時間 bot 不會回訊息。";
+    $("as-ask").classList.remove("hidden");
+    $("as-ask-ok").focus();
+  }
+  $("as-stop").addEventListener("click", function () { askAutostart("stop"); });
+  $("as-restart").addEventListener("click", function () { askAutostart("restart"); });
+  $("as-refresh").addEventListener("click", function () { $("as-msg").textContent = ""; loadAutostart(); });
+  $("as-ask-cancel").addEventListener("click", function () { $("as-ask").classList.add("hidden"); asAsk = null; });
+  $("as-ask-ok").addEventListener("click", function () {
+    var action = asAsk;
+    if (!action) { return; }
+    $("as-ask").classList.add("hidden");
+    asAsk = null;
+    $("as-msg").textContent = "送出中…";
+    api("POST", "/api/settings/autostart", { action: action, confirm: true }).then(function (r) {
+      $("as-msg").textContent = r.message || "";
+      $("as-stop").classList.add("hidden");
+      $("as-restart").classList.add("hidden");
+      if (action === "restart" && window.SynoxUserMenu && window.SynoxUserMenu.watch) { window.SynoxUserMenu.watch(r.boot); }
+    }).catch(function (e) { $("as-msg").textContent = "❌ " + e.message; });
+  });
   $("upd-check").addEventListener("click", function () {
     $("upd-msg").textContent = "問 GitHub 中…";
     api("POST", "/api/settings/update/check", {}).then(function (d) { $("upd-msg").textContent = ""; drawUpdate(d); })

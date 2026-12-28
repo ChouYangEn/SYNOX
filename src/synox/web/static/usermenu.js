@@ -5,7 +5,8 @@
  *   Esc／點外面關；上下鍵、Home／End 移動；Tab 在選單裡繞（不會跑出去）；關掉時焦點回到卡片。
  * - 重新啟動：先問（自己的確認框）→ POST /api/settings/restart → 蓋一層「重新啟動中…」→ 每 1.5 秒問 GET /alive，
  *   開機代號（boot）換了＝新的那支起來了 → 重新整理。等太久就說明下一步。伺服器那一半在 web/restart.py。
- * - 側欄上方的 ⟳、聊天通道黃色提示的「立即重新啟動」都走同一個 restart()。
+ * - 側欄上方的 ⟳、聊天通道黃色提示的「立即重新啟動」都走同一個 restart()。設定頁「🔁 登入時常駐」卡自己問過、
+ *   送出之後叫 watch(boot)（同一層「重新啟動中…」）。
  * 字一律 textContent；字串集中在 TEXT。app.html 拿到 /api/me 之後叫 window.SynoxUserMenu.init({ api, toast, me, logout })。
  */
 (function (root) {
@@ -342,7 +343,7 @@
     ["um-card", "um-phone", "restart-btn"].forEach(function (id) { var n = $(id); if (n) { n.classList.add("hidden"); } });
   }
 
-  var api = { init: init, reset: reset, restart: restart, setPending: setPending,
+  var api = { init: init, reset: reset, restart: restart, watch: watch, setPending: setPending,
               uptimeText: uptimeText, statusLine: statusLine, whoLines: whoLines, moveIndex: moveIndex,
               watchRestart: watchRestart, createMenu: createMenu, dialog: dialog, TEXT: TEXT, POLL_MS: POLL_MS,
               TIMEOUT_MS: TIMEOUT_MS };
