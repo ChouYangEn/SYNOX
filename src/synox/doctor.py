@@ -17,6 +17,26 @@ from synox.brand import latest_hint
 from synox.config import CONFIG_PATH, MODE_LABELS, ROOT, ROOT_SOURCE, SynoxConfig, redacted
 
 
+def _autostart_line(root: str, data_dir: str) -> str:
+    """登入時自動啟動（docs/adr/0070）與這個程序的身分：只讀（工作排程器查詢、權杖），不印 SID。"""
+    try:
+        from synox import autostart, osident, supervise
+        ident = osident.probe()
+        who = osident.describe(ident)
+        if not autostart._is_windows():
+            return f"不支援（不是 Windows）　身分：{who}"
+        st = autostart.status(root)
+        sup = supervise.status(data_dir)
+        on = "開著" if st["registered"] and st["here"] else "沒有設（synox autostart on）"
+        extra = "；監工在跑" if sup["supervisor"] else ""
+        extra += "；⚠️ 監工放棄了（一直當掉）" if sup["gave_up"] else ""
+        extra += f"；⚠️ 還有 {len(st['others'])} 個別份 SYNOX 的工作" if st["others"] else ""
+        warn = "　⚠️ 以系統管理員權限在跑" if ident.elevated else ""
+        return f"{on}{extra}　身分：{who}{warn}"
+    except Exception as e:                                  # noqa: BLE001 — 健康檢查不能因為這一行掛掉
+        return f"看不出來（{type(e).__name__}）"
+
+
 def _sdk_line() -> str:
     try:
         import isdtelekit
@@ -487,6 +507,7 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• Python：{platform.python_version()}（{sys.executable}）")
     out(f"• SDK：{_sdk_line()}")
     out(f"• 資料夾：{ROOT}" + ROOT_NOTES.get(ROOT_SOURCE, ""))
+    out(f"• 登入時自動啟動：{_autostart_line(ROOT, os.path.join(ROOT, 'data'))}")
 
     path = config_path or CONFIG_PATH
     config = None

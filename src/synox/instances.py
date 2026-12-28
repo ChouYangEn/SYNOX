@@ -417,6 +417,11 @@ def relink(root: str) -> List[str]:
             done.append(f"開機自動啟動：{folder} → {root}")
         except OSError:
             pass
+    try:                       # 登入時自動啟動（ADR 0070）：指著別份的工作刪掉（不是改指；這一份要的話自己 autostart on）
+        from synox import autostart
+        done.extend(autostart.remove_foreign(root))
+    except Exception:          # noqa: BLE001 — 工作排程器讀不到不擋 install-here
+        pass
     try:
         status = shortcuts.synoxpack_status(root)
         registered = any(now is not None for *_k, now in status)

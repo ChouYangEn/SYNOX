@@ -115,6 +115,49 @@ def _no_real_startup_folder(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(shortcuts, "startup_dir", folder)
 
 
+class FakeScheduler:
+    """假的工作排程器（autostart.Scheduler）：工作只存在這個物件裡。refuse＝建立／執行一律拒絕（autouse 的預設）。"""
+
+    def __init__(self, tasks=None, refuse=False):
+        self.tasks = dict(tasks or {})
+        self.refuse = refuse
+        self.calls = []
+
+    def _guard(self, what):
+        self.calls.append(what)
+        if self.refuse:
+            raise AssertionError(f"tests must not {what} a real scheduled task (pass a FakeScheduler)")
+
+    def create(self, name, xml_text):
+        self._guard("create")
+        self.tasks[name] = xml_text
+
+    def delete(self, name):
+        self._guard("delete")
+        self.tasks.pop(name, None)
+
+    def query_xml(self, name):
+        self.calls.append("query")
+        return self.tasks.get(name)
+
+    def names(self):
+        self.calls.append("names")
+        return list(self.tasks)
+
+    def run(self, name):
+        self._guard("run")
+        self.calls.append("run:" + name)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_task_scheduler(monkeypatch):
+    """Windows 工作排程器（synox/autostart.default_scheduler → schtasks.exe）在測試裡換成空的假排程器：
+    doctor、install-here、autostart status 讀得到「沒有工作」，任何建立／刪除／執行都會讓測試失敗（ADR 0070）。
+    要測建立的測試自己傳 FakeScheduler。"""
+    from synox import autostart
+    monkeypatch.setattr(autostart, "default_scheduler", lambda: FakeScheduler(refuse=True))
+
+
 @pytest.fixture(autouse=True)
 def _fresh_budget_notes():
     """context 預算提醒的「12 小時內不重複」記在模組裡（agent/loop.py）：每個測試從空的開始。"""
