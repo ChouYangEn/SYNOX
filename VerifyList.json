@@ -329,6 +329,19 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",
       "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "mcp-client-dual-era",
+      "what": "MCP 用戶端新舊兩代都能連（ADR 0072）：先 server/discover 探新版、其他錯誤或不回退回 initialize、版本不合清楚失敗、HTTP 標頭鏡射與 x-mcp-header、權限與核准卡不變",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_mcp_compat.py", "tests/test_mcp_stdio.py", "tests/test_mcp_http.py"],
+      "cwd": ".",
+      "env": {},
+      "expect": "exit 0",
+      "needs": [],
+      "since": "2026-12-29",
+      "status": "pass",
+      "last_run": "2026-12-29",
+      "last_result": "全過（本機 Python 子程序與記憶體裡的假 HTTP，不連網、不開埠）"
     }
   ]
 }
