@@ -75,6 +75,13 @@ def _num(value: Any) -> Optional[float]:
     return value if math.isfinite(value) and value >= 0 else None
 
 
+def _marked(data: dict) -> bool:
+    """帶事件標記的物件（跟 SYNOX 讀長工作輸出的規則一樣）：有 "synox" 鍵，或 JSON-RPC 通知（有 method、沒有 id）。"""
+    if author.EVENT_KEY in data:
+        return True
+    return data.get("jsonrpc") == "2.0" and isinstance(data.get("method"), str) and "id" not in data
+
+
 def _event_params(data: dict) -> Optional[dict]:
     """是事件就回它的欄位（progress 的 params；heartbeat 回 {}）；不是事件回 None。"""
     kind = data.get(author.EVENT_KEY)
@@ -106,8 +113,10 @@ def check_output(text: str, exit_code: Optional[int] = None) -> Report:
         if data is None:
             continue
         params = _event_params(data)
-        if params is None and author.EVENT_KEY in data:     # 有 "synox" 鍵、但不是認得的事件：協定說它永遠不是結果
-            rep.notes.append(f"第 {i} 行 {author.EVENT_KEY}={data.get(author.EVENT_KEY)!r} 這種事件 SYNOX 不認得，會忽略")
+        if params is None and _marked(data):                # 事件標記（synox 鍵、JSON-RPC 通知）但不認得：永遠不是結果
+            what = (f"{author.EVENT_KEY}={data.get(author.EVENT_KEY)!r}" if author.EVENT_KEY in data
+                    else f"JSON-RPC 通知 {data.get('method')!r}")
+            rep.notes.append(f"第 {i} 行 {what} 這種事件 SYNOX 不認得，會忽略（也不會當成結果）")
             unknown_at = i
             continue
         if params is not None:
@@ -139,8 +148,8 @@ def check_output(text: str, exit_code: Optional[int] = None) -> Report:
         result, result_at = data, i
     rep.result = result
     if unknown_at > result_at:
-        rep.problems.append(f"最後一個 JSON 行（第 {unknown_at} 行）帶 \"{author.EVENT_KEY}\" 鍵：那是事件的鍵，"
-                            "結果信封不要有它，也不要讓不認得的事件排在結果後面")
+        rep.problems.append(f"最後一個 JSON 行（第 {unknown_at} 行）是事件（\"{author.EVENT_KEY}\" 鍵或 JSON-RPC 通知）："
+                            "SYNOX 不會把它當結果——結果信封不要有 synox 鍵，結果放最後一行")
     if result is None:
         rep.notes.append("沒有結果信封（最後一個 JSON 行）：SYNOX 把輸出的尾巴當純文字——這樣就是 L0；"
                          "要 L1 就在最後印一行 {\"ok\": true, \"message\": \"…\"}")

@@ -240,7 +240,12 @@ def test_check_an_event_is_never_the_result():
     assert rep.result == {"ok": True}
     # 有 synox 鍵但不認得的種類排在最後：要改
     rep = protocol.check_output(json.dumps({"ok": True}) + "\n" + json.dumps({"synox": "later"}), 0)
-    assert not rep.ok
+    assert not rep.ok and rep.result == {"ok": True}
+    rpc = json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {}})
+    rep = protocol.check_output(rpc + "\n" + json.dumps({"ok": True}), 0)
+    assert rep.ok and rep.result == {"ok": True}                  # JSON-RPC 通知也是事件，不是結果
+    rep = protocol.check_output(json.dumps({"ok": True, "synox": "progress"}), 0)
+    assert rep.result is None                                     # 帶 synox 鍵的永遠不是結果
 
 
 def test_check_flags_overlong_event_lines():

@@ -29,8 +29,8 @@ SYNOX 叫外部程式的契約原本只有「結束碼＋最後一行 JSON」（
 | 1 | 一條規則 | **最後一個 JSON 行（不含 `"synox"` 鍵）是結果；跑得久就先印進度行（每行印完 flush）；想主動找 SYNOX 就丟一張紙條到收件夾。三件都可以不做。進度行與紙條只會被顯示成純文字、只會讓閒置計時重來，永遠不觸發任何動作** |
 | 2 | 分級 | L0 什麼都不改（結束碼）／L1 結果信封／L2 進度事件（宣告 `events: true` 才看）／L3 已經在跑的服務的 `start`／`status`／`cancel`（SYNOX 端之後做）。每多做一級多拿一點好處，沒有門檻 |
 | 3 | 事件行的格式 | NDJSON，欄位名照 MCP `notifications/progress`（`progress` 遞增、`total`、`message`）；`{"synox": "heartbeat"}` 是 SYNOX 自己加的；MCP 的 JSON-RPC 寫法也收；一行 ≤ 4096 字元；不認得的種類與欄位忽略、私人欄位 `x_`。認法在 `packs/cli_events.py`（0067 長工作那條線），SDK 與 `check` 照同一份規則 |
-| 4 | 結果怎麼取 | 最後一個**不是事件**的 JSON 物件行（stdout＋stderr 併成一份）。結果不要有 `synox` 鍵 |
-| 5 | 取消 | 取消檔：SYNOX 在環境變數 `SYNOX_CANCEL_FILE` 給路徑，要停時建立它；SDK 的 `progress()`／`heartbeat()` 看到就丟 `Cancelled`。**不用 stdin**（vendor 寫完 `input_text` 就關 stdin，而且常開 stdin 會讓 `pause` 卡住）。SYNOX 端給這個變數是之後的版本；不管有沒有，時間到一律整棵收 |
+| 4 | 結果怎麼取 | 最後一個**不是事件**的 JSON 物件行（stdout＋stderr 併成一份）。帶 `synox` 鍵的行（認不認得都一樣）與 JSON-RPC 通知（有 `method`、沒有 `id`）一律是事件，永遠不是結果 |
+| 5 | 取消 | 取消檔：SYNOX 在環境變數 `SYNOX_CANCEL_FILE` 給路徑，要停時建立它；SDK 的 `progress()`／`heartbeat()` 看到就丟 `Cancelled`。指令宣告 `"cancel": "file"` 才等 `grace` 秒（預設 10、最多 60）。**不用 stdin**（vendor 寫完 `input_text` 就關 stdin，而且常開 stdin 會讓 `pause` 卡住）。SYNOX 端（建檔、寬限、整棵收）在 0067 長工作那條線 |
 | 6 | 兩個逾時 | 閒置（有事件就重來）＋硬上限（程式改不了，SYNOX 有全域天花板）。**比 systemd 嚴**：systemd 允許 `EXTEND_TIMEOUT_USEC=` 把執行時間延過 `RuntimeMaxSec=`，SYNOX 不允許。實作在 0067 長工作那條線 |
 | 7 | L3 的限制 | `start` 不能自己開背景程序（Job Object 的 KILL_ON_JOB_CLOSE，`start` 一結束就被收）；只給已經另外在跑的服務 |
 | 8 | 收件夾 | `<收件夾>/<名字>/tmp → new`（maildir 式先寫再改名）；`<收件夾>`＝`%LOCALAPPDATA%\SYNOX\inbox`（環境變數 `SYNOX_INBOX_DIR` 可換；不放 LocalLow）；**名字由擁有者在這台電腦開**（`python -m synox inbox allow`，存 `data/inbox.json`）；根目錄與處理區由 SYNOX 建、只給目前的使用者（Windows：受保護的 DACL，不繼承上層） |
@@ -70,7 +70,7 @@ SYNOX 叫外部程式的契約原本只有「結束碼＋最後一行 JSON」（
 - 改名的原子性：微軟文件沒有明文保證 `MoveFileEx` 原子；同一個磁碟的改名實務上是一次中繼資料更新（**推測**，夠用：寄件程式還開著檔時改名會失敗、讀的時候有大小上限、解不開就丟）。
 - 電腦提醒視窗不跳紙條（要另做沒有按鈕的卡）；網頁之外看不到。
 - 紙條不能帶按鈕（之後若要，只能指向那個名字宣告過的 READ 指令，另開 ADR）。
-- SYNOX 端的 L3（存工作單號、定時問、重開後接著問）與 `SYNOX_CANCEL_FILE` 的提供是之後的版本。
+- SYNOX 端的 L3（存工作單號、定時問、重開後接著問）是之後的版本。
 - 提權判斷跟 `packs/link.py` 的寫法一樣，兩條線合併後可以共用一份。
 
 ## 資料格式（[0044](0044-data-versions-and-migrations.md)）

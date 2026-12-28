@@ -50,16 +50,16 @@
 | 一行最多 4096 字元；`message` 只顯示前 200 字、拿掉控制字元、**不給 AI** | 進度文字是資料，不是指令 |
 | MCP 的寫法 `{"jsonrpc": "2.0", "method": "notifications/progress", "params": {…}}` 也收 | 已經會講 MCP 的程式不用改 |
 | 不認得的種類（`"synox": "別的"`）與欄位一律忽略；自己的欄位用 `x_` 開頭 | 協定可以慢慢長，舊工具不會壞（systemd `sd_notify` 的規則） |
-| 事件永遠不會被當成結果 | 被停掉的長工作最後一行常是進度 |
+| 事件永遠不會被當成結果：帶 `"synox"` 鍵的行（認不認得那個種類都一樣）與 JSON-RPC 通知（有 `method`、沒有 `id`）一律是事件 | 被停掉的長工作最後一行常是進度 |
 | 只有宣告了 `"events": true` 的指令才看事件 | 舊程式剛好印出長得像的行也不受影響 |
 
 **兩個逾時**：`idle_timeout`（多久沒有新進度就停；每個事件都讓它重新計時）＋`max_runtime`（硬上限；**程式印什麼都延不了**，
 SYNOX 還有全域的天花板）。欄位與上限見 [pack-format.md](pack-format.md)「長工作」（目前只給連接的本機服務，[ADR 0067](adr/0067-local-service-bridge.md)；跟它同一批進來）。
 
-**取消**：SYNOX 在環境變數 `SYNOX_CANCEL_FILE` 給一個檔名，要你停的時候建立這個檔；你每次印心跳或進度時看一下它在不在，在就收尾、結束
-（SDK 的 `progress()`／`heartbeat()` 會自動看，看到就丟 `Cancelled`）。批次檔：`if exist "%SYNOX_CANCEL_FILE%" exit /b 130`。
-沒給這個變數＝SYNOX 不會禮貌地叫停（這一版的 SYNOX 還沒給）；不管有沒有，時間到 SYNOX 一律連同你開的子程序整棵收掉。**不用 stdin**
-（stdin 預設接 DEVNULL，`pause`、`input()` 不會卡住）。
+**取消**：長工作開始時 SYNOX 在環境變數 `SYNOX_CANCEL_FILE` 給一個檔名，要你停的時候建立這個檔；你每次印心跳或進度時看一下它在不在，
+在就收尾、印結果、結束（SDK 的 `progress()`／`heartbeat()` 會自動看，看到就丟 `Cancelled`）。批次檔：`if exist "%SYNOX_CANCEL_FILE%" exit /b 130`。
+指令宣告了 `"cancel": "file"` 的，SYNOX 建了檔之後等 `grace` 秒（預設 10、最多 60）讓你收尾；沒宣告＝建完檔馬上收。閒置到、硬上限到、
+SYNOX 關掉時不等。不管哪一種，最後一律連同你開的子程序整棵收掉。**不用 stdin**（stdin 預設接 DEVNULL，`pause`、`input()` 不會卡住）。
 
 ## L3：很久、要活過 SYNOX 重開
 
