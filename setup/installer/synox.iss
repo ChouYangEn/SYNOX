@@ -134,13 +134,15 @@ Source: "{#StageDir}\LICENSE"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "STAGE-MANIFEST.txt"
 
 [Icons]
-; Same targets as the setup wizard's own shortcuts (synox.wizard.shortcuts): Open-SYNOX.bat on the desktop, and
-; Start.bat --no-browser in the Startup folder. Uninstall removes them.
+; Same targets as the setup wizard's own shortcuts (synox.wizard.shortcuts): Open-SYNOX.bat on the desktop.
+; Start at sign-in is NOT a Startup-folder shortcut any more (docs/adr/0070): the "autostart" task only sets the
+; default of the setup wizard's finish-page checkbox (installer-choices.json); the wizard then registers the
+; Task Scheduler sign-in task (synox.autostart.enable_from_setup) after its identity and folder-permission checks.
+; Uninstall still removes any old Startup-folder shortcut.
 Name: "{userdesktop}\SYNOX"; Filename: "{app}\Open-SYNOX.bat"; WorkingDir: "{app}"; IconFilename: "{app}\src\synox\assets\synox.ico"; Comment: "{cm:IconOpen}"; Flags: runminimized; Tasks: desktopicon
 Name: "{userprograms}\SYNOX\SYNOX"; Filename: "{app}\Open-SYNOX.bat"; WorkingDir: "{app}"; IconFilename: "{app}\src\synox\assets\synox.ico"; Comment: "{cm:IconOpen}"; Flags: runminimized; Tasks: startmenu
 Name: "{userprograms}\SYNOX\{cm:IconWizard}"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m synox wizard"; WorkingDir: "{app}"; IconFilename: "{app}\src\synox\assets\synox.ico"; Tasks: startmenu
 Name: "{userprograms}\SYNOX\{cm:IconUninstall}"; Filename: "{uninstallexe}"; Tasks: startmenu
-Name: "{userstartup}\SYNOX"; Filename: "{app}\Start.bat"; Parameters: "--no-browser"; WorkingDir: "{app}"; IconFilename: "{app}\src\synox\assets\synox.ico"; Flags: runminimized; Tasks: autostart
 
 [Run]
 ; Setup.bat builds .venv offline, keeps the language (-Lang, no question asked) and opens the setup wizard.

@@ -266,8 +266,8 @@ def _finish_page(tmp_path, monkeypatch, run_result=0):
     monkeypatch.setattr(pages.logic, "web_login_link", lambda path: "")
     monkeypatch.setattr(pages.shortcuts, "create_desktop_shortcut",
                         lambda root_: calls.__setitem__("desktop", calls["desktop"] + 1))
-    monkeypatch.setattr(pages.shortcuts, "enable_autostart", lambda root_: calls["autostart"].append("on"))
-    monkeypatch.setattr(pages.shortcuts, "disable_autostart", lambda: calls["autostart"].append("off"))
+    monkeypatch.setattr(pages, "apply_autostart",                              # ADR 0070: Task Scheduler, not Startup
+                        lambda wanted, root_, data: calls["autostart"].append("on" if wanted else "off") or [])
     monkeypatch.setattr(pages.shortcuts, "register_synoxpack", lambda root_: calls["assoc"].append("register"))
     monkeypatch.setattr(pages.shortcuts, "unregister_synoxpack", lambda: calls["assoc"].append("unregister"))
     monkeypatch.setattr(pages.subprocess, "Popen", lambda *a, **k: calls["popen"].append(a))
@@ -300,10 +300,13 @@ def test_finish_page_from_the_exe_only_asks_to_open_synox(tmp_path, monkeypatch)
     _choices(str(tmp_path), file_type=False)
     root, wiz, calls, boxes = _finish_page(tmp_path, monkeypatch)
     try:
-        assert list(boxes) == [i18n.t("finish_launch"), i18n.t("finish_updates")]   # the other three were decided;
-        #                                                                         weekly update check: asked here (U2)
+        assert list(boxes) == [i18n.t("finish_autostart"), i18n.t("finish_launch"), i18n.t("finish_updates")]
+        # desktop and .synoxpack were decided in the installer; start at sign-in is asked here (ADR 0070: the
+        # installer no longer drops a Startup-folder shortcut) with the installer's choice as the default;
+        # weekly update check: asked here (U2)
+        assert "selected" in boxes[i18n.t("finish_autostart")].state()
         wiz.next_btn.invoke()
-        assert calls["desktop"] == 0 and calls["autostart"] == []               # the installer did those
+        assert calls["desktop"] == 0 and calls["autostart"] == ["on"]           # the installer did the desktop icon
         assert calls["assoc"] == ["unregister"]                                 # unticked in the installer
         assert calls["run"] == [] and len(calls["popen"]) == 1
     finally:

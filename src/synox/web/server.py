@@ -940,6 +940,9 @@ class WebUI:
         if path == "/api/settings/data":               # 資料版本（只看；ADR 0044，synox/datastore/web_api.py）
             from synox.datastore import web_api as data_api
             return data_api.route(self, user, method, path, body)
+        if path == "/api/settings/autostart":          # 🔁 登入時常駐卡（只有擁有者；停止／重開只收這台電腦上的；ADR 0070）
+            from synox.web import autostart_api
+            return autostart_api.route(self, user, method, path, headers, body)
         if path == "/api/settings/restart":            # 🔄 重新啟動 SYNOX（只有擁有者；web/restart.py）
             return restart_api.route(self, user, method, path, body)
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）

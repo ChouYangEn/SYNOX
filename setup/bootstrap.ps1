@@ -176,10 +176,13 @@ function Install-ClaudeCode {
 }
 
 function Enable-Autostart {
-    # 文字版設定（沒有精靈的完成頁可以勾）才用：跟精靈一樣，在啟動資料夾放 SYNOX.cmd（src/synox/wizard/shortcuts.py）
+    # 文字版設定（沒有精靈的完成頁可以勾）才用：跟 `synox autostart on` 同一條（工作排程器「登入時」＋監工；ADR 0070、
+    # src/synox/autostart.py）。它自己說明、等使用者在這個視窗打 yes；拿著系統管理員權限、別的帳號寫得進 SYNOX 資料夾就拒絕並
+    # 說怎麼修（改用桌面捷徑手動開）。開好時收掉舊的「啟動」資料夾捷徑。不再自己放 SYNOX.cmd 進「啟動」資料夾。
+    # Start-Process -NoNewWindow：沿用這個主控台（輸入、輸出都是這個視窗），問題與 yes 才看得到、打得進去
     try {
-        $out = & $VenvPy -c "import sys; from synox.wizard import shortcuts; print(shortcuts.enable_autostart(sys.argv[1]))" $Root 2>$null
-        if ($LASTEXITCODE -eq 0) { Say (Tr 'autostart_on' ("$out".Trim())); return }
+        $p = Start-Process -FilePath $VenvPy -ArgumentList @('-m', 'synox', 'autostart', 'on') -WorkingDirectory $Root -NoNewWindow -Wait -PassThru
+        if ($p.ExitCode -eq 0) { Say (Tr 'autostart_on' 'SYNOX (Task Scheduler)'); return }
     } catch { }
     Say (Tr 'autostart_failed')
 }
