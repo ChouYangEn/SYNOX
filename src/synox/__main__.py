@@ -1681,6 +1681,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("inbox", help="收件夾：list（開給誰）｜allow <名字>（開）｜deny <名字>（關、清掉沒讀的）")
     p.add_argument("inbox_cmd", nargs="?", default="list", choices=["list", "allow", "deny"])
     p.add_argument("name", nargs="?", default=None)
+    from synox.hub import cli as hub_cli
+    hub_cli.add_parsers(sub)                     # 外部入口：call、do、task、mcp、hub（ADR 0071；synox/hub/cli.py）
     from synox import brand
     brand.add_quiet_flags(sub, [c for c in brand.BANNER_COMMANDS if c])
     args = parser.parse_args(argv)
@@ -1693,6 +1695,7 @@ def main(argv=None) -> int:
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
     handlers["inbox"] = cmd_inbox
+    handlers.update(hub_cli.HANDLERS)
     if args.cmd in brand.BANNER_COMMANDS:
         brand.show_banner(args.cmd, quiet=args.quiet)
     if args.cmd not in handlers:

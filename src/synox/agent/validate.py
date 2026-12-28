@@ -156,8 +156,12 @@ def _meta(app, node) -> dict:
 
 def wants_confirm(app, node) -> bool:
     """AI 呼叫前先送確認卡：kind=cli 的 commands[].confirm: true（synox_sdk 的 @tool(confirm=True)），
-    或 pack.json 的 `stepup` 列了這個指令（一定要解鎖：按 ✅ 的那一下用按的人的身分、入口再判一次；ADR 0025 §5.4）。"""
+    或 pack.json 的 `stepup` 列了這個指令（一定要解鎖：按 ✅ 的那一下用按的人的身分、入口再判一次；ADR 0025 §5.4），
+    或外部入口（hub）發起的 WRITE、而擁有者沒有打開「外部呼叫可以直接寫入」（ADR 0071 決定 6；hub/gate.py）。"""
     if _meta(app, node).get("confirm") is True:
+        return True
+    from synox.hub import gate as hub_gate          # 外部入口（命令列、其他 AI）發起的寫入也要卡（ADR 0071 決定 6）
+    if hub_gate.wants_card(app, node):
         return True
     from synox import guard
     g = guard.of(app)

@@ -110,6 +110,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     _inbox.install(app, config)              # 收件夾（ADR 0068）：別的程式丟的紙條＝網頁 🔔 的純文字通知；任務 system.notify.inbox
     update.install(app, config, config_path or "")   # 每週檢查新版（預設關；打開才連網）：任務 system.update_check
     web.install(app, config, vault, pack_dirs=pack_dirs, config_path=config_path)
+    from synox import hub
+    hub.install(app, config, vault)            # 外部入口（命令列與其他 AI，ADR 0071）：預設關，關著不建資料夾、不讀
     notify.install_buttons(app)              # Telegram／Discord 上通知的按鈕（提醒的「5 分鐘後再提醒」、工具畫面的「現在關掉」）
     app.on_start.append(lambda a: notify.owner(a, GREETING, kind="greeting"))
     return app

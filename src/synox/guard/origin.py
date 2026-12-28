@@ -19,7 +19,8 @@ import contextvars
 from dataclasses import dataclass, field
 from typing import Callable, Iterator, Optional
 
-KINDS = ("telegram", "discord", "web", "console", "remote", "ai", "schedule", "system", "unknown")
+KINDS = ("telegram", "discord", "web", "console", "remote", "ai", "schedule", "system", "hub", "unknown")
+# hub＝外部入口（ADR 0071：命令列與其他 AI 經收發資料夾送來的請求）。不是人：分不出是本人還是外部 AI 在打字。
 HUMAN = ("telegram", "discord", "web", "console")
 LOCAL_KINDS = ("web", "console")      # 只有這兩種可能是「這台電腦送來的」；console 一定是
 

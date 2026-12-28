@@ -487,6 +487,7 @@
   .links-detail td { background: var(--surface-2); }
   .links-detail ul { margin: 4px 0 8px; padding-left: 18px; }
   #links-rows button + button { margin-left: 6px; }
+  .hub-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }   /* static/hub.js */
   /* 安裝：待核准清單＋步驟（檢查 → 看報告 → 確認 → 安裝 → 完成） */
   .staged { margin-top: 14px; }
   .staged h3 { font-size: 15px; color: var(--text); }
@@ -1216,6 +1217,13 @@
           <div class="txt"><h2>手機驗證器（兩步驗證）</h2><p class="sub">重要的動作多一道手機上的 6 位數。</p></div></div>
         <div id="set-security-body"></div>
       </div>
+      <!-- 📨 命令列與外部 AI（ADR 0071）：只有擁有者；動作在 static/hub.js、API 在 hub/web.py。打開只能在這台電腦上 -->
+      <div id="set-hub" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">📨</span>
+          <div class="txt"><h2>命令列與外部 AI</h2><p class="sub">讓這台電腦上的程式（終端機、Claude Code、Codex…）用 SYNOX：
+            直接執行工具，或把事情交給 SYNOX 的 AI。預設關。</p></div></div>
+        <div id="set-hub-body"></div>
+      </div>
       </div>
 
       <!-- 外觀（每個登入的人都看得到；synox/theme、docs/themes.md）。順序照擁有者說的：挑外觀 → 衣櫃 → 背景 → 自己貼 → 淺色／深色 -->
@@ -1388,6 +1396,7 @@
 <script nonce="{{NONCE}}">/*{{INCLUDE:report.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:security.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:links.js}}*/</script>
+<script nonce="{{NONCE}}">/*{{INCLUDE:hub.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:apps.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:glance.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:notify.js}}*/</script>
@@ -1490,6 +1499,7 @@
     if (v === "settings") { pickTab(tab); }
     show(VIEWS.indexOf(v) > 0 ? v : "chat");
     if (v === "chat" && parts[1] === "mother" && me) { openChat("mother"); }
+    else if (v === "chat" && /^c\d{1,6}$/.test(parts[1] || "") && me) { openChat(parts[1]); }   // 外部交辦的那一段（static/hub.js）
   }
   function showLogin() {
     me = null;
@@ -4407,6 +4417,7 @@
     if (window.SynoxReport) { window.SynoxReport.init({ api: api, toast: toast }); }   // 遇到問題？（static/report.js）
     if (window.SynoxStepUp) { window.SynoxStepUp.init({ api: api, toast: toast }); }   // 🔐 安全（static/security.js）
     if (window.SynoxLinks) { window.SynoxLinks.init({ api: api, toast: toast, changed: loadSettings }); }   // 🔗 接本機服務（static/links.js）
+    if (window.SynoxHub) { window.SynoxHub.init({ api: api, toast: toast, me: d }); }  // 📨 命令列與外部 AI（static/hub.js）
     if (window.SynoxApps) {                                                             // 工具服務（static/apps.js）
       window.SynoxApps.init({ api: api, toast: toast, csrf: function () { return me ? me.csrf : ""; } });
     }

@@ -40,6 +40,7 @@
 | [sdk-quickstart.md](sdk-quickstart.md) | 作者 | **第一次用 SDK 從這裡開始**：十分鐘走完寫函式 → 試跑 → 檢查 → 打包 → 安裝；文末有「SDK 的文件在哪」地圖（SYNOX 與 SYNOX_Libs 各放什麼） |
 | [sdk.md](sdk.md) | 作者 | Python 工具 SDK（`@tool`、`serve()`、`secret()`、`context()`、`synox-sdk` 指令） |
 | [tool-protocol.md](tool-protocol.md) | 作者（任何語言） | 工具協定的一條規則與 L0–L3：結果信封、進度事件行、取消檔、收件夾的紙條；`synox-sdk check --exec` 看做到哪一級（[adr/0068](adr/0068-tool-protocol-and-inbox.md)、[schema](schema/tool-protocol-v1.json)） |
+| [cli-and-other-ais.md](cli-and-other-ais.md) | 使用者、其他 AI | 從命令列與其他 AI 用 SYNOX（[ADR 0071](adr/0071-cli-hub-external-callers.md)）：`synox call`（直接執行工具）、`synox do`／`synox task`（交辦給 SYNOX 的 AI）、`synox mcp`（給 Claude Code、Codex 等的 MCP）、`--json` 與 exit code、怎麼打開外部入口、安全規則 |
 | [tool-apps.md](tool-apps.md) | 作者 | 給工具附一個完整的網頁畫面（工具服務，`web.app`）：怎麼宣告、只有這台電腦打得開、登入與閒置由 SYNOX 管 |
 | [apps-api.md](apps-api.md) | 維護者 | 工具服務的介面合約（伺服器那一側現在實際的樣子；要改先改這份） |
 | [pack-format.md](pack-format.md) | 作者、維護者 | pack.json 每個欄位的完整規則、kind=cli／mcp／python 的細節、升級與環境建置 |

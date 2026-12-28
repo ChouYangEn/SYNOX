@@ -34,6 +34,14 @@
 - [ ] 2026-12-29 · 跑很久、拔電源不會被停（ADR 0070）· 筆電開常駐後連續開 3 天以上，中途拔掉電源線 · 工作排程器沒有在 72 小時停掉它；用電池時照樣在跑
 - [ ] 2026-12-29 · 工作排程器在中文 Windows、中文路徑讀得懂（ADR 0070）· SYNOX 放在有中文的資料夾路徑；`autostart on` → `autostart status`；再在另一份 SYNOX 跑 `install-here` · status 寫「開著」；另一份的 install-here 把這份的工作刪掉並說出資料夾
 - [ ] 2026-12-29 · 防毒不報、工作失敗時排程器的重試（ADR 0070）· 開常駐時看 Windows 安全性的通知；用工作管理員結束監工（`pythonw.exe`）· Defender 沒有把建立排程工作當成威脅；記下監工被結束後排程器有沒有自己重開它（RestartOnFailure，只記錄結果）
+- [ ] 2026-12-29 · 命令列直接執行工具與交辦（ADR 0071）· Windows、真的 SYNOX：網頁「⚙ 設定 → 🔐 安全 →📨 命令列與外部 AI」選 7 天按「打開」→ 終端機 `<SYNOX>\.venv\Scripts\python.exe -m synox call` → `… call <一個讀的工具> <動作> --json` → `… do "說一句你好" --wait` · 清單看得到工具；讀的工具 1 秒左右回結果；交辦後網頁多一段「📨 說一句你好」的對話、`--wait` 拿到答案；`synox hub` 顯示開著到哪天
+- [ ] 2026-12-29 · 外部呼叫的寫入要在網頁按卡（ADR 0071）· 外部入口開著、沒勾「直接寫入」：`synox call <一個寫入的工具> <動作> 欄位=值` → exit 5＋任務編號 → 網頁「🔌 外部呼叫」那一段按 ✅ → `synox task <編號> --wait` · 沒按之前沒有寫進去；按了之後任務 completed、資料真的寫進去；按 ❌＝cancelled
+- [ ] 2026-12-29 · Claude Code 用 MCP 接 SYNOX（ADR 0071）· `claude mcp add --transport stdio --scope user synox -- <SYNOX>\.venv\Scripts\python.exe -m synox mcp`；在 Claude Code 裡請它「用 synox 看有哪些工具」、「交給 synox 做一件事並等結果」· `/mcp` 顯示 synox 已連上；它叫得到 synox_tools／synox_do／synox_task；遇到核准卡會叫你去網頁按；記下 Claude Code 送的 MCP 版本（新版 2026-07-28 或舊版 initialize）
+- [ ] 2026-12-29 · Codex、Claude Desktop 接 SYNOX（ADR 0071）· Codex：`codex mcp add synox -- <PY> -m synox mcp`；Claude Desktop：`claude_desktop_config.json` 加 synox · 兩邊都看得到 5 個 synox_ 工具、叫得動；Claude Desktop 的 `mcp-server-synox.log` 沒有錯誤
+- [ ] 2026-12-29 · 外部入口只能在這台電腦打開（ADR 0071）· 用手機經手機入口（或別台電腦）打開 SYNOX 網頁的同一張卡 · 只能看與關掉，按不到「打開」；這台電腦上打開時，開了「危險的動作要先解鎖」會先要你解鎖
+- [ ] 2026-12-29 · 以系統管理員身分跑 SYNOX 時外部入口不收（ADR 0071）· 用「以系統管理員身分執行」開 SYNOX，外部入口開著 → `synox call` · 回 `elevated`（exit 3）；網頁的卡寫「以系統管理員身分在跑」
+- [ ] 2026-12-29 · 收發資料夾的位置與權限（ADR 0071）· 外部入口打開後看 `%LOCALAPPDATA%\SYNOX\hub\` 底下多一個 16 碼的資料夾；右鍵 → 內容 → 安全性 · 只有這個帳號（與 SYSTEM、Administrators）有權限，別的使用者沒有；關掉外部入口後 `state.json` 不見了
+
 - [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
 - [ ] 2026-12-24 · 0.3.0-alpha.7 的 ZIP 與安裝程式附的工具庫是 v0.7.0-alpha.1、介紹頁的介紹影片還在 · 解開發佈頁的 `SYNOX-0.3.0-alpha.7.zip` 看 `SYNOX\tools\`（或裝好後 `synox tools list`）；網頁工具庫按「重新載入清單」；打開線上介紹頁 · 24 個工具＋28 套外觀，版本跟工具庫 v0.7.0-alpha.1 發佈頁的 `index.json` 一樣；工具庫清單讀得到、沒有簽章錯誤；介紹頁「先看一支介紹影片」播得出來，工具下載連結指 v0.7.0-alpha.1、按了下載得到
 - [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）

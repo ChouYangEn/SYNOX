@@ -27,6 +27,14 @@
 - **新：系統匣小圖示（選裝）**：`.venv\Scripts\python.exe -m synox deps sync --add tray` 裝好之後，登入時會有一個「S」圖示：綠＝在跑、灰＝停了、黃＝正在開或有狀況；選單可以一鍵打開網頁介面（2 分鐘有效的一次性登入連結）、啟動、停止、重新啟動、看記錄。沒裝托盤時，常駐的 SYNOX 會開一個最小化的視窗（跟以前一樣看得到；關掉視窗＝停止）。
 - `synox stop`／Stop.bat 會連監工一起停，不會被自動開回來；Update.bat 換檔前會等監工與托盤都結束，換完再由工作排程器開回來。
 - 登入連結失效時的說明改成兩種效期都講（聊天或捷徑拿的 7 天、托盤的 2 分鐘）。
+- **（提案 [ADR 0071](docs/adr/0071-cli-hub-external-callers.md)）不開網頁也能用 SYNOX：命令列與其他 AI**（說明：[docs/cli-and-other-ais.md](docs/cli-and-other-ais.md)）：
+  - `synox call <工具> <動作> 欄位=值`：直接執行裝好的工具（不經 AI），在工具自己的環境裡跑；`synox call` 看有哪些。
+  - `synox do "要做的事"`：交給 SYNOX 的 AI 在背景做，網頁上多一段這件事的對話；`synox task <編號> --wait` 等它做完、拿答案。
+  - `synox mcp`：讓 Claude Code、Codex、Claude Desktop、Grok CLI、OpenClaw 用 MCP 接上 SYNOX（只走 stdio，不開任何埠；新舊兩代都收）；
+    `synox hub skill` 印出給它們的 SKILL.md。
+  - 每個指令都有 `--json`（同一個形狀）與固定的 exit code。
+  - 預設關：在這台電腦的網頁「⚙ 設定 → 🔐 安全 →📨 命令列與外部 AI」打開（選 1／7／30／90 天，到了自動關）；終端機只能關（`synox hub off`）。
+    外部送來的一律當成「AI 發起」：寫入與危險的動作出核准卡給你在網頁上按，私人工具看不到，驗證碼不經過它們；SYNOX 以系統管理員身分在跑時不收。
 
 ## 0.3.0-alpha.7（2026-12-24）
 
