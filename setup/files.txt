@@ -417,6 +417,7 @@ src/synox/packs/mcp_schema.py
 src/synox/packs/oauth.py
 src/synox/packs/packwarn.py
 src/synox/packs/pkgload.py
+src/synox/packs/quiet_jobs.py
 src/synox/packs/render.py
 src/synox/packs/scan.py
 src/synox/packs/secrets.py

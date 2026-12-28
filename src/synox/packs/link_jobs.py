@@ -166,6 +166,7 @@ class LongJob:
     token: Optional[int] = field(default=None, repr=False)
     kill_at: Optional[float] = None       # 取消檔建了、寬限到這個時間（monotonic）還在跑就收
     finished_at: Optional[datetime] = None
+    quiet: bool = False                   # 宣告了 "log": false（packs/quiet_jobs.py）：失敗訊息不帶輸出
     _offset: int = field(default=0, repr=False)
     _buf: bytes = field(default=b"", repr=False)
     _mu: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -283,7 +284,8 @@ class LongJobs:
                 drop()
                 return None, f"⏳ {pack} 正在寫別的東西，同一個服務一次只寫一件；等一下再叫。"
             job = LongJob(str(next(self._ids)), pack, command, chat_id, getattr(user, "tg_id", None),
-                          idle, hard, clock(), grace=grace_of(spec), cancel_file=cancel_file, runner=runner)
+                          idle, hard, clock(), grace=grace_of(spec), cancel_file=cancel_file, runner=runner,
+                          quiet=getattr(cli, "quiet", False) is True)
             self._jobs[job.id] = job
             self._trim()
 
@@ -436,7 +438,11 @@ class LongJobs:
         else:
             # 結果＝最後一個「不是事件」的 JSON 行（vendor 的 last_json 會把最後一行進度當結果，這裡不用它）
             data = cli_events.result_of(raw)
-            if data is None:
+            if data is None and job.quiet:          # 不留紀錄的指令：錯誤訊息不帶輸出
+                from synox.packs import quiet_jobs
+                reply = CliReply(code if code != 0 else 1, {"reason": quiet_jobs.no_json_reason(rj.state, raw)},
+                                 raw, rj.id)
+            elif data is None:
                 tail = " ".join(ln for ln in raw.splitlines() if not cli_events.is_event_line(ln))
                 tail = " ".join(tail.split())[-300:]
                 reply = CliReply(code if code != 0 else 1,

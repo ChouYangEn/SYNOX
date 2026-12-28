@@ -63,7 +63,7 @@ from isdtelekit.core.registry import DANGER, READ, WRITE, Field
 from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
-from synox.packs import envs, kit, link_jobs, packwarn, render
+from synox.packs import envs, kit, link_jobs, packwarn, quiet_jobs, render
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -746,7 +746,8 @@ def _install_cli(app, pack: Pack) -> None:
         return box, sandbox.view_for(box, ph)
 
     def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None,
-                 runtime_max: Optional[float] = None) -> "JsonCli":
+                 runtime_max: Optional[float] = None, quiet: str = "") -> "JsonCli":
+        # quiet：指令名（"log": false 的連接服務指令；packs/quiet_jobs.py）——輸出不留在 job_logs、錯誤訊息不帶輸出
         # runtime_max：長工作的硬上限（packs/link_jobs.py）——沙盒的 RuntimeMaxSec 要等於它，不是閒置秒數
         # 運行空間（synox/sandbox.py，PERM-7；選了容器＝ContainerSandbox，S1）：照宣告算範圍，交給後端包一層（none＝原樣）
         box, view = box_view or boxed(ph)
@@ -766,11 +767,22 @@ def _install_cli(app, pack: Pack) -> None:
             for folder in grants.write:            # 要掛進去的可寫資料夾得先存在
                 os.makedirs(folder, exist_ok=True)
         prefix, env = box.wrap(cli_prefix(m, view), env, cwd, grants)
-        return JsonCli(app.jobs, prefix, cwd=cwd, name=m.name,
+        options = dict(cwd=cwd, name=m.name,
                        # 逾時一律不超過 SYNOX 的天花板（4 小時；ADR 0067「長工作」）
                        timeout=min(float(m.cli.get("timeout", 120)), link_jobs.HARD_MAX_S),
                        json_flag=m.cli.get("json_flag", "--json"),
                        env_extra=env or None, keep_env=keep_env)
+        if quiet:
+            return quiet_jobs.QuietCli(app.jobs, prefix, data_dir=config.data_dir, label=f"{m.name}.{quiet}",
+                                       **options)
+        return JsonCli(app.jobs, prefix, **options)
+
+    def quiet_name(c: Optional[dict]) -> str:
+        """這個指令宣告了 "log": false、而且是連接的本機服務 → 指令名；其他（含裝進來的工具）＝""（照舊留紀錄）。"""
+        return str(c.get("name") or "") if pack.link is not None and quiet_jobs.is_quiet(c) else ""
+
+    if pack.link is not None and any(quiet_jobs.is_quiet(c) for c in m.commands):
+        quiet_jobs.purge(config.data_dir)          # 上次當掉或刪不掉留下來的輸出（正在跑的不碰）
 
     def not_connected(user) -> str:
         """必填的 secret 還沒填：回一句話（空字串＝可以跑）。"""
@@ -889,7 +901,8 @@ def _install_cli(app, pack: Pack) -> None:
                     ph = dict(ph, cancel_file=cancel_file)
                 box_view = boxed(ph)
                 cli = make_cli(ph, user, confirmed, box_view,
-                               runtime_max=link_jobs.limits_of(long_spec)[1] if long_job else None)
+                               runtime_max=link_jobs.limits_of(long_spec)[1] if long_job else None,
+                               quiet=quiet_name(by_name.get(cmd.name)))
                 view = box_view[1]                      # 容器裡跑：{user_data_dir} 這些是容器裡的路徑
                 argv = build_argv(cmd.argv, {**values, **view})
                 timeout = {"timeout": min(float(cmd.timeout), link_jobs.HARD_MAX_S)} if cmd.timeout else {}
@@ -997,7 +1010,8 @@ def _install_cli(app, pack: Pack) -> None:
             box_view = boxed(ph)
             # timeout：摘要卡（ADR 0060）給一個短的期限，子程序到了就被 JobRunner 收掉；面板照舊用 cli.timeout
             limit = {} if timeout is None else {"timeout": float(timeout)}
-            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
+            cli = make_cli(ph, user, None, box_view, quiet=quiet_name(c))
+            reply = cli.call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
             return reply.data if reply.ok else {"ok": False, "error": reply.error}
         fn.synox_takes_timeout = True          # web/glance.py 看到這個才傳 timeout（python pack 的 fn 只收 user）
         return fn
