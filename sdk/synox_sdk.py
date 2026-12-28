@@ -40,6 +40,10 @@ synox_sdk：寫一個 Python 函式，就是一個 SYNOX 工具（也是一個 M
 - `schedule(id, command, every=…, at=…)`／`on_event(id, command, task=…, tag=…)`：排程與事件觸發（pack.json 的
   "schedule"／"on" 的一條；SDK 0.2.6 起）。tool.py 裡寫 `SCHEDULE = [schedule(...)]`、`ON = [on_event(...)]`，
   `synox-sdk init --from tool.py` 就寫進 pack.json。這裡只做形狀的檢查；完整的規則在安裝時（`synox-sdk check`）。
+- 跨程序的小幫手（ADR 0068、SYNOX 的 docs/tool-protocol.md；SDK 0.2.8 起；不用 @tool 也能用）：
+  `progress(n, total=None, message="")`／`heartbeat()`＝印一行進度事件（一定 flush）；`cancelled()`＝SYNOX 要你停了嗎
+  （progress／heartbeat 看到就丟 `Cancelled`）；`result(data, message)`／`failure(code, reason)`＝印最後一行結果信封、回結束碼；
+  `notify(text, to=…)`＝丟一張紙條到 SYNOX 的收件夾（先寫暫存檔再改名；SYNOX 沒開這個名字的收件夾就回 False）。
 
 這個檔有兩份：`src/synox/sdk/author.py`（正本，`from synox.sdk import tool, serve`）與 `sdk/synox_sdk.py`
 （`scripts/build_synox_sdk.py` 從正本產生，可以直接複製進你的 repo）。
@@ -49,9 +53,11 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import os
 import re
 import sys
+import time
 import traceback
 import types
 import typing
@@ -62,9 +68,10 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
-           "peer_status", "glance", "glance_item", "glance_action", "glance_input", "schedule", "on_event"]
+           "peer_status", "glance", "glance_item", "glance_action", "glance_input", "schedule", "on_event",
+           "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "notify", "inbox_root"]
 
-SDK_VERSION = "0.2.7"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
+SDK_VERSION = "0.2.8"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
 
 
@@ -1152,3 +1159,154 @@ def peer_status(task_id: str = "") -> Dict[str, Any]:
         found = peers.get(task_id)
         return dict(found) if isinstance(found, dict) else {}
     return peers
+
+
+# ── 跨程序：進度、心跳、取消、結果、收件夾的紙條（ADR 0068；SYNOX 的 docs/tool-protocol.md；SDK 0.2.8 起）────────
+# 一條規則：最後一個不是事件的 JSON 行是結果；跑得久就先印進度行（印完 flush）；想主動找 SYNOX 就丟一張紙條到收件夾。
+# 三件都可以不做。進度行與紙條只會被顯示成純文字、只會讓「多久沒動靜」重新計時，永遠不會讓 SYNOX 做任何事。
+# 這幾個函式不需要 @tool／serve()：任何 Python 腳本都能 import 來用（或照 docs/tool-protocol.md 的格式自己印）。
+
+EVENT_KEY = "synox"                     # 事件行的鍵；結果信封不要有這個鍵（保留給事件）
+EVENT_PROGRESS, EVENT_HEARTBEAT = "progress", "heartbeat"
+EVENT_LINE_MAX = 4096                   # 一行事件最多幾個字元（SYNOX 超過的整行忽略）
+EVENT_MESSAGE_MAX = 200                 # message 給人看的長度上限（SYNOX 會再截、拿掉控制字元）
+CANCEL_ENV = "SYNOX_CANCEL_FILE"        # SYNOX 給的取消檔路徑：這個檔出現＝請你收尾、結束（沒給＝SYNOX 不會禮貌地叫停，只會整棵收掉）
+INBOX_ENV = "SYNOX_INBOX_DIR"           # 收件夾根目錄（沒給＝這台電腦的預設位置，inbox_root()）
+INBOX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+INBOX_FILE_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,79}\.json$")
+INBOX_NEW, INBOX_TMP = "new", "tmp"
+NOTE_V = 1
+NOTE_TEXT_MAX = 500                     # 紙條的字最多幾個（SYNOX 也截）
+NOTE_BYTES_MAX = 16 * 1024              # 一張紙條的檔最多幾個位元組（超過 SYNOX 整張丟掉）
+NOTE_LEVELS = ("info", "warn")
+
+
+class Cancelled(ToolError):
+    """SYNOX 要你停（取消檔出現了）：progress()／heartbeat() 丟這個。在 @tool 裡沒接＝失敗信封 code "cancelled"。
+    要自己收尾就 `except Cancelled:` 清一清再 raise。"""
+
+    def __init__(self, message: str = "SYNOX 要這個工作停下來"):
+        super().__init__("cancelled", message)
+
+
+def cancelled() -> bool:
+    """SYNOX 要你停了嗎（環境變數 SYNOX_CANCEL_FILE 指的檔存在）。沒從 SYNOX 叫、或這版 SYNOX 沒給＝永遠 False。"""
+    path = _env(CANCEL_ENV)
+    return bool(path) and os.path.exists(path)
+
+
+def _event_number(value: Any, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"progress: {what} 要是 0 以上的數字（收到 {value!r}）")
+    return value
+
+
+def _emit_event(event: dict, out=None) -> None:
+    if _MCP_CONFIRM is not None:                    # MCP 模式：stdout 是 JSON-RPC，不印事件行
+        return
+    out = out or sys.stdout
+    out.write(_dumps(event, separators=(",", ":")) + "\n")
+    out.flush()                                     # 一定 flush：stdout 導到檔案時是區塊緩衝，不 flush SYNOX 看不到
+
+
+def progress(n: float, total: Optional[float] = None, message: str = "", *, out=None) -> None:
+    """印一行進度事件 {"synox": "progress", "progress": n, "total": total, "message": "…"}（欄位名照 MCP 的 progress）。
+    n 要一次比一次大（一樣或倒退的 SYNOX 不算有進度）；total、message 選填；message 只給人看（200 字內、不給 AI）。
+    指令要在 pack.json 宣告成長工作（commands[].events: true）SYNOX 才會看。印完檢查取消檔：要停就丟 Cancelled。"""
+    event: Dict[str, Any] = {EVENT_KEY: EVENT_PROGRESS, "progress": _event_number(n, "n")}
+    if total is not None:
+        event["total"] = _event_number(total, "total")
+    text = " ".join(str(message or "").split())
+    if text:
+        event["message"] = _clip(text, EVENT_MESSAGE_MAX)
+    _emit_event(event, out)
+    if cancelled():
+        raise Cancelled()
+
+
+def heartbeat(*, out=None) -> None:
+    """印一行 {"synox": "heartbeat"}＝「還活著」（沒有進度可說時用；SYNOX 自己加的，MCP 沒有這種訊息）。
+    印完檢查取消檔：要停就丟 Cancelled。"""
+    _emit_event({EVENT_KEY: EVENT_HEARTBEAT}, out)
+    if cancelled():
+        raise Cancelled()
+
+
+def result(data: Any = None, message: str = "", *, ai: Any = None, out=None) -> int:
+    """印最後一行成功的結果信封、回結束碼 0：`sys.exit(result({"n": 3}, "做好了"))`。不用 @tool 的腳本用這個。"""
+    out = out or sys.stdout
+    out.write(_dumps(ok_envelope(data, message, ai)) + "\n")
+    out.flush()
+    return EXIT_OK
+
+
+def failure(code: str, reason: str, *, retry_after: Optional[float] = None, remedy: Any = None,
+            scope: Optional[str] = None, diag: Optional[dict] = None, out=None) -> int:
+    """印最後一行失敗信封 v1、回結束碼 1：`sys.exit(failure("not_found", "找不到這個檔"))`。參數同 fail()。"""
+    e = ToolFailure(code, reason, retry_after=retry_after, remedy=remedy, scope=scope, diag=diag)
+    out = out or sys.stdout
+    out.write(_dumps(error_envelope(e.code, e.message, e.failure)) + "\n")
+    out.flush()
+    return EXIT_ERROR
+
+
+def inbox_root() -> str:
+    """這台電腦的 SYNOX 收件夾根目錄：環境變數 SYNOX_INBOX_DIR；沒給＝Windows %LOCALAPPDATA%\\SYNOX\\inbox、
+    macOS ~/Library/Application Support/SYNOX/inbox、其他 $XDG_STATE_HOME（或 ~/.local/state）/synox/inbox。"""
+    given = _env(INBOX_ENV)
+    if given:
+        return os.path.abspath(given)
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        base = _env("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+        return os.path.join(base, "SYNOX", "inbox")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Application Support", "SYNOX", "inbox")
+    base = _env("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    return os.path.join(base, "synox", "inbox")
+
+
+def _now_iso() -> str:
+    from datetime import datetime
+    return datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+def notify(text: str, *, to: str = "", level: str = "info", root: Optional[str] = None) -> bool:
+    """丟一張紙條到 SYNOX 的收件夾：`<收件夾>/<to>/new/<時間>-<隨機>.json`（先寫 tmp/ 再改名進 new/，SYNOX 不會讀到寫一半的）。
+
+        notify("下載好了：lecture-03.mp4", to="downloader")
+
+    to：收件夾的名字（擁有者在 SYNOX 那邊用 `python -m synox inbox allow <名字>` 開的；從 SYNOX 叫的工具沒給＝自己的工具名）。
+    回 True＝放進去了（**不代表 SYNOX 已經讀到**：SYNOX 每 15 秒看一次，沒開著就等它開）；False＝這個名字的收件夾沒開。
+    SYNOX 只把它當純文字通知（標「來源未驗證」、不給 AI、不帶按鈕、不轉手機）；太長截到 500 字，太多會被略過。"""
+    name = str(to or _env("SYNOX_PACK_NAME") or "").strip()
+    if not INBOX_NAME_RE.match(name):
+        raise ValueError(f"notify: to 只能用小寫英數字與 _ -，40 字內（收到 {name!r}）")
+    if level not in NOTE_LEVELS:
+        raise ValueError(f"notify: level 只能是 {'、'.join(NOTE_LEVELS)}（收到 {level!r}）")
+    body = _clip(str(text or "").strip(), NOTE_TEXT_MAX)
+    if not body:
+        raise ValueError("notify: text 不能是空的")
+    box = os.path.join(root or inbox_root(), name)
+    new_dir, tmp_dir = os.path.join(box, INBOX_NEW), os.path.join(box, INBOX_TMP)
+    if not (os.path.isdir(new_dir) and os.path.isdir(tmp_dir)):
+        return False                                # SYNOX 沒開這個收件夾：不自己建（資料夾與權限是 SYNOX 設的）
+    note = {"v": NOTE_V, "text": body, "level": level, "at": _now_iso()}
+    blob = _dumps(note).encode("utf-8")
+    if len(blob) > NOTE_BYTES_MAX:                  # 500 字一定放得下；保險
+        raise ValueError("notify: 紙條太大")
+    fname = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:12]}.json"
+    tmp_path = os.path.join(tmp_dir, fname)
+    try:
+        with open(tmp_path, "xb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, os.path.join(new_dir, fname))   # 同一個磁碟裡改名：SYNOX 看到的一定是寫完的
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    return True

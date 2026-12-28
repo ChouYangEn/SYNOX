@@ -95,6 +95,7 @@ docs/adr/0063-llm-context-efficiency.md
 docs/adr/0064-child-process-lifecycle.md
 docs/adr/0065-deferred-recovery-and-catch-up.md
 docs/adr/0066-quota-oracle-hook.md
+docs/adr/0067-local-service-bridge.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -102,6 +103,7 @@ docs/claude-code-cli.md
 docs/commands.md
 docs/data-migrations.md
 docs/debug-notes.md
+docs/design/20261218-local-service-bridge.md
 docs/discord-concepts.md
 docs/discord.md
 docs/docker.md
@@ -463,6 +465,7 @@ src/synox/schedule/timeparse.py
 src/synox/sdk/__init__.py
 src/synox/sdk/__main__.py
 src/synox/sdk/author.py
+src/synox/sdk/protocol.py
 src/synox/telegram_link.py
 src/synox/telegram_token.py
 src/synox/theme/__init__.py
