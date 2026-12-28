@@ -260,7 +260,7 @@ class Caller:
                 pass
             self.service.audit("hub_call", target=tool, ok=False, code="tool_failed", client=client)
             return P.error("tool_failed", health.failures.ai_line(failure))
-        if capture.carded or getattr(capture, "wanted_card", False):     # 工具執行中要確認（needs_confirm）
+        if capture.carded:                                     # 工具執行中要確認（needs_confirm）：卡已經送到網頁
             text = capture.close()
             task = store.new(kind="call", title=node.command, client=client, chat=str(getattr(real, "chat", "") or ""),
                              tool=tool, status=P.INPUT_REQUIRED, note="工具要確認：等擁有者在網頁上按核准卡",

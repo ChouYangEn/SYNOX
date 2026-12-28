@@ -83,7 +83,7 @@ class LazyLogChannel:
         return self._get().send_message(*a, **kw)
 
     def __getattr__(self, name):
-        if name.startswith("__"):
+        if name.startswith("__") or not hasattr(_web_channel_cls(), name):   # 網頁頻道沒有的（例如 wanted_card）：不建
             raise AttributeError(name)
         return getattr(self._get(), name)
 
