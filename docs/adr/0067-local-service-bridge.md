@@ -9,6 +9,7 @@
 - 相關：[0025](0025-guard-core-and-stepup.md)（來源、`callers`、`stepup`、這台電腦的請求）、[0028](0028-pack-signatures-official-badge.md) §4（沒核准的不載入）、
   [0024](0024-tool-apps-services.md) §3.1（本機的埠誰都可以去聽）、[0026](0026-remote-tool-apps.md)（手機入口；不變）、[0044](0044-data-versions-and-migrations.md)（鎖多欄位＝資料格式改動）、
   [security.md](../security.md)「五關」「運行空間」。待合併分支上的 0060（摘要卡）、0061（工具宣告的排程）是「等人處理的事」那一段的依據。
+- 長工作（2026-12-29 補）：`src/synox/packs/link_jobs.py`、`packs/cli_events.py`、`sandbox.grants_for`；測試 `tests/test_link_jobs.py`。
 - 程式（預計）：`src/synox/packs/link.py`（0039 的）、`packs/lock.py`（`link.binding`、`link.writer`）、`packs/manifest.py`（連接的收緊、`kind: "http"`）、
   `packs/http_local.py`（新：loopback 客戶端）、`policy.py`（寫入權的條件）、`doctor.py`、`web/server.py`＋設定頁。
 - 標籤：**已查證**／**推測**／**待實測**。
@@ -69,6 +70,37 @@
 - 兩個入口的互鎖在「各自開關」的做法下不是技術保證（設計稿 4.8）。
 - 本機 HTTP：同帳號下的另一個程式先占了埠，Bearer 權杖會交給它（設計稿 4.3）；所以 HTTP 排後面、傾向請求簽章。
 - 不做：替使用者啟動或安裝服務、嵌入或代理服務自己的網頁、WebSocket／串流、回應格式的逐欄檢查。
+
+## 長工作（2026-12-29 補；仍是提案的一部分）
+
+**背景**：決定 6 的「宣告的逾時有上限」定成 600 秒。影片筆記、大檔下載要跑幾十分鐘，會被切斷；但把上限直接拉長，
+卡住的程式就要等很久才會被發現。維護者 2026-12-29 選「有進度就繼續等＋閒置上限＋硬上限」，先做這一版。
+更完整的跨程序協定（要活過重開的工作單、程式主動通知、SDK）另立 ADR（0068 保留給它）；事件格式以 [pack-format.md](../pack-format.md)「長工作」為準。
+
+| # | 決定 |
+|---|---|
+| L1 | 寫入類（`WRITE`／`DANGER`）指令宣告 `"events": true`＝長工作；選填 `idle_timeout`（≤ 600 秒）、`max_runtime`（≤ 14400 秒＝4 小時），寫更大的夾到上限，沒寫的用上限。**沒宣告的指令完全照舊**（≤ 600 秒、不解析任何事件行） |
+| L2 | 長工作在 stdout 印進度事件（NDJSON；有 `"synox"` 鍵的行是事件行；欄位照 MCP `notifications/progress`：`progress` 遞增、`total`、`message`；`{"synox":"heartbeat"}`；MCP 的 JSON-RPC 通知也收；不認得的種類與欄位忽略）。**有新進度才**把閒置計時歸零；**結果＝最後一個不是事件行的 JSON 行** |
+| L3 | 計時用 vendor `JobRunner` 已有的機制，不改 vendor：硬上限＝`timeout`（沒有延長的方法）；閒置＝`deadline`，有進度就 `extend()`（它是在現有期限上累加，所以算差額推到「現在＋閒置上限」）。到時間＝整棵程序樹收掉。讀輸出與延期限是一個 runtime 任務（`link.jobs`，每 5 秒），不是每個工作一條執行緒 |
+| L4 | **SYNOX 的硬上限誰都延不了**：程式的任何輸出、心跳都只動閒置計時。這比 systemd 嚴（systemd 的 `EXTEND_TIMEOUT_USEC` 可以把期限延過 `RuntimeMaxSec`）。沙盒的 `RuntimeMaxSec` 等於硬上限（不是閒置秒數）；所有工具的逾時都夾在 14400 秒以內 |
+| L5 | 一律背景跑：先回「開始了＋工作編號」，`/<群組>_jobs` 看進度、`/<群組>_cancel_job` 取消（`WRITE`、要寫入權；兩個都不給 AI），做完把結果送回原本的對話 |
+| L6 | 同一個服務一次一個長工作，跑的時候占著那個服務的寫入（決定 6）；其他寫入直接回「正在做長工作」，不排隊 |
+| L7 | 取消：每個長工作開始時用環境變數 `SYNOX_CANCEL_FILE` 給程式一個路徑；要停時 SYNOX 建立那個檔。宣告了 `"cancel": "file"` 的再等 `grace` 秒（預設 10、最多 60）讓它收尾，還在跑就整棵收；沒宣告＝馬上收。閒置、硬上限、SYNOX 關掉都不等。stdin 照舊 DEVNULL（JobRunner 寫完 stdin 就關，不當取消的管道） |
+| L8 | **不活過 SYNOX 重開**：每個長工作登記在子程序帳本（[0064](0064-child-process-lifecycle.md)），SYNOX 關掉時整棵樹收；Windows 的 Job Object（KILL_ON_JOB_CLOSE）是第二層。工作紀錄只在記憶體，重開不接回、不自動重跑 |
+
+**為什麼**
+
+- 兩個數字比一個好：閒置上限抓「卡住」，硬上限抓「一直印心跳拖時間」。硬上限放在程式碰不到的地方（`timeout`），
+  程式印什麼都改不了（MCP 規格：收到進度可以重設逾時，但應該永遠有最大逾時）。
+- 只給寫入類：長工作會跑很久、占資源，寫入權（預設關、只在這台電腦開）就是它的開關；也讓「一次一個」直接沿用決定 6。
+- 只有宣告了 `events` 的才解析：舊程式剛好印出像事件的行也不會改變行為；「沒宣告的程式有印東西就算活著」是放寬，等維護者決定。
+- 取消用檔案不用 stdin：stdin 常開會讓 `.bat` 的 `pause`、`input()` 卡住，而且 vendor 的 JobRunner 不支援；檔案任何語言都看得到。
+- 不活過重開：讓子程序活過 SYNOX 要用 `survive_bot`＋`adopt()`，接回之後只能 `taskkill /F` 硬砍，又違反 0064「SYNOX 結束，子程序一起收」。
+  真的要跨過重開的工作，交給服務自己的背景程序，SYNOX 只叫秒回的「開始／查狀態／取消」指令（另立 ADR）。
+- 協定解析獨立成一小塊（`packs/cli_events.py`）：格式要調整時只動這一塊與它的測試；計時與收程序在 `packs/link_jobs.py`。
+
+**代價**：沒看取消檔的程式、閒置與硬上限到了，都是硬收（寫到一半的輸出檔可能壞掉）；SYNOX 重開時跑到一半的長工作就沒了，要重新叫。
+閒置的精度大約 ±15 秒（runtime 任務每 5 秒讀一次、JobRunner 每 10 秒看一次期限）。進度訊息是服務印的文字，只給人看、不進 AI、截長、拿掉控制字元。
 
 ## 資料格式（[0044](0044-data-versions-and-migrations.md)）
 

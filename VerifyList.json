@@ -345,6 +345,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-24",
       "status": "pass", "last_run": "2026-12-24", "last_result": "Windows：全部 5468 passed、19 skipped（四份平行跑）；網頁的測試不開埠、不連網、不執行任何服務"
+    },
+    {
+      "id": "linked-local-services-long-jobs",
+      "what": "連接服務的長工作（ADR 0067「長工作」）：進度事件重置閒置、沒進度在閒置逾時收整棵、硬上限延不了、宣告超過上限被夾住、沒宣告的仍 600 秒、取消檔＋寬限、SYNOX 關掉時收掉、一次一個、沙盒 RuntimeMaxSec＝硬上限、事件行不當結果",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_link_jobs.py", "tests/test_pack_link.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }

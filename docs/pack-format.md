@@ -627,7 +627,8 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 | `access` 只能 `owner`、`surfaces` 只能 `["dm"]` | 用擁有者的帳號、在擁有者的電腦上跑；不給成員、不進頻道 |
 | 一定要寫 `publisher`，**連接與每次重新核准都要一字不差輸入** | 服務本體沒掃、沒鎖，要人明確說「我信這個」 |
 | 不准 `runtime.*: "auto"`、`runtime.container`、`web.app` | SYNOX 不替它建環境、裝套件；不給手機入口 |
-| `cli.timeout`／`commands[].timeout` 最多 600 秒 | 要更久的做成服務自己的背景工作＋一個查狀態的 `READ` 指令 |
+| `cli.timeout`／`commands[].timeout` 最多 600 秒 | 跑得久的寫入指令宣告成**長工作**（下面）；要活過 SYNOX 重開的做成服務自己的背景工作＋一個查狀態的 `READ` 指令 |
+| 長工作（`events: true`）只能放在 `WRITE`／`DANGER` 指令；有長工作的服務不能有叫 `jobs`／`cancel_job` 的指令 | 長工作會占著那個服務的寫入；那兩個名字留給看狀態與取消 |
 | 有 `DANGER` 指令的服務要先設定手機驗證器才能連接 | 設計稿第 9 節 Q6 的建議（較嚴的那一邊） |
 | `DANGER` 指令預設不能排程；要排程得在 `callers` 明寫 `"schedule"` | 危險動作不自己跑 |
 
@@ -639,6 +640,53 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 **改了之後**：宣告資料夾任何一個檔（`SKILL.md` 改一個字也算）、或核准時記下的「要跑的程式」（解析後的 `{python}`、外部程式、
 資料夾的真實路徑）變了＝`changed`：不載入、已經載入的下一次呼叫不執行、通知你一次。看改了什麼：`python -m synox links show <名字>`；
 重新核准：`python -m synox links reapprove <名字>`（只在這台電腦；網頁那一塊的「看改了什麼」「重新核准」是同一件事）。
+
+**長工作**（[ADR 0067](adr/0067-local-service-bridge.md)「長工作」；影片筆記、大檔下載這種要跑幾十分鐘的）：在一個寫入類指令多寫
+
+```json
+{"name": "note", "argv": ["note", "--url={url}"], "effect": "WRITE", "summary": "做影片筆記",
+ "events": true, "idle_timeout": 600, "max_runtime": 14400, "cancel": "file", "grace": 15,
+ "fields": [{"name": "url", "ask": "影片網址", "required": true}]}
+```
+
+| 欄位 | 意思 |
+|---|---|
+| `events: true` | 這個指令會邊跑邊在 stdout 印**進度事件**＝長工作。沒寫的指令完全照舊（最多 600 秒、一行事件都不看） |
+| `idle_timeout`（選填） | 多久沒有新進度就停，秒；沒寫＝600，**最多 600**（寫更大的當 600） |
+| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝14400（4 小時），**最多 14400**（寫更大的當 14400）；程式印什麼都延不了 |
+| `cancel: "file"`（選填） | 這個程式會看**取消檔**：要停時 SYNOX 建立環境變數 `SYNOX_CANCEL_FILE` 指的那個檔，程式看到就該收尾、結束。只收 `"file"`（不拿 stdin 當取消的管道） |
+| `grace`（選填，要配 `cancel: "file"`） | 建了取消檔之後等幾秒讓它收尾，秒；沒寫＝10，**最多 60**；到了還在跑就整棵收掉 |
+
+**進度事件**（事件行的格式；SDK 的小幫手與之後的工具都照這一份）：結果之前，一行一個 JSON（NDJSON、UTF-8、`\n` 結尾），
+**有 `"synox"` 這個鍵的行就是事件行**。欄位照 MCP 的 `notifications/progress`：
+
+| 種類 | 欄位 | 意思 |
+|---|---|---|
+| `{"synox": "progress", …}` | `progress`（數字，必填，要比上一次大才算有進度）、`total`（數字，選填）、`message`（文字，選填） | 有進度：閒置計時歸零 |
+| `{"synox": "heartbeat"}` | 無 | 還活著：閒置計時歸零 |
+| 其他 `"synox"` 種類 | — | 這一版不認得：忽略（不算進度、也不是結果） |
+
+不認得的欄位一律忽略（自己的欄位用 `x_` 開頭）；MCP 的 JSON-RPC 寫法也收：
+
+```
+{"synox": "progress", "progress": 3, "total": 10, "message": "轉第 3 段"}
+{"synox": "heartbeat"}
+{"ok": true, "message": "筆記好了", "path": "notes/2026-01-01.md"}      ← 最後一行照舊是結果
+```
+
+`{"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 3, "total": 10}}`（JSON-RPC 通知＝有 `method`、沒有 `id`，也算事件行）。
+
+**結果＝最後一個不是事件行的 JSON 行**（結果信封本身不要有 `"synox"` 鍵）；被停掉的工作最後一行常是進度，不會被當成結果。
+一行最多 4096 字元（更長的不算事件），一次讀到的事件最多算 50 個；`message` 截到 200 字、拿掉控制字元，只給人看、不給 AI。
+**只有宣告了 `events: true` 的指令才解析事件行**；沒宣告的程式印再多東西也不會延長任何時間。
+
+跑起來的樣子：聊天先回「⏳ 開始了（長工作 #3）」，做完把結果送回同一個對話（跟一般指令一樣的顯示與失敗說明）；
+`/<群組>_jobs` 看進度、`/<群組>_cancel_job <編號>` 取消（要寫入權開著；這兩個不給 AI）。
+同一個服務一次一個長工作，它在跑時同一個服務的其他寫入直接回「正在做長工作」（不排隊）；`READ` 不受影響。
+停的時候一律連同它開的子程序整棵收掉：取消＝先建取消檔、等 `grace`（有宣告 `cancel: "file"` 才等）；閒置到、硬上限到、
+SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**（要做請重新叫）。
+`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 14400 秒（SYNOX 的天花板，寫更大的當 14400）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
+程式在 `packs/link_jobs.py`（計時、收程序）與 `packs/cli_events.py`（事件格式）。
 
 指令：`python -m synox link <資料夾> [--yes] [--trust-publisher <名字>]`、`python -m synox unlink <名字>`（不碰服務的任何檔）、
 `python -m synox links`（狀態：✅ 核准有效／⚠️ 改過了／❓ 資料夾不見了／❌ 宣告不合／⛔ SYNOX 以系統管理員身分在跑）。
