@@ -74,14 +74,26 @@ def test_claim_reads_a_good_request_and_removes_it(tmp_path):
     assert os.listdir(os.path.join(root, "in", "new")) == [] and os.listdir(os.path.join(root, "work")) == []
 
 
-def test_bad_names_are_dropped_without_reply(tmp_path):
+def test_other_names_are_never_touched(tmp_path):
     root, sp = _spool(tmp_path)
-    with open(os.path.join(root, "in", "new", "../../evil.json".replace("../", "")), "w") as f:
-        f.write("{}")
-    with open(os.path.join(root, "in", "new", "notes.txt"), "w") as f:
-        f.write("x")
+    for name in ("evil.json", "notes.txt", "A" * 32 + ".json"):
+        with open(os.path.join(root, "in", "new", name), "w") as f:
+            f.write("{}")
     assert sp.claim() == []
-    assert os.listdir(os.path.join(root, "in", "new")) == []
+    assert sorted(os.listdir(os.path.join(root, "in", "new"))) == sorted(["evil.json", "notes.txt", "A" * 32 + ".json"])
+    sp.clear()
+    assert len(os.listdir(os.path.join(root, "in", "new"))) == 3          # 關掉時也只刪自己的檔名
+
+
+def test_a_swapped_subfolder_is_not_scanned(tmp_path, monkeypatch):
+    root, sp = _spool(tmp_path)
+    _write_request(root, RID, _req(RID))
+    from synox.hub import paths as hub_paths
+    real = hub_paths.unsafe_reason
+    monkeypatch.setattr(hub_paths, "unsafe_reason", lambda p: "link" if p.endswith(os.path.join("in", "new")) else real(p))
+    assert sp.claim() == []                                   # in/new 被換成連結（假的）＝不碰
+    sp.clear()
+    assert os.listdir(os.path.join(root, "in", "new")) == [f"{RID}.json"]
 
 
 def test_too_large_bad_json_and_bad_shape_are_answered_as_problems(tmp_path):

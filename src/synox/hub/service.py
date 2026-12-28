@@ -133,7 +133,11 @@ class HubService:
         rt = self._runtime()
         if rt is not None:
             try:
-                rt.loop.reschedule(TASK_ID, INTERVAL if active else None)
+                if active:
+                    self.register(rt)
+                    self._ensure_hook()
+                elif TASK_ID in rt.loop.tasks:
+                    rt.loop.reschedule(TASK_ID, None)
             except Exception:
                 logging.exception("[HUB] could not reschedule the hub task")
         if active:
@@ -146,6 +150,19 @@ class HubService:
                     pass
         else:
             self._shut()
+
+    def register(self, rt=None) -> None:
+        """登記（或重新排）runtime 任務 system.hub：只有外部入口開著才登記——沒用過的 SYNOX 主控頁不會多一個任務。"""
+        rt = rt or self._runtime()
+        if rt is None:
+            return
+        if TASK_ID in rt.loop.tasks:
+            rt.loop.reschedule(TASK_ID, INTERVAL)
+        else:
+            rt.loop.register(TASK_ID, TASK_NAME, fn=self.tick, interval=INTERVAL, timeout=30)
+
+    def pending_tasks(self) -> bool:
+        return any(t.get("status") in (P.WORKING, P.INPUT_REQUIRED) for t in self.tasks.recent(tasks_mod.KEEP))
 
     def _shut(self) -> None:
         if self._prepared or os.path.exists(os.path.join(self.root, paths.STATE)):
@@ -602,19 +619,18 @@ def of(app) -> Optional[HubService]:
 
 
 def install(app, config, vault=None, **kw) -> Optional[HubService]:
-    """app.build 叫（web.install 之後）。建 HubService、登記 runtime 任務（關著＝不排）、掛 AI 的一輪的掛點。不建資料夾。"""
+    """app.build 叫（web.install 之後）。建 HubService；開著才登記 runtime 任務、掛 AI 的一輪的掛點。不建資料夾。"""
     try:
         service = HubService(app, config, vault, **kw)
     except Exception:
         logging.exception("[HUB] could not set up the external entry (it stays off)")
         return None
     app.extras[gate.EXTRAS_KEY] = service
-    service._ensure_hook()
-    from synox import runtime
-    rt = runtime.of(app)
-    if rt is not None:
-        active, _data = service.settings.active()
-        rt.loop.register(TASK_ID, TASK_NAME, fn=service.tick, interval=INTERVAL if active else None, timeout=30)
+    active, _data = service.settings.active()
+    if active or service.pending_tasks():        # 關著又沒有等著的任務＝AI 的一輪一個掛點都不多（一字不變）
+        service._ensure_hook()
+    if active:
+        service.register()                       # 關著不登記任務（主控頁不多一行）；網頁打開時才登記
     on_stop = getattr(app, "on_stop", None)
     if isinstance(on_stop, list):
         on_stop.append(lambda _app: service.stop())

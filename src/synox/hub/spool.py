@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from synox.hub import paths, protocol as P
 
 NAME_RE = re.compile(r"^([0-9a-f]{32})\.json$")
+OWN_TMP_RE = re.compile(r"^\.tmp-[0-9a-f]{12}$")
 MAX_CLAIM = 50
 
 
@@ -100,40 +101,47 @@ class Spool:
         why = paths.ensure(self.root)
         if why:
             return why
-        for entry in self._scan(self._p("work")):
-            _remove(entry)
+        for path in self._own_files(self._p("work")):
+            _remove(path)
         return ""
 
-    @staticmethod
-    def _scan(folder: str, limit: int = 1000) -> List[str]:
+    def _safe(self, folder: str) -> bool:
+        """這個子資料夾現在還能碰嗎：上一層與它自己都不是連結／reparse point（每次掃之前都看，別人可能剛換掉）。"""
+        return not paths.is_link_like(self.root) and paths.unsafe_reason(folder) == ""
+
+    def _own_files(self, folder: str, limit: int = 1000) -> List[str]:
+        """只列「我們自己的檔名」（<32 個十六進位字>.json、.tmp-…、bad-…）；別的名字一律不碰（不搬、不刪）。
+        資料夾不安全＝空清單。"""
+        if not self._safe(folder):
+            return []
         out: List[str] = []
         try:
             with os.scandir(folder) as it:
                 for entry in it:
-                    out.append(entry.path)
-                    if len(out) >= limit:
-                        break
+                    if NAME_RE.match(entry.name) or OWN_TMP_RE.match(entry.name):
+                        out.append(entry.path)
+                        if len(out) >= limit:
+                            break
         except OSError:
             pass
         return out
 
     def claim(self, limit: int = MAX_CLAIM) -> List[Tuple[str, Optional[dict], str]]:
-        """拿走 in/new 裡的請求：[(id, 請求或 None, 問題)]。問題非空＝這個請求不處理（id 認得出來的，呼叫端回一個錯誤）。
-        名字不合格式的直接刪掉、不回。"""
+        """拿走 in/new 裡的請求：[(id, 請求或 None, 問題)]。問題非空＝這個請求不處理（呼叫端回一個錯誤）。
+        只碰 <id>.json 這種名字（別的名字留著不動、不讀）；in/new 或 work 不安全＝什麼都不拿。"""
         out: List[Tuple[str, Optional[dict], str]] = []
         now = self._clock()
-        for src in sorted(self._scan(self._p("in", "new"), limit * 4))[:limit]:
+        if not self._safe(self._p("work")):
+            return out
+        found = [p for p in self._own_files(self._p("in", "new"), limit * 4) if NAME_RE.match(os.path.basename(p))]
+        for src in sorted(found)[:limit]:
             name = os.path.basename(src)
-            m = NAME_RE.match(name)
-            dst = self._p("work", name if m else f"bad-{secrets.token_hex(6)}")
+            rid = NAME_RE.match(name).group(1)
+            dst = self._p("work", name)
             try:
                 os.replace(src, dst)                  # 先搬進自己的處理區（連結搬的是連結本身）
             except OSError:
                 continue
-            if not m:
-                _remove(dst)
-                continue
-            rid = m.group(1)
             req, problem = self._read(dst, now)
             _remove(dst)
             if problem == "expired":
@@ -181,10 +189,10 @@ class Spool:
             logging.exception("[HUB] cannot write a reply")
 
     def sweep(self) -> None:
-        """清掉沒人拿的回覆（OUT_KEEP_S）、寫一半的暫存（TMP_KEEP_S）。"""
+        """清掉沒人拿的回覆（OUT_KEEP_S）、寫一半的暫存（TMP_KEEP_S）。只碰自己的檔名。"""
         now = self._clock()
         for folder, keep in ((self._p("out"), P.OUT_KEEP_S), (self._p("in", "tmp"), P.TMP_KEEP_S)):
-            for path in self._scan(folder):
+            for path in self._own_files(folder):
                 try:
                     if now - os.lstat(path).st_mtime > keep:
                         _remove(path)
@@ -192,13 +200,12 @@ class Spool:
                     continue
 
     def clear(self) -> None:
-        """外部入口關掉：還沒處理的請求、回覆、狀態檔都刪掉（資料夾留著）。"""
+        """外部入口關掉：還沒處理的請求、回覆、狀態檔都刪掉（資料夾留著）。只碰自己的檔名、只在資料夾安全時。"""
         for folder in (self._p("in", "new"), self._p("in", "tmp"), self._p("work"), self._p("out")):
-            for path in self._scan(folder):
-                if not paths.is_link_like(path) and os.path.isdir(path):
-                    continue
+            for path in self._own_files(folder):
                 _remove(path)
-        _remove(self._p(paths.STATE))
+        if not paths.is_link_like(self.root) and not plain_file(self._p(paths.STATE)):
+            _remove(self._p(paths.STATE))
 
     def write_state(self, state: Dict[str, Any]) -> None:
         data = {P.KEY: P.VERSION, **state}

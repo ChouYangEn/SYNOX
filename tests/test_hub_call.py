@@ -98,8 +98,9 @@ def test_off_by_default_nothing_is_created(make_bot):
     assert service is not None and service.status()["enabled"] is False
     assert service.tick() == "關著"
     assert not os.path.exists(service.root)
-    task = bot.app.extras["synox_runtime"].loop.tasks[hub.service.TASK_ID]
-    assert task.interval is None                              # 關著＝不排
+    assert hub.service.TASK_ID not in bot.app.extras["synox_runtime"].loop.tasks    # 關著＝不登記任務
+    loop = bot.app.extras["synox_agent"]
+    assert not any(getattr(h, "name", "") == "hub" for h in loop.hooks)           # 也不掛 AI 一輪的掛點
 
 
 def test_catalog_lists_only_what_ai_may_use_and_hides_private_tools(hub_bot):
