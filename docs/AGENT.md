@@ -98,7 +98,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
    （`data/users/<id>/<pack>/files/`，擋 `..`）；全部人共用的檔案經 `pack.path()`（伺服器版 `data: user` 的 pack 呼叫丟 `PackPathError`）。
    共用的放 `synox`（例如 `synox.packs.kit`）。
 4. **安裝不需要使用者打任何指令**：Setup.bat 之後全部在視窗裡點。
-5. **沒有隱藏的背景程式**：Start.bat 開看得到的（最小化）視窗；開機自啟是使用者在精靈裡勾的。
+5. **沒有隱藏的背景程式**：Start.bat 開看得到的（最小化）視窗；開機自啟是使用者在精靈裡勾的。登入時常駐（[adr/0070](adr/0070-autostart-supervisor-tray.md)）只能本人在電腦前 `synox autostart on`、工作排程器裡看得到（不設 Hidden）；有托盤＝狀態在托盤，沒裝托盤＝監工把 SYNOX 開在最小化的視窗（關掉＝停止）。
 6. **.bat 只用 ASCII＋CRLF；.ps1 UTF-8 有 BOM＋CRLF；requirements.txt 只用 ASCII**。`.gitattributes` 的萬用規則放第一行（後面的規則才蓋得過它）。
 7. **測試不綁埠、不連網、不開 Telegram、不開 `claude`**；requests 用假的 session，`claude` 用假的 runner/which；
    Web UI 測 `WebUI.handle()`／`route()`，不開 `ThreadingHTTPServer`。
@@ -382,6 +382,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     一律接在這一輪使用者那一則的後面，不准再放回系統提示或工具說明（會讓本地 KV 前綴重用與雲端提示快取每輪全部失效）；對話記憶只記原話。關掉＝跟以前一字不差。
     `llm.prompt_cache`（auto＝只有 Anthropic API 來源送 `cache_control`）、`llm.keep_alive`（auto＝不送）、本地 Qwen3 系列關思考（`llm.think: true` 不關）：
     伺服器回 400 而且提到我們補的欄位＝拿掉再送**一次**；使用者在 `source_options` 寫了的不蓋。工具結果 auto 上限：有預算（設定或伺服器回報）3000、沒有 12000。
+38. **登入時常駐**（[adr/0070](adr/0070-autostart-supervisor-tray.md)，`autostart.py`、`supervise.py`、`osident.py`、`tray/`）：工作排程器只建「本人 SID、`InteractiveToken`、`LeastPrivilege`、`PT0S`、不隱藏」的登入時工作（`task_xml` 是純函式、有逐欄位測試；**不准**改成 Highest、S4U、開機觸發、存密碼、服務）；`autostart on` 一定先過 `check_can_enable`（本人在主控台打 yes、`osident.blocked` 為 None、`folder_problems` 是空的），不准加「略過檢查」的參數，也不准從網頁或聊天開。監工、托盤、本體之間**只用 `data/` 的記號檔**（`supervise.stop`／`supervise.restart`／`update.inprogress`），不開埠、不開具名管道；任何會停掉 SYNOX 的新地方都經 `supervise.request_stop`（先寫記號再停），否則監工會把它開回來。托盤的連結只能比預設短（`issue_owner_link(ttl=)`），托盤不呼叫要登入的 API、所有改圖示／選單在同一條執行緒。跟工作排程器說話一律經 `autostart.Scheduler`；測試由 conftest 的 `_no_real_task_scheduler` 換成假的。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；

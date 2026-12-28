@@ -7,6 +7,15 @@
 
 ## 待測
 
+- [ ] 2026-12-29 · 標準帳號與系統管理員帳號（UAC 開）各自開登入時常駐（ADR 0070）· 別台電腦或沙盒；SYNOX 放在使用者資料夾；一般方式開 PowerShell → `.venv\Scripts\python.exe -m synox autostart on` → 打 yes；登出再登入 · 不跳 UAC；工作排程器根資料夾有「SYNOX (8 碼)」、沒有隱藏；登入後 SYNOX 自己開起來；`synox doctor` 的「登入時自動啟動」寫「開著」「一般權限」
+- [ ] 2026-12-29 · 不該開的時候會拒絕（ADR 0070）· 別台電腦或沙盒：(1) 用「以系統管理員身分執行」開的 PowerShell 跑 `autostart on`；(2) SYNOX 解壓到 `C:\SYNOX` 再跑；(3) UAC 關掉的電腦跑 · 三種都說「沒有開」並說怎麼修；工作排程器裡沒有新增工作
+- [ ] 2026-12-29 · 當掉會回來、停止不會回來（ADR 0070）· 開好常駐、登入後：工作管理員結束 `python.exe`（SYNOX 本體）→ 等 10 秒；再雙擊 Stop.bat；再登出登入 · 結束本體後約 5 秒自己開回來；Stop.bat 之後不會被開回來（監工也結束）；重新登入又開起來
+- [ ] 2026-12-29 · 沒裝托盤時看得到 SYNOX 視窗、關掉＝停止（ADR 0070）· 沒裝 tray 選裝組；開常駐、登入 · 工作列有一個最小化的「SYNOX」視窗；按 ✕ 關掉後不會被開回來
+- [ ] 2026-12-29 · 托盤（ADR 0070）· `python -m synox deps sync --add tray` 之後登出登入；點兩下圖示、按選單每一項；把顯示比例調到 150%、切深色工作列 · 圖示是 S：在跑綠、停了灰；「打開網頁介面」開瀏覽器到確認頁、按登入進得去；2 分鐘後再用同一個連結＝失效；停止／啟動／重新啟動照做；選單沒有「結束」；高 DPI 與深色看得清楚
+- [ ] 2026-12-29 · 一鍵更新與常駐一起用（ADR 0070）· 開著常駐＋托盤，從網頁一鍵更新（或 Update.bat -FromZip 測試包）· 換檔沒有「檔案被占用」；換完 SYNOX 與托盤由工作排程器自己開回來；`data\update.inprogress` 不見了
+- [ ] 2026-12-29 · 跑很久、拔電源不會被停（ADR 0070）· 筆電開常駐後連續開 3 天以上，中途拔掉電源線 · 工作排程器沒有在 72 小時停掉它；用電池時照樣在跑
+- [ ] 2026-12-29 · 工作排程器在中文 Windows、中文路徑讀得懂（ADR 0070）· SYNOX 放在有中文的資料夾路徑；`autostart on` → `autostart status`；再在另一份 SYNOX 跑 `install-here` · status 寫「開著」；另一份的 install-here 把這份的工作刪掉並說出資料夾
+- [ ] 2026-12-29 · 防毒不報、工作失敗時排程器的重試（ADR 0070）· 開常駐時看 Windows 安全性的通知；用工作管理員結束監工（`pythonw.exe`）· Defender 沒有把建立排程工作當成威脅；記下監工被結束後排程器有沒有自己重開它（RestartOnFailure，只記錄結果）
 - [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
 - [ ] 2026-12-24 · 0.3.0-alpha.7 的 ZIP 與安裝程式附的工具庫是 v0.7.0-alpha.1、介紹頁的介紹影片還在 · 解開發佈頁的 `SYNOX-0.3.0-alpha.7.zip` 看 `SYNOX\tools\`（或裝好後 `synox tools list`）；網頁工具庫按「重新載入清單」；打開線上介紹頁 · 24 個工具＋28 套外觀，版本跟工具庫 v0.7.0-alpha.1 發佈頁的 `index.json` 一樣；工具庫清單讀得到、沒有簽章錯誤；介紹頁「先看一支介紹影片」播得出來，工具下載連結指 v0.7.0-alpha.1、按了下載得到
 - [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）
