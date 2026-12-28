@@ -419,6 +419,12 @@ def cmd_doctor(args) -> int:
     return doctor.run(offline=args.offline, config_path=args.config or "")
 
 
+def cmd_workers(args) -> int:
+    """`workers`：有名字的工作者（agent/workers_cli.py；docs/adr/0069）。核准只在這台電腦的終端機、要親手打名字。"""
+    from synox.agent import workers_cli
+    return workers_cli.run(_data_dir(_config_quiet(args.config)), args.workers_cmd, args.name or "")
+
+
 def cmd_data(args, *, running=None) -> int:
     """`data status`：每份資料的版本、要不要升級（只看）；`data upgrade [--dry-run]`：現在就升（SYNOX 開著時不跑：
     開著的那支手上是舊的資料；平常不用跑，SYNOX 啟動、工具載入時會自己升）。ADR 0044、docs/data-migrations.md。"""
@@ -1420,6 +1426,9 @@ def main(argv=None) -> int:
     p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
     p = sub.add_parser("doctor", help="健康檢查")
     p.add_argument("--offline", action="store_true", help="不實際打 AI")
+    p = sub.add_parser("workers", help="有名字的工作者（子 AI 的角色）：list｜show <名字>｜approve <名字>（在這台電腦親手核准）｜revoke <名字>")
+    p.add_argument("workers_cmd", nargs="?", choices=["list", "show", "approve", "revoke"], default="list")
+    p.add_argument("name", nargs="?", default="")
     p = sub.add_parser("data", help="資料版本：status（每份資料的版本、要不要升級）｜upgrade [--dry-run]（現在就升）")
     p.add_argument("data_cmd", choices=["status", "upgrade"])
     p.add_argument("--dry-run", action="store_true", help="只列出會做什麼，不改任何檔")
@@ -1516,7 +1525,7 @@ def main(argv=None) -> int:
     from synox import brand
     brand.add_quiet_flags(sub, [c for c in brand.BANNER_COMMANDS if c])
     args = parser.parse_args(argv)
-    handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data,
+    handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data, "workers": cmd_workers,
                 "stop": cmd_stop,
                 "restart": cmd_restart,
                 "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,

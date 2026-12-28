@@ -51,6 +51,7 @@ SUB_HEAD = "（主 AI 交給你的子任務，不是使用者本人說的：）\
 CANNOT_NOW = "這一輪不能再派工了（次數或深度到上限，或這裡不能派）。自己做完，或照實告訴使用者。"
 HELD = "（需要使用者確認，子任務不能做：{command}。回報給主 AI。）"
 ARG_KEYS = ("task", "tools", "steps")
+AGENT_ARG = "agent"                    # 有工作者（docs/adr/0069）才收這個參數；沒有＝跟 ADR 0052 一字不差
 
 # SubOutcome.status
 DONE, CANNOT, SUB_LIMIT, CANCELLED, FAILED, BUDGET = "done", "cannot_do", "sub_limit", "cancelled", "failed", "budget"
@@ -133,12 +134,14 @@ def offerable(loop, tools: Sequence[ToolSpec]) -> List[str]:
 
 
 def narrow(loop, user, chat_id: int, parent_tools: Sequence[ToolSpec],
-           wanted) -> Tuple[List[ToolSpec], bool, List[str]]:
+           wanted, worker=None) -> Tuple[List[ToolSpec], bool, List[str]]:
     """子輪的工具（ADR 0052 §3）：父輪這一輪拿得到的全部（pick_tools 之前那一份）∩ wanted（沒寫＝全部），
     再問一次 decision（縱深）、拿掉會出核准卡的；永遠補上 system__cannot_do。
     回 (工具, 要了派工工具或沒指定＝True, 因為會出卡而沒給的工具名)。要了父輪沒有的：直接丟掉（記一行 log，不報錯給 AI）。
     派工工具本身不在回傳的清單裡（子輪自己用 offer 決定）。沒給、但在父輪 ∩ wanted 裡的會出卡工具，子輪硬叫時
-    回「需要使用者確認」（不是「沒有這個工具」），讓父輪知道要自己做；其他清單外的名字一律「沒有這個工具」。"""
+    回「需要使用者確認」（不是「沒有這個工具」），讓父輪知道要自己做；其他清單外的名字一律「沒有這個工具」。
+    worker（docs/adr/0069，agent/workers.Worker）：**另一個獨立的收窄**——再 ∩ worker.tools（None＝沒寫、不另外限；
+    空集合＝什麼都不給，只剩 system__cannot_do）、再減 worker.disallowed。不先跟 wanted 合併，空的交集不會變成「全部」。"""
     parent = {t.name: t for t in parent_tools or ()}
     if wanted:
         asked = list(dict.fromkeys(str(n) for n in wanted))
@@ -148,6 +151,10 @@ def narrow(loop, user, chat_id: int, parent_tools: Sequence[ToolSpec],
             logging.info("[AGENT] sub-agent: %d requested tool(s) are not available to this turn; left out", dropped)
     else:
         names = set(parent)
+    if worker is not None:
+        if worker.tools is not None:
+            names &= set(worker.tools)
+        names -= set(worker.disallowed)
     registry = loop.app.registry
     out: List[ToolSpec] = []
     held: List[str] = []
@@ -175,13 +182,22 @@ def narrow(loop, user, chat_id: int, parent_tools: Sequence[ToolSpec],
 
 # ── 參數 ─────────────────────────────────────────────────────────────
 
-def check_args(args) -> Optional[str]:
-    """task 必填、長度；tools 是字串清單；steps 是正整數。不合＝回一句給 AI（不執行）；合＝None。"""
+def check_args(args, workers: Sequence[str] = ()) -> Optional[str]:
+    """task 必填、長度；tools 是字串清單；steps 是正整數；agent（只有 workers 不是空的才收）是其中一個名字。
+    不合＝回一句給 AI（不執行）；合＝None。workers 是空的＝跟 ADR 0052 一字不差（agent 也算多出來的參數）。"""
     if not isinstance(args, dict):
+        if workers:
+            return f"{DELEGATE} 的參數要是物件：task（必填）、tools、steps、agent。"
         return f"{DELEGATE} 的參數要是物件：task（必填）、tools、steps。"
-    unknown = [k for k in args if k not in ARG_KEYS]
+    keys = ARG_KEYS + ((AGENT_ARG,) if workers else ())
+    unknown = [k for k in args if k not in keys]
     if unknown:
-        return f"{DELEGATE} 只收 task、tools、steps（多了 {'、'.join(str(k)[:20] for k in unknown[:5])}）。"
+        return f"{DELEGATE} 只收 {'、'.join(keys)}（多了 {'、'.join(str(k)[:20] for k in unknown[:5])}）。"
+    if workers and AGENT_ARG in args:
+        agent = args.get(AGENT_ARG)
+        if not isinstance(agent, str) or agent not in workers:
+            listed = "、".join(list(workers)[:20])
+            return f"{DELEGATE} 的 agent 要是這幾個工作者之一：{listed}（不指定就不要寫 agent）。"
     task = args.get("task")
     if not isinstance(task, str) or not task.strip():
         return f"{DELEGATE} 缺 task：寫清楚要小幫手做什麼、做到哪裡、回報什麼。"
@@ -241,6 +257,7 @@ class SubOutcome:
     turn_id: str
     touched_omit: bool = False        # 子輪碰過「內容不寫」的工具（追蹤：父輪那一行結果也不寫）
     known: frozenset = frozenset()    # 對得到節點或子輪叫得到的工具名：只有這些進「實際做了」（子輪編的名字不進）
+    worker: str = ""                  # 有名字的工作者（docs/adr/0069）；匿名小幫手＝""
 
 
 def result_text(o: SubOutcome) -> str:
@@ -253,6 +270,8 @@ def result_text(o: SubOutcome) -> str:
         did += f"（另有 {len(entries) - len(real)} 次叫了不存在的工具）"
     lines = [f"〔小幫手回報〕狀態：{STATUS_TEXT.get(o.status, STATUS_TEXT[FAILED])}；用了 {int(o.steps)} 步。",
              f"實際做了：{did}"]
+    if o.worker:                                   # SYSTEM 寫的事實（名字是 workers.NAME_RE 過的，不是 AI 編的）
+        lines.insert(1, f"工作者：{o.worker}")
     held = list(dict.fromkeys(o.needs_confirm or ()))
     if held:
         lines.append("需要使用者確認（小幫手沒有做）：" + "、".join(held[:10]))
@@ -334,6 +353,6 @@ class SubCaptureApi(CaptureApi):
         return held
 
 
-__all__ = ["CANNOT_NOW", "DELEGATE", "HELD", "SUB_HEAD", "SUB_RESULT_MAX", "SubCaptureApi", "SubOutcome", "SubRun",
+__all__ = ["AGENT_ARG", "CANNOT_NOW", "DELEGATE", "HELD", "SUB_HEAD", "SUB_RESULT_MAX", "SubCaptureApi", "SubOutcome", "SubRun",
            "check_args", "depth_limit", "enabled", "merge_evidence", "narrow", "offer", "offerable", "per_turn",
            "result_text", "sub_seconds", "sub_steps", "wanted_steps"]

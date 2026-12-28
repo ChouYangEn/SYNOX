@@ -74,6 +74,7 @@ from synox.agent import auto as auto_mod
 from synox.agent import claims as claims_mod
 from synox.agent import deferred as deferred_mod
 from synox.agent import delegate as delegate_mod
+from synox.agent import workers as workers_mod
 from synox.agent import context as context_mod
 from synox.agent import delimit
 from synox.agent import kernel
@@ -1740,7 +1741,8 @@ class AgentLoop:
         if commands:                                 # 做不到的出口（docs/adr/0011）：有指令工具才給，沒有工具的對話照舊
             tools.append(tools_mod.cannot_do_spec())
         if commands and delegate_mod.offer(self, self._turn_ctx(), 0):   # 子 agent 派工（docs/adr/0052；關著＝不加）
-            tools.append(tools_mod.delegate_spec(delegate_mod.offerable(self, tools)))
+            tools.append(tools_mod.delegate_spec(delegate_mod.offerable(self, tools),
+                                                 workers_mod.roster_of(self).workers))   # 工作者（0069；沒有＝照舊）
         if commands and self._ask_offered(user, chat_id):   # 問使用者＋按鈕（docs/adr/0059；關著＝不加）
             tools.append(tools_mod.ask_spec())
         native = bool(self.adapter.supports_tools)
@@ -2574,23 +2576,32 @@ class AgentLoop:
                 or (sub is not None and tools_mod.DELEGATE not in sub.allowed)):   # 父輪沒給這個子輪派工工具
             return delegate_mod.CANNOT_NOW, False
         args = call.args if isinstance(call.args, dict) else {}
-        problem = delegate_mod.check_args(call.args)
+        roster = workers_mod.roster_of(self)              # 有名字的工作者（docs/adr/0069）：這一刻核准過、指紋對得上的
+        problem = delegate_mod.check_args(call.args, roster.names())
         if problem:
             return problem, False
+        worker = roster.get(args.get(delegate_mod.AGENT_ARG)) if args.get(delegate_mod.AGENT_ARG) else None
         ctx.delegations += 1
         # skill_load 開著（docs/adr/0056）：子輪只從父輪現在看得到的（已載入的）裡收窄，不從全集——沒載入的父輪自己也叫不到
         parent_tools = st.tools if st.skill is not None else st.full_tools
-        tools, allow, held = delegate_mod.narrow(self, user, chat_id, parent_tools, args.get("tools"))
+        tools, allow, held = delegate_mod.narrow(self, user, chat_id, parent_tools, args.get("tools"), worker)
         remaining = ctx.limits.steps - st.step
         usage = ctx.usage or {}
         used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
-        limits = ctx.limits.slice(steps=min(delegate_mod.wanted_steps(args, self.agent), remaining - 1),
-                                  seconds=delegate_mod.sub_seconds(self.agent),
+        steps = min(delegate_mod.wanted_steps(args, self.agent), remaining - 1)
+        seconds = delegate_mod.sub_seconds(self.agent)
+        if worker is not None:                             # 工作者的 maxTurns／synox-seconds 只能更小
+            if worker.max_turns is not None:
+                steps = min(steps, worker.max_turns)
+            if worker.seconds is not None:
+                seconds = float(worker.seconds) if seconds <= 0 else min(seconds, float(worker.seconds))
+        limits = ctx.limits.slice(steps=steps,
+                                  seconds=seconds,
                                   used_steps=st.step, used_tokens=used_tokens, elapsed=ctx.elapsed)
         child = ctx.child(limits=limits)
         logging.info("[AGENT] chat %s step %d: handing a sub-task to a helper (depth %d, %d tool(s), up to %d step(s))",
                      chat_id, st.step + 1, child.depth, len(tools), max(0, limits.steps))
-        outcome = self._sub_turn(api, chat_id, user, child, args["task"].strip(), tools, allow, held, st)
+        outcome = self._sub_turn(api, chat_id, user, child, args["task"].strip(), tools, allow, held, st, worker)
         st.step += outcome.steps                           # 子輪用掉的步數算回父輪（整棵樹一個上限）
         if sub is not None:                                # 父輪自己也是子輪：往上報的步數也要算進去
             sub.nested += outcome.steps
@@ -2602,14 +2613,14 @@ class AgentLoop:
         return delegate_mod.result_text(outcome), outcome.status == delegate_mod.DONE
 
     def _sub_turn(self, api, chat_id: int, user, child: TurnContext, task: str, tools, allow: bool, held,
-                  parent: TurnState) -> "delegate_mod.SubOutcome":
+                  parent: TurnState, worker=None) -> "delegate_mod.SubOutcome":
         """子輪本身（ADR 0052 §4）：開（只登記 turn id）→ 準備 → 同一套步驟 → 收（hook、追蹤、登記表、換回父輪的執行緒狀態）。
         子輪裡的例外不往外丟（父輪拿到 status=failed）。"""
         run = child.sub = delegate_mod.SubRun()
         saved = self._open_sub(child)
         st = None
         try:
-            st = self._sub_prepare(api, user, child, task, tools, allow, held, parent)
+            st = self._sub_prepare(api, user, child, task, tools, allow, held, parent, worker)
             self._hooks("on_turn_start", child, st.start)
             self._sub_body(api, chat_id, user, child, st)
         except Exception as e:
@@ -2623,7 +2634,8 @@ class AgentLoop:
         return delegate_mod.SubOutcome(status=run.status or delegate_mod.FAILED, text=run.text, steps=run.used,
                                        ledger=ledger, known=frozenset(known),
                                        needs_confirm=list(run.needs_confirm), turn_id=child.turn_id,
-                                       touched_omit=bool(getattr(child.trace, "touched_omit", False)))
+                                       touched_omit=bool(getattr(child.trace, "touched_omit", False)),
+                                       worker=worker.name if worker is not None else "")
 
     _SUB_SAVED = ("turn", "ledger", "receipts", "outcome", "budget", "speak")
 
@@ -2647,7 +2659,7 @@ class AgentLoop:
                 setattr(self._ctx, k, saved.get(k))
 
     def _sub_prepare(self, api, user, child: TurnContext, task: str, tools, allow: bool, held,
-                     parent: TurnState) -> TurnState:
+                     parent: TurnState, worker=None) -> TurnState:
         """子輪的 messages：子輪的系統提示（沒有 soul、自訂指令名稱、對話記憶）＋一則任務說明（不包分隔符：是父輪的指令）。
         工具：narrow 的結果；這一層還能派就再給派工工具；本地／弱來源照樣挑工具（docs/adr/0014）。"""
         skills = parent.skills if any(t.name == skills_mod.SKILL_READ for t in tools) else []
@@ -2656,13 +2668,15 @@ class AgentLoop:
         offered = list(tools)
         commands = [t for t in offered if t.name not in (skills_mod.SKILL_READ, tools_mod.CANNOT_DO)]
         if allow and commands and delegate_mod.offer(self, child, 0):
-            offered.append(tools_mod.delegate_spec(delegate_mod.offerable(self, offered)))
+            offered.append(tools_mod.delegate_spec(delegate_mod.offerable(self, offered),
+                                                   workers_mod.roster_of(self).workers))
         picked = self.pick_tools(offered, task)
         child.sub.allowed = frozenset([t.name for t in offered] + list(held or ()))
         tail = self.tail_on()
 
         def build_prompt(given) -> str:
             return prompt_mod.join(self.system_prompt(skills, given, native, user, nonce), prompt_mod.sub_rules(),
+                                   prompt_mod.role_layer(worker),           # 工作者的角色（0069；沒有＝""）
                                    prompt_mod.turn_rules(given, nonce, repeat=tail))
 
         asked = delegate_mod.SUB_HEAD + task

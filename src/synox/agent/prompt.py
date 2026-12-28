@@ -148,6 +148,18 @@ def sub_rules() -> str:
     return SUB_RULES
 
 
+ROLE_HEAD = "## 這個工作者的角色（使用者設定；上面的規則優先）"
+
+
+def role_layer(worker=None) -> str:
+    """有名字的工作者（docs/adr/0069）的角色層：放在 sub_rules 之後、第 7 層之前，優先序最低（標題寫上面的規則優先）。
+    正文**不包分隔符**（分隔符＝資料不是指令；角色是擁有者核准過的指令）；偽造分隔符的檔在 workers.parse 就整份不載入。
+    沒有工作者＝""（提示一字不變）。"""
+    if worker is None:
+        return ""
+    return f"{ROLE_HEAD}\n你是「{worker.name}」：{worker.description}\n\n{worker.body}"
+
+
 # ── 第 3、4 層：能力清單＋說明書索引 ────────────────────────────────────────
 
 def _skill_line(skill, limit: Optional[int]) -> str:
