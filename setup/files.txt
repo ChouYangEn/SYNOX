@@ -98,9 +98,11 @@ docs/adr/0066-quota-oracle-hook.md
 docs/adr/0067-local-service-bridge.md
 docs/adr/0068-tool-protocol-and-inbox.md
 docs/adr/0069-named-workers.md
+docs/adr/0070-autostart-supervisor-tray.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
+docs/autostart.md
 docs/claude-code-cli.md
 docs/commands.md
 docs/data-migrations.md
@@ -319,6 +321,7 @@ src/synox/aliases.py
 src/synox/app.py
 src/synox/assets/synox.ico
 src/synox/assets/synoxpack.ico
+src/synox/autostart.py
 src/synox/backup.py
 src/synox/brand.py
 src/synox/config.py
@@ -399,6 +402,7 @@ src/synox/notify/inbox.py
 src/synox/notify/outbox.py
 src/synox/notify/store.py
 src/synox/notify/web_api.py
+src/synox/osident.py
 src/synox/packs/__init__.py
 src/synox/packs/admin.py
 src/synox/packs/adopt.py
@@ -481,6 +485,7 @@ src/synox/sdk/__main__.py
 src/synox/sdk/author.py
 src/synox/sdk/notes.py
 src/synox/sdk/protocol.py
+src/synox/supervise.py
 src/synox/telegram_link.py
 src/synox/telegram_token.py
 src/synox/theme/__init__.py
@@ -496,6 +501,9 @@ src/synox/tour/anchors.py
 src/synox/tour/chat.py
 src/synox/tour/schema.py
 src/synox/tour/tours/basics.json
+src/synox/tray/__init__.py
+src/synox/tray/app.py
+src/synox/tray/logic.py
 src/synox/tutorials.py
 src/synox/update/__init__.py
 src/synox/update/check.py

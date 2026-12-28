@@ -23,6 +23,10 @@
 - **（提案 [ADR 0069](docs/adr/0069-named-workers.md)）有名字的工作者**：開著 `agent.subagents` 時，可以在 `data/agents/<名字>.md` 寫一個帶自己角色說明的小幫手
   （格式跟 Claude Code 的 `.claude/agents/*.md` 一樣），在這台電腦用 `python -m synox workers approve <名字>` 親手核准後，主 AI 派工時就能指定交給它。
   工作者只會比主 AI 能做的更少；檔案被改過就不載入、要再核准；寫法看不懂（例如多行清單）或有 `permissionMode` 這類欄位就整份不載入。說明在 [docs/workers.md](docs/workers.md)。
+- **新：登入 Windows 時自動開 SYNOX、當掉會自己重開**（[ADR 0070](docs/adr/0070-autostart-supervisor-tray.md)）：在 SYNOX 資料夾開命令列，執行 `.venv\Scripts\python.exe -m synox autostart on`，打 `yes` 確認。用的是 Windows 內建的工作排程器，以你的一般權限執行，不需要系統管理員、不存密碼、不裝任何第三方程式；舊的「開機自動啟動」（啟動資料夾的 SYNOX.cmd）會一起收掉。`synox autostart status` 看狀態、`synox autostart off` 關掉。為了安全，下面這些情況不會開：用「以系統管理員身分執行」開的命令列、SYNOX 資料夾放在別的帳號也寫得進去的地方（例如直接放在 `C:\` 底下；請搬到你自己的使用者資料夾）。
+- **新：系統匣小圖示（選裝）**：`.venv\Scripts\python.exe -m synox deps sync --add tray` 裝好之後，登入時會有一個「S」圖示：綠＝在跑、灰＝停了、黃＝正在開或有狀況；選單可以一鍵打開網頁介面（2 分鐘有效的一次性登入連結）、啟動、停止、重新啟動、看記錄。沒裝托盤時，常駐的 SYNOX 會開一個最小化的視窗（跟以前一樣看得到；關掉視窗＝停止）。
+- `synox stop`／Stop.bat 會連監工一起停，不會被自動開回來；Update.bat 換檔前會等監工與托盤都結束，換完再由工作排程器開回來。
+- 登入連結失效時的說明改成兩種效期都講（聊天或捷徑拿的 7 天、托盤的 2 分鐘）。
 
 ## 0.3.0-alpha.7（2026-12-24）
 

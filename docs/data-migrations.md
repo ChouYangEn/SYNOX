@@ -167,6 +167,8 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/agents/*.md`（同上） | Markdown＋frontmatter | 無（使用者寫的、SYNOX 只讀不寫；看不懂的寫法整份不載入、不認的欄位忽略，所以不需要版本） | – | 使用者 → agent/workers.scan | 設定（工作者的角色） | 不需要 |
 | `D/install_files.json`（2026-12-08，[adr/0062](adr/0062-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
 | 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
+| `D/supervise.json`（2026-12-29，[adr/0070](adr/0070-autostart-supervisor-tray.md)） | JSON（只有重開的時間、上次結束的原因代碼與結束碼、放棄了沒有） | `schema_version: 1`（`supervise.STATE`，0→1 有步驟；太新＝不讀不寫） | 物件 | supervise.Supervisor（讀時 `upgrade_file`） | 狀態 | ✅ |
+| `D/supervise.lock`、`D/tray.lock`、`D/supervise.stop`、`D/supervise.restart`、`D/update.inprogress`（同上） | JSON | 無 | 物件 | supervise、tray、`synox stop`、update.ps1 | 鎖／記號 | 不需要（短命） |
 | `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
 沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`、
