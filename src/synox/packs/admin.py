@@ -840,6 +840,10 @@ def warnings_for(m: Manifest, report: Optional[ScanReport] = None) -> List[str]:
 
 # ── 第 3 關＋安裝 ──────────────────────────────────────────────────────
 
+LINKED_NAME = ("{name} 是連接的本機服務（python -m synox links 看得到）：不能用安裝或 packs lock 蓋掉它；"
+               "要重新核准請在這台電腦上跑 python -m synox links reapprove {name}，要換成安裝的工具先 python -m synox unlink {name}")
+
+
 def install_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, via: str = "web",
                    trust: Optional[str] = None, trust_publisher: Optional[str] = None,
                    runtime: Optional[str] = None, accept_warnings=None) -> str:
@@ -866,6 +870,8 @@ def install_staged(token: str, data_dir: str, packs_dir: str, approved_by=None, 
                              + "、".join(pack_lock.diff(reviewed, hashes)[:10]))
     sig = verified_signature(m, report, hashes, folder)
     trust = _trust(official_trust(chosen, sig.status))                 # 官方簽章＋沒選＝core（ADR 0057）
+    if pack_lock.is_linked(pack_lock.entry(data_dir, m.name)):    # 不准蓋掉連接的本機服務的核准（ADR 0039、0067）
+        raise PackAdminError(LINKED_NAME.format(name=m.name))
     target = os.path.join(packs_dir, m.name)
     if os.path.exists(target):                     # 同名＝升級：看過「改了什麼」再用 upgrade.upgrade_staged
         raise PackAdminError(f"已經裝了 {m.name}：這是升級，要先看「改了什麼」再按「確認升級」"
@@ -931,6 +937,10 @@ def approve_installed(folder: str, data_dir: str, approved_by=None, via: str = "
     T2：舊鎖確認過同一個 publisher、可執行的東西沒變多、沒新增 exec＝沿用；否則要 trust_publisher（一字不差），
     不合的話理由放進回傳的清單（沒有寫鎖）。"""
     m, report, hashes, problems = run_gates(folder)
+    if pack_lock.is_linked(pack_lock.entry(data_dir, m.name)):
+        # 連接的本機服務只在 `python -m synox links reapprove` 重新核准（要輸入發行者、綁定重算、寫入權退回關）；
+        # 這裡寫一般的鎖會把它變成普通工具、繞過寫入權
+        return m, report, [LINKED_NAME.format(name=m.name)]
     if trust is None:
         trust = pack_lock.trust_of(data_dir, m.name)
     if trust is None and loader.is_bundled(m):

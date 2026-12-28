@@ -329,6 +329,38 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",
       "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "linked-local-services",
+      "what": "連接的本機服務（ADR 0039＋0067 S1，提案）：找宣告資料夾、路徑規則、收緊表、只在這台電腦、發行者、驗證器、changed（宣告或綁定）、寫入權（policy.decide／AI 工具清單／排程）、DANGER 不排程、提權不載入、寫入排隊、取消連接、packs.lock 2 版遷移、命令列",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_pack_link.py", "tests/test_data_core.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": ["windows"], "since": "2026-12-24",
+      "status": "pass", "last_run": "2026-12-24", "last_result": "全過；建符號連結的那一個案例在沒有權限的 Windows 上跳過（假的子程序，不連網、不開埠）"
+    },
+    {
+      "id": "linked-local-services-web",
+      "what": "網頁「🔗 接本機服務」（ADR 0039 §5＋0067 S1，提案）：GET／POST /api/packs/link*（只有擁有者、只有這台電腦、CSRF、解鎖、安全紀錄、token 綁登入、看報告之後被改＝拒、連好不用重開）、設定頁的 links.js（純邏輯用 node）、UI 預覽",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_pack_link_web.py", "tests/test_ui_preview.py", "tests/test_web.py", "tests/test_tools_page.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-24",
+      "status": "pass", "last_run": "2026-12-24", "last_result": "Windows：全部 5468 passed、19 skipped（四份平行跑）；網頁的測試不開埠、不連網、不執行任何服務"
+    },
+    {
+      "id": "linked-local-services-long-jobs",
+      "what": "連接服務的長工作（ADR 0067「長工作」）：進度事件重置閒置、沒進度在閒置逾時收整棵、硬上限延不了、宣告超過上限被夾住、沒宣告的仍 600 秒、取消檔＋寬限、SYNOX 關掉時收掉、一次一個、沙盒 RuntimeMaxSec＝硬上限、事件行不當結果",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_link_jobs.py", "tests/test_pack_link.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "linked-quiet-log-and-local-caller",
+      "what": "連接服務的 log:false（成功、失敗、逾時、背景、長工作與取消都不在 job_logs 留內容、錯誤不附輸出、裝進來的工具照舊留）＋Origin.local（終端機與本機網頁為真；代理標頭、public_url、對外 Host、非 loopback、Telegram 為假；舊的二元組比較不壞）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_link_quiet.py", "tests/test_scope.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }

@@ -181,7 +181,7 @@ docker compose up -d        # 資料在 volume，不受影響
 |---|---|---|
 | 沒有螢幕的機器（SSH／VPS／NAS） | ✅ | 文字版 `synox init`、`synox run --no-browser`（環境變數 `SYNOX_NO_BROWSER=1` 也行）、`synox open` 印連結。網頁只綁 `127.0.0.1`；從別台用要自己架反向代理＋TLS 並設 `web.public_url`（[security.md](security.md)「網頁介面」），**不要**把 8830 直接開出去 |
 | 伺服器版（一群人用） | ✅ | `config.json` 的 `"mode": "server"`（`init --mode server` 或精靈第一頁）。這是「誰能用」的模式，跟有沒有螢幕無關：訪客／成員／管理員、每人一份資料、成員的 AI 月額度。營運者看得到所有人的資料，見 [security.md](security.md)「伺服器版」 |
-| 哨兵模式（SYNOX Link：一台當主控台派任務，其他電腦當哨兵執行） | ⏳ | 實驗中，**在另一個分支，還沒合進 `dev`**；這一版的 `synox` 沒有 `link` 子指令，`config.json` 寫 `link` 也不會生效 |
+| 哨兵模式（SYNOX Link：一台當主控台派任務，其他電腦當哨兵執行） | ⏳ | 實驗中，**在另一個分支，還沒合進 `dev`**；`config.json` 寫 `link` 不會生效。注意：這一版的 `synox link` 是「連接這台電腦上的本機服務」（[pack-format.md](pack-format.md)「連接的本機服務」，ADR 0039／0067），**不是**哨兵模式 |
 
 ---
 

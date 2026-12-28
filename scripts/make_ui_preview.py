@@ -9,7 +9,7 @@
                               ?tooledit=1 工具頁直接打開「編輯群組」；?lib=1 設定頁「功能與安裝」直接按好「載入工具清單」
                               （假的清單＝tests/fixtures 裡那份真的 v0.2.0 目錄；預覽不連網）；?ctl=error 主控頁讀不到時的樣子、?member=1 用成員身分看
                               （沒有「主控」）；?help=1 設定頁「遇到問題？」直接按好「幫我準備好回報內容」（假的摘要）；
-                              ?menu=1 左下角的使用者選單直接打開（手機寬度是上方列的頭像）；?restart=1「重新啟動 SYNOX？」的確認框；#chat／#tools／#settings／#control／#settings:help 切頁。
+                              ?remote=1「🔗 接本機服務」用手機經中繼看的樣子（只能看）；?menu=1 左下角的使用者選單直接打開（手機寬度是上方列的頭像）；?restart=1「重新啟動 SYNOX？」的確認框；#chat／#tools／#settings／#control／#settings:help 切頁。
                               開場的門（static/splash.js）：預覽預設不出現（window.SYNOX_NO_SPLASH）；?splash=1 出現並等你點
                               （預覽列的「重播開場」；左上角的 S 也可以）；?splashat=600 讓開場停在第 600 毫秒（拍關鍵影格用）。
                               工具頁的群組編輯可以真的操作（存在這一頁的記憶體裡，重新整理就回到預設）。
@@ -298,6 +298,35 @@ REPORT = {
               "field": "summary", "max_url": 6000},
 }
 
+# 設定 → 功能與安裝 →「🔗 接本機服務」（GET /api/packs/link 的形狀，packs/link_web.py）：一個核准有效、一個改過了。
+# 名字、路徑都是佔位；預覽頁的按鈕不送出任何東西。
+LINKS = {
+    "here": True,
+    "unlock": {"readable": True, "enrolled": True, "protects": True, "unlocked": False},
+    "config": True,
+    "items": [
+        {"name": "notes-demo", "source": "D:\\tools\\notes-demo\\skills\\notes-demo", "root": "D:\\tools\\notes-demo",
+         "status": "ok", "status_text": "✅ 核准有效", "detail": "", "writer": False, "writer_text": "關（只能讀）",
+         "binding": {}, "linked_at": "2026-12-20T09:00:00+08:00", "in_dirs": True},
+        {"name": "ledger-demo", "source": "D:\\tools\\ledger-demo\\skills\\ledger-demo", "root": "D:\\tools\\ledger-demo",
+         "status": "changed", "status_text": "⚠️ 改過了，要重新核准", "detail": "~ pack.json、~ SKILL.md", "writer": False,
+         "writer_text": "關（只能讀）", "binding": {}, "linked_at": "2026-12-18T21:30:00+08:00", "in_dirs": True,
+         "publisher": "example-dev",
+         "changed": {"name": "ledger-demo", "files": ["~ pack.json", "~ SKILL.md"], "only_docs": False,
+                     "manifest": [{"kind": "command", "text": "多了一個 DANGER 指令 revert（撤銷一批）", "alert": True},
+                                  {"kind": "summary", "text": "簡介改了", "alert": False}],
+                     "binding": [], "alert": True, "scan": {"ok": True, "problems": []}}},
+    ],
+}
+LINK_STAGE = {"found": [{
+    "token": "previewlinktoken0001", "name": "notes-demo", "title": "筆記（示範）", "version": "0.1.0",
+    "publisher": "example-dev", "ok": True, "problems": [], "warnings": [], "danger": [],
+    "report": ["🔗 連接本機服務（不複製檔案）", "   宣告資料夾：D:\\tools\\notes-demo\\skills\\notes-demo",
+               "   SYNOX 只鎖這個資料夾裡的 3 個檔。服務本體不在鎖裡：它被改了，SYNOX 不會發現。",
+               "   · list：READ", "   · add：WRITE",
+               "   寫入權：連接之後是「關」（只能讀）；WRITE／DANGER 要等你在這台電腦上打開才能用。",
+               "✅ 安全檢查過了"]}]}
+
 MOCK = r"""
 (function () {
   "use strict";
@@ -504,6 +533,10 @@ MOCK = r"""
       return reply({ full: D.me.owner, summary: D.me.owner ? D.report.summary : D.report.member, issue: D.report.issue });
     }
     // 「功能與安裝」的待核准清單（一筆假的暫存；時間寫成「10 分鐘前」，預覽檔才不會每跑一次就變）
+    if (p === "/api/packs/link") { return reply(q.get("remote") === "1" ? { here: false, why_not: "要在這台電腦上操作",
+      items: D.links.items.map(function (i) { return { name: i.name, status: i.status, status_text: i.status_text,
+        writer: i.writer, writer_text: i.writer_text, linked_at: i.linked_at }; }) } : D.links); }
+    if (p === "/api/packs/link/stage") { return reply(D.link_stage); }   // 🔗 接本機服務：預覽不讀任何資料夾
     if (p === "/api/packs/staged") {
       return reply({ max_age_days: 7, staged: D.stagedGone ? [] : [{ token: "previewtoken01", name: "weather", version: "0.3.0",
         title: "天氣", tier: "T1", staged_at: Math.floor(Date.now() / 1000) - 600, expires_in: 7 * 86400 - 600 }] });
@@ -755,7 +788,8 @@ def app_preview() -> str:
     data = {"me": ME, "chats": CHATS, "events": EVENTS, "tools": TOOLS, "secrets": SECRETS,
             "settings": SETTINGS, "channels": CHANNELS, "accounts": ACCOUNTS,
             "library": _library(), "runtime": RUNTIME, "report": REPORT, "logs": TASK_LOGS, "soul": SOUL, "soul_notes": SOUL_NOTES,
-            "help": HELP, "aliases": ALIASES, "appearance": _appearance(), "wardrobe": _wardrobe()}
+            "help": HELP, "aliases": ALIASES, "appearance": _appearance(), "wardrobe": _wardrobe(),
+            "links": LINKS, "link_stage": LINK_STAGE}
     mock = MOCK.replace("__DATA__", json.dumps(data, ensure_ascii=False))
     note = ("<!-- 自動產生：scripts/make_ui_preview.py（不要手改；改 src/synox/web/static/app.html、tools.css、"
             "tools.js、splash.css、splash.js 再重跑） -->\n")

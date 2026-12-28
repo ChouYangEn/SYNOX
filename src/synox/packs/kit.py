@@ -200,9 +200,27 @@ checks = _Checks()
 
 # ── 誰叫的（ADR 0025 §2）：工具看得到、改不了；「自己再檢查一次」用，不是邊界 ──────────
 
-class Caller(NamedTuple):
+class _CallerTuple(NamedTuple):
     kind: str          # telegram／discord／web／console／remote／ai／schedule／system／unknown
     human: bool        # 人在 Telegram／Discord／SYNOX 網頁／終端機
+
+
+class Caller(_CallerTuple):
+    """(kind, human) 這個二元組照舊（`== ("web", True)`、`kind, human = kit.caller()` 都照舊能用）；
+    `.local` 是另外掛的屬性：這台電腦送來的——終端機，或過了 guard.web_api.is_local 的網頁（ADR 0067「本機的請求」）；
+    經對外網址／反向代理／中繼／手機入口的網頁、AI 代叫、聊天、排程、背景工作一律 False。"""
+
+    def __new__(cls, kind: str, human: bool, local: bool = False):
+        self = super().__new__(cls, kind, human)
+        self._local = bool(local)
+        return self
+
+    @property
+    def local(self) -> bool:
+        return bool(getattr(self, "_local", False))
+
+    def __repr__(self) -> str:
+        return f"Caller(kind={self.kind!r}, human={self.human!r}, local={self.local!r})"
 
 
 NOT_HUMAN = "🔐 這個動作要你本人在 Telegram 或 SYNOX 網頁做。"
@@ -219,7 +237,7 @@ class Refused(Exception):
 def caller() -> Caller:
     from synox.guard import origin
     o = origin.current()
-    return Caller(o.kind, o.human)
+    return Caller(o.kind, o.human, bool(o.local))
 
 
 def require_human() -> None:

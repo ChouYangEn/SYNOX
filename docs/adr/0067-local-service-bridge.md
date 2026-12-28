@@ -9,6 +9,8 @@
 - 相關：[0025](0025-guard-core-and-stepup.md)（來源、`callers`、`stepup`、這台電腦的請求）、[0028](0028-pack-signatures-official-badge.md) §4（沒核准的不載入）、
   [0024](0024-tool-apps-services.md) §3.1（本機的埠誰都可以去聽）、[0026](0026-remote-tool-apps.md)（手機入口；不變）、[0044](0044-data-versions-and-migrations.md)（鎖多欄位＝資料格式改動）、
   [security.md](../security.md)「五關」「運行空間」。待合併分支上的 0060（摘要卡）、0061（工具宣告的排程）是「等人處理的事」那一段的依據。
+- 長工作（2026-12-29 補）：`src/synox/packs/link_jobs.py`、`packs/cli_events.py`、`sandbox.grants_for`；測試 `tests/test_link_jobs.py`。
+- 不留紀錄的指令、本機的請求（2026-12-29 補）：`src/synox/packs/quiet_jobs.py`、`guard/origin.py`（`local`）；測試 `tests/test_link_quiet.py`。
 - 程式（預計）：`src/synox/packs/link.py`（0039 的）、`packs/lock.py`（`link.binding`、`link.writer`）、`packs/manifest.py`（連接的收緊、`kind: "http"`）、
   `packs/http_local.py`（新：loopback 客戶端）、`policy.py`（寫入權的條件）、`doctor.py`、`web/server.py`＋設定頁。
 - 標籤：**已查證**／**推測**／**待實測**。
@@ -69,6 +71,59 @@
 - 兩個入口的互鎖在「各自開關」的做法下不是技術保證（設計稿 4.8）。
 - 本機 HTTP：同帳號下的另一個程式先占了埠，Bearer 權杖會交給它（設計稿 4.3）；所以 HTTP 排後面、傾向請求簽章。
 - 不做：替使用者啟動或安裝服務、嵌入或代理服務自己的網頁、WebSocket／串流、回應格式的逐欄檢查。
+
+## 長工作（2026-12-29 補；仍是提案的一部分）
+
+**背景**：決定 6 的「宣告的逾時有上限」定成 600 秒。影片筆記、大檔下載要跑幾十分鐘，會被切斷；但把上限直接拉長，
+卡住的程式就要等很久才會被發現。維護者 2026-12-29 選「有進度就繼續等＋閒置上限＋硬上限」，先做這一版。
+更完整的跨程序協定（要活過重開的工作單、程式主動通知、SDK）另立 ADR（0068 保留給它）；事件格式以 [pack-format.md](../pack-format.md)「長工作」為準。
+
+| # | 決定 |
+|---|---|
+| L1 | 寫入類（`WRITE`／`DANGER`）指令宣告 `"events": true`＝長工作；選填 `idle_timeout`（≤ 600 秒）、`max_runtime`（≤ 14400 秒＝4 小時），寫更大的夾到上限，沒寫的用上限。**沒宣告的指令完全照舊**（≤ 600 秒、不解析任何事件行） |
+| L2 | 長工作在 stdout 印進度事件（NDJSON；有 `"synox"` 鍵的行是事件行；欄位照 MCP `notifications/progress`：`progress` 遞增、`total`、`message`；`{"synox":"heartbeat"}`；MCP 的 JSON-RPC 通知也收；不認得的種類與欄位忽略）。**有新進度才**把閒置計時歸零；**結果＝最後一個不是事件行的 JSON 行** |
+| L3 | 計時用 vendor `JobRunner` 已有的機制，不改 vendor：硬上限＝`timeout`（沒有延長的方法）；閒置＝`deadline`，有進度就 `extend()`（它是在現有期限上累加，所以算差額推到「現在＋閒置上限」）。到時間＝整棵程序樹收掉。讀輸出與延期限是一個 runtime 任務（`link.jobs`，每 5 秒），不是每個工作一條執行緒 |
+| L4 | **SYNOX 的硬上限誰都延不了**：程式的任何輸出、心跳都只動閒置計時。這比 systemd 嚴（systemd 的 `EXTEND_TIMEOUT_USEC` 可以把期限延過 `RuntimeMaxSec`）。沙盒的 `RuntimeMaxSec` 等於硬上限（不是閒置秒數）；所有工具的逾時都夾在 14400 秒以內 |
+| L5 | 一律背景跑：先回「開始了＋工作編號」，`/<群組>_jobs` 看進度、`/<群組>_cancel_job` 取消（`WRITE`、要寫入權；兩個都不給 AI），做完把結果送回原本的對話 |
+| L6 | 同一個服務一次一個長工作，跑的時候占著那個服務的寫入（決定 6）；其他寫入直接回「正在做長工作」，不排隊 |
+| L7 | 取消：每個長工作開始時用環境變數 `SYNOX_CANCEL_FILE` 給程式一個路徑；要停時 SYNOX 建立那個檔。宣告了 `"cancel": "file"` 的再等 `grace` 秒（預設 10、最多 60）讓它收尾，還在跑就整棵收；沒宣告＝馬上收。閒置、硬上限、SYNOX 關掉都不等。stdin 照舊 DEVNULL（JobRunner 寫完 stdin 就關，不當取消的管道） |
+| L8 | **不活過 SYNOX 重開**：每個長工作登記在子程序帳本（[0064](0064-child-process-lifecycle.md)），SYNOX 關掉時整棵樹收；Windows 的 Job Object（KILL_ON_JOB_CLOSE）是第二層。工作紀錄只在記憶體，重開不接回、不自動重跑 |
+
+**為什麼**
+
+- 兩個數字比一個好：閒置上限抓「卡住」，硬上限抓「一直印心跳拖時間」。硬上限放在程式碰不到的地方（`timeout`），
+  程式印什麼都改不了（MCP 規格：收到進度可以重設逾時，但應該永遠有最大逾時）。
+- 只給寫入類：長工作會跑很久、占資源，寫入權（預設關、只在這台電腦開）就是它的開關；也讓「一次一個」直接沿用決定 6。
+- 只有宣告了 `events` 的才解析：舊程式剛好印出像事件的行也不會改變行為；「沒宣告的程式有印東西就算活著」是放寬，等維護者決定。
+- 取消用檔案不用 stdin：stdin 常開會讓 `.bat` 的 `pause`、`input()` 卡住，而且 vendor 的 JobRunner 不支援；檔案任何語言都看得到。
+- 不活過重開：讓子程序活過 SYNOX 要用 `survive_bot`＋`adopt()`，接回之後只能 `taskkill /F` 硬砍，又違反 0064「SYNOX 結束，子程序一起收」。
+  真的要跨過重開的工作，交給服務自己的背景程序，SYNOX 只叫秒回的「開始／查狀態／取消」指令（另立 ADR）。
+- 協定解析獨立成一小塊（`packs/cli_events.py`）：格式要調整時只動這一塊與它的測試；計時與收程序在 `packs/link_jobs.py`。
+
+**代價**：沒看取消檔的程式、閒置與硬上限到了，都是硬收（寫到一半的輸出檔可能壞掉）；SYNOX 重開時跑到一半的長工作就沒了，要重新叫。
+閒置的精度大約 ±15 秒（runtime 任務每 5 秒讀一次、JobRunner 每 10 秒看一次期限）。進度訊息是服務印的文字，只給人看、不進 AI、截長、拿掉控制字元。
+
+## 不留紀錄的指令、本機的請求（2026-12-29 補；仍是提案的一部分）
+
+兩件都只**收緊**，沒有放寬任何一條。程式：`src/synox/packs/quiet_jobs.py`、`guard/origin.py`、`web/server.py`、`packs/kit.py`、`sdk/author.py`；
+測試 `tests/test_link_quiet.py`。
+
+| # | 決定 |
+|---|---|
+| P1 | 連接的服務的指令可以宣告 `"log": false`＝**輸出不留在工作紀錄**。沒寫或 `true`＝照舊（輸出整份進 `data/job_logs`，30 天後刪） |
+| P2 | 標了的指令：輸出寫到 `data/job_quiet/<亂數>.out`（不在 `job_logs`、備份不收），SYNOX 讀完結果就刪；`job_logs` 只留一個小檔：哪個指令、何時開始與結束、狀態、結束碼、輸出幾個位元組。給人看的回覆、給 AI 的結果照常（那是當次對話用的） |
+| P3 | 錯誤訊息不帶輸出：「沒有回 JSON」不附輸出的最後一段。工具自己的失敗信封（`reason`／`message`）照舊——那是工具自己寫給人看的一句話 |
+| P4 | 成功、失敗、逾時、背景、長工作（含取消、閒置與硬上限）都一樣：結束就刪；刪不掉的（孫程序還開著檔）下次載入那個服務時清（正在跑的不碰） |
+| P5 | **只對連接的本機服務生效**：裝進來的工具寫了也照舊留紀錄（第三方工具不能把自己的輸出從擁有者查問題的紀錄裡藏起來）。形狀（要是布林）在第 1 關查 |
+| P6 | 來源多一個「**本機的請求**」旗標（`Origin.local`）：終端機一定是；網頁只有過了 `guard.web_api.is_local`（對方是 loopback、Host 對、沒有代理標頭、沒設對外網址、不在容器）才是；聊天、手機入口、AI 代叫、排程、背景工作一律不是（誰傳 true 都改回 false）。**不用「來源是 127.0.0.1」判斷**：經中繼或反向代理進來的到本機時來源也是 127.0.0.1 |
+| P7 | 工具看得到、改不了：python 工具 `kit.caller().local`；子程序工具 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`）。`caller()` 照舊是 `(kind, human)` 二元組（舊工具的比較、拆包不壞），`local` 是另外的屬性；舊版 SYNOX 沒給＝false |
+
+**為什麼**：會把私人內容整篇印出來的指令（例如讀一篇日記全文）要等 P1–P4 才能接（工作紀錄留 30 天，那種全文不該在那裡）；影片筆記這類工具要能「只收這台電腦的請求」，
+但伺服器版設了 `public_url` 時，從外面經反向代理進來的網頁請求種類也是 `web`，工具分不出來（P6–P7）。
+
+**代價與不做**：指令的參數（argv）照舊出現在 SYNOX 主程式 log 的「started」那一行（vendor `JobRunner` 印的，不改 vendor）——
+不想留下來的內容走 `stdin`（`commands[].stdin`）。對話紀錄（網頁的對話、聊天通道）照舊有回覆的內容。`local` 是「自己再檢查一次」，
+不是邊界：真正的邊界仍是 `callers`、寫入權與核准。工具站（`web.app`）與 MCP 工具這一版沒有 `local`（一律 false）。
 
 ## 資料格式（[0044](0044-data-versions-and-migrations.md)）
 

@@ -283,6 +283,26 @@ c = caller()                     # Caller(kind="telegram", human=True)；kind：
 require_human()                  # 不是人（AI、排程、手機入口、背景工作、不明）→ ToolError("not_human", "這個動作要你本人在 Telegram 或 SYNOX 網頁做")
 ```
 
+**`caller().local`：是不是這台電腦送來的**（[ADR 0067](adr/0067-local-service-bridge.md)「本機的請求」）。
+
+```python
+c = caller()
+if not c.local:                  # 只收這台電腦的請求（例如會打開本機檔案、跑很久的工具）
+    raise ToolError("not_here", "這個動作只能在跑 SYNOX 的那台電腦上做（終端機或這台電腦的瀏覽器）")
+```
+
+| 誰叫的 | `kind` | `local` |
+|---|---|---|
+| 這台電腦的終端機 | `console` | `True` |
+| 這台電腦的瀏覽器（SYNOX 網頁） | `web` | `True` |
+| 經對外網址（`public_url`／反向代理）、中繼、隧道打開的網頁 | `web` | `False` |
+| 手機入口、Telegram／Discord、AI 代叫、排程、背景工作、不明 | 各自的種類 | `False` |
+
+SYNOX 放環境變數 `SYNOX_CALLER_LOCAL`（`1`／`0`）；判斷沿用網頁驗證器那一套（對方是 loopback、Host 對、沒有代理標頭、沒設對外網址、不在容器），
+**不是**「來源是 127.0.0.1」（經中繼進來的到本機時來源也是 127.0.0.1）。舊版 SYNOX 沒給＝`False`（不確定就當作不是）。
+`caller()` 照舊是 `(kind, human)` 二元組（`== ("web", True)`、`kind, human = caller()` 照舊能用），`local` 是另外的屬性。
+python 工具用 `kit.caller().local`。
+
 SYNOX 每次呼叫都放環境變數 `SYNOX_CALLER`（只有種類）；舊版 SYNOX 沒給＝`unknown`。這是「自己再檢查一次」用的，
 真正的邊界是 `pack.json` 的 `callers`（SYNOX 在執行時擋，AI 的工具清單也看不到；docs/pack-format.md「範圍」）。
 kind=python 的工具用 `synox.packs.kit` 的同名函式：`kit.caller()`、`kit.require_human()`（丟 `kit.Refused`，`kit.command` 會接住、回使用者那句話，不算工具壞掉）。

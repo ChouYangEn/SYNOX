@@ -222,6 +222,10 @@ SYNOX 出廠不帶任何工具；官方的工具都在 **SYNOX 工具庫（SYNOX
 pack 放在別的地方（例如另一個 repo 裡、要用那個 repo 自己的 Python）：
 `"packs": {"dirs": ["<你的資料夾>/synox-pack"]}`——每一項可以是一個 pack 的資料夾，或裝了很多 pack 的資料夾。
 
+**接這台電腦上已經有的程式**（不打包、不複製；開發中，[ADR 0067](docs/adr/0067-local-service-bridge.md) 提案）：在那個程式的資料夾放
+`skills/<名字>/pack.json`＋`SKILL.md`，然後在這台電腦上的網頁「設定 → 功能與安裝 → 🔗 接本機服務」貼上路徑按「檢查」，
+或 `python -m synox link <資料夾>`。連接之後只能讀，要讓它改資料再打開寫入權。說明：[docs/install-packs.md](docs/install-packs.md)「連接的本機服務」。
+
 ## 還沒有（v0 不做的）
 
 - 多支 bot 分流、服務別人的角色商店、Remote Control／派工、AI 的情境（persona）與長期記憶。
