@@ -95,6 +95,8 @@ docs/adr/0063-llm-context-efficiency.md
 docs/adr/0064-child-process-lifecycle.md
 docs/adr/0065-deferred-recovery-and-catch-up.md
 docs/adr/0066-quota-oracle-hook.md
+docs/adr/0067-local-service-bridge.md
+docs/adr/0072-mcp-client-dual-era.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -102,6 +104,7 @@ docs/claude-code-cli.md
 docs/commands.md
 docs/data-migrations.md
 docs/debug-notes.md
+docs/design/20261218-local-service-bridge.md
 docs/discord-concepts.md
 docs/discord.md
 docs/docker.md
@@ -407,6 +410,7 @@ src/synox/packs/manifest.py
 src/synox/packs/mcp.py
 src/synox/packs/mcp_http.py
 src/synox/packs/mcp_schema.py
+src/synox/packs/mcp_version.py
 src/synox/packs/oauth.py
 src/synox/packs/packwarn.py
 src/synox/packs/pkgload.py

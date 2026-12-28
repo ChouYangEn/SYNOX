@@ -97,5 +97,6 @@
 | [0065](0065-deferred-recovery-and-catch-up.md) | （原本叫 0059，與 dev 撞號改號）AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；免費的用量查詢（§2 已被 0066 取代）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
 | [0066](0066-quota-oracle-hook.md) | （原本叫 0060，與 dev 撞號改號）工具提供的額度查詢（quota oracle）接點：pack.json `quota.sources`＋`pack.quota_oracle(fn)`（SDK 0.2.7、只收 kind=python）、只問載入成功且有鎖的工具、系統來源＋45 秒逾時、不疊執行緒、回的只當資料；說用完了＝晚點再試，說還有＝仍要真的探測，最多 6 小時一定真的探測；取代 0065 §2 | 已實作（分支 `claude/quota-oracle-hook`；真機待驗） |
 | [0067](0067-local-service-bridge.md) | （原本叫 0063，與 dev 撞號改號）本機服務接頭（0039 的增補）：連接的服務預設唯讀（每個服務一個寫入開關，預設關）、核准蓋到綁定（解析後的直譯器與程式路徑進指紋）、SYNOX 提權時不載入、本機 HTTP 的 `kind: "http"`（固定 loopback、端點白名單、一定要權杖）；設計稿 [design/20261218-local-service-bridge.md](../design/20261218-local-service-bridge.md) | 提案（還沒有程式；待決題在設計稿第 9 節） |
+| [0072](0072-mcp-client-dual-era.md) | MCP 用戶端新舊兩代都能連：先 `server/discover` 探 2026-07-28，認得的新版錯誤照它列的版本挑、其他錯誤或不回＝退回 `initialize`（2025-11-25 以前）；新版每個請求 `_meta` 帶版本、`clientCapabilities` 空的、HTTP 鏡射標頭（`x-mcp-header`）、`input_required` 不支援；判定只記在記憶體；權限與核准不變（0068–0071 由其他分支保留） | 已實作（分支 `feat/mcp-compat`；真的新版伺服器待實測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。
