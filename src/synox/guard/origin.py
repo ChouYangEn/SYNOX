@@ -16,7 +16,8 @@ import contextvars
 from dataclasses import dataclass
 from typing import Callable, Iterator, Optional
 
-KINDS = ("telegram", "discord", "web", "console", "remote", "ai", "schedule", "system", "unknown")
+KINDS = ("telegram", "discord", "web", "console", "remote", "ai", "schedule", "system", "hub", "unknown")
+# hub＝外部入口（ADR 0071：命令列與其他 AI 經收發資料夾送來的請求）。不是人：分不出是本人還是外部 AI 在打字。
 HUMAN = ("telegram", "discord", "web", "console")
 
 # inbound.channel → 來源。"test" 是 SDK BotHarness 的假通道（模擬 Telegram 私訊；正式環境不會出現）。

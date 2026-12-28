@@ -636,6 +636,8 @@ def consider(loop, ctx, st, error) -> Optional[Job]:
         return None
     if getattr(ctx, "rerun", ""):
         return None
+    if getattr(ctx.api, "hub_task", None):          # 外部入口的輪不排（ADR 0071）：晚點重跑時來源不是 hub，寫入就不出卡了
+        return None
     ok, wait = aicall.retryable(error)
     if not ok:
         return None

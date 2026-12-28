@@ -73,6 +73,12 @@ def make_bot(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hub_dir(monkeypatch, tmp_path_factory):
+    """外部入口（ADR 0071）的收發資料夾一律在暫存資料夾（不碰這台的 %LOCALAPPDATA%）。"""
+    monkeypatch.setenv("SYNOX_HUB_DIR", str(tmp_path_factory.mktemp("hubspool")))
+
+
+@pytest.fixture(autouse=True)
 def _test_pack_dirs(monkeypatch):
     from synox.packs import loader
     monkeypatch.setattr(loader, "PACK_DIRS", DEFAULT_PACK_DIRS)
