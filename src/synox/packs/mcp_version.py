@@ -4,7 +4,7 @@ MCP 協定的兩代（ADR 0072）：新版（2026-07-28 起，每個請求在 `_
 
 這支檔案只放「跟版本有關、兩邊都會用到」的小工具：版本清單、`_meta` 的鍵、錯誤碼、怎麼從對方的清單挑版本、
 新版 Streamable HTTP 要鏡射到標頭的值怎麼編碼。**只用標準函式庫、不 import synox 的其他模組**，
-所以 SYNOX 當 MCP 伺服器的那一側（`synox_sdk --mcp`）要共用也可以直接拿。
+所以 SYNOX 當 MCP 伺服器的那一側也直接拿（`hub/mcp_server.py` 的版本清單、`_meta` 鍵、錯誤碼都從這裡來；`synox_sdk --mcp` 要共用也可以）。
 
 規格（一手來源）：
 - https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning

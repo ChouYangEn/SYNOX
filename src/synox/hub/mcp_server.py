@@ -26,13 +26,15 @@ import sys
 from typing import Any, Callable, Dict, IO, Optional
 
 from synox.hub import protocol as P
+from synox.packs import mcp_version as V
 
-NEW_VERSIONS = ("2026-07-28",)
-LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-META_VERSION = "io.modelcontextprotocol/protocolVersion"
-META_CLIENT = "io.modelcontextprotocol/clientInfo"
-META_SERVER = "io.modelcontextprotocol/serverInfo"
-UNSUPPORTED = -32022
+# 版本清單、_meta 鍵、錯誤碼跟 MCP 用戶端共用一份（packs/mcp_version.py，ADR 0072）；這裡的名字照舊給測試與呼叫端用
+NEW_VERSIONS = V.MODERN_VERSIONS
+LEGACY_VERSIONS = V.LEGACY_VERSIONS
+META_VERSION = V.META_VERSION
+META_CLIENT = V.META_CLIENT_INFO
+META_SERVER = V.META_SERVER_INFO
+UNSUPPORTED = V.UNSUPPORTED_VERSION
 METHOD_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, PARSE_ERROR = -32601, -32602, -32600, -32700
 TTL_MS = 3600 * 1000
 MAX_LINE = 4 * 1024 * 1024
