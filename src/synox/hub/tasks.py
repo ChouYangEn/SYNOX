@@ -139,9 +139,14 @@ class TaskStore:
             logging.exception("[HUB] could not save tasks.json.enc (kept in memory)")
 
     def _prune(self) -> None:
-        cutoff = self._clock() - KEEP_DAYS * 86400
-        rows = sorted(self._tasks.values(), key=lambda r: r.get("updated") or r.get("created") or 0, reverse=True)
-        keep = [r for r in rows if (r.get("updated") or 0) >= cutoff or r.get("status") not in P.FINAL][:KEEP]
+        now = self._clock()
+        cutoff = now - KEEP_DAYS * 86400
+
+        def when(r) -> float:                       # 沒有時間（舊檔）＝當作現在（不知道多舊，先留著）
+            value = r.get("updated") or r.get("created")
+            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else now
+        rows = sorted(self._tasks.values(), key=when, reverse=True)
+        keep = [r for r in rows if when(r) >= cutoff or r.get("status") not in P.FINAL][:KEEP]
         self._tasks = {r["id"]: r for r in keep}
 
     # ── 操作 ──
