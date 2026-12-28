@@ -26,10 +26,10 @@ SYNOX 只能在對話框裡用。要讓人不開網頁、用一個指令把事�
 | 3 | 誰在叫 | 分不出是本人還是外部 AI，所以不分：新的來源 **`hub`**（`guard.origin.KINDS` 多一種，不是人）；身分固定是擁有者；`--client`／MCP 的 clientInfo 只是自稱、進紀錄 |
 | 4 | 權限 | B 的每一次呼叫＝`ai_decision`（`policy.decide(via=AI)`，來源 `ai`、`on_behalf=hub`）＋隔離清單＋第 4 關，跟 AI 的工具呼叫同一套；A 就是一般的 AI 一輪（來源 `hub`）。**不另寫權限判斷** |
 | 5 | 核准 | DANGER／`elevated`／驗證碼欄位／`confirm`＝只出核准卡，送到擁有者這台電腦的網頁；外部入口**沒有任何方法按卡**。卡記得是哪件任務，按了之後結果記回任務（B 不叫醒 AI） |
-| 6 | 寫入 | 來源鏈上有 `hub` 的 **WRITE** 一律出核准卡（`validate.wants_confirm` 的一條），除非擁有者在網頁打開「外部呼叫可以直接寫入」（預設關）。A 的那一輪裡 AI 的寫入也一樣，所以繞不過去 |
+| 6 | 寫入 | 來源鏈上有 `hub` 的 **WRITE** 一律出核准卡（`validate.wants_confirm` 的一條），除非擁有者在網頁打開「外部呼叫可以直接寫入」（預設關）。**外部交辦的那一段對話裡的每一輪**（外部入口發起的、核准後的叫醒輪、「先問我」卡的重送、擁有者自己在那一段打的字）寫入也一樣；那一段是不是外部交辦的，任務紀錄清掉了也記得（最多 500 段＋標題「📨」）。外部交辦的輪不進延後重跑、不給〔⏰ 恢復後自動重跑〕。所以繞不過去 |
 | 7 | 驗證碼 | 外部入口不經 dispatcher：`intercept_code`、解鎖都碰不到外部送來的字；來源 `hub` 不是人（`stepup.verify` 回 `not_human`） |
-| 8 | 私人工具 | `agent.remote: false` 的工具外部入口看不到、叫不到 |
-| 9 | 開關 | 預設關；**只有擁有者在這台電腦的網頁**（`guard.web_api.is_local`、要時先解鎖）能開，選有效天數（預設 30、到了自動關）與寫入開關；終端機只能關（`synox hub off`）；關掉＝刪 `state.json` 與還沒處理的請求 |
+| 8 | 私人工具 | `agent.remote: false` 的工具外部入口看不到、叫不到；**外部交辦的那一段對話裡也一樣**（就算 SYNOX 用的是本機模型：答案會回到外部的 AI） |
+| 9 | 開關 | 預設關；**只有擁有者在這台電腦的網頁**（`guard.web_api.is_local`、要時先解鎖）能開，選有效天數（預設 30、最長 90、到了自動關）與寫入開關。設定存在**保管箱**（`data/hub/settings.json.enc`）：能改這台電腦上的檔的外部 AI 也不能寫一個 JSON 就打開；沒有保管箱＝打不開。終端機只能關（`synox hub off` 寫一個明文的「關掉」記號 `data/hub/off`，只能讓入口變關）；關掉＝刪 `state.json` 與還沒處理的請求、排隊中的任務取消 |
 | 10 | 提權 | SYNOX 以系統管理員身分在跑＝外部入口整個不讀（同 0067 決定 5） |
 | 11 | A 的任務 | 一件任務＝擁有者網頁的一段新對話；狀態用 MCP Tasks 的名字（`working`／`input_required`／`completed`／`failed`／`cancelled`），由 `TurnHook.on_turn_end` 看那一段每一輪的出口；同時跑 1 件、其他排隊；紀錄存保管箱 `data/hub/tasks.json.enc`（`HUB_TASKS` v1） |
 | 12 | MCP | `synox mcp` 是 stdio 伺服器（客戶端開子程序）：新舊兩代都收（2026-07-28 的 `server/discover`＋每個請求 `_meta` 帶版本；舊版 `initialize`）；只露 5 個固定工具（`synox_tools`、`synox_call`、`synox_do`、`synox_task`、`synox_cancel`），結果的 `structuredContent` 跟命令列 `--json` 同一個信封；不依賴客戶端支援 Tasks 擴充 |
@@ -69,12 +69,13 @@ SYNOX 只能在對話框裡用。要讓人不開網頁、用一個指令把事�
 - 擁有者自己在終端機打的寫入也要按卡（開了「直接寫入」才不用）。
 - 外部 AI 看到的是 SYNOX 的工具結果：私人工具擋掉了，其他工具的資料會進那個外部 AI（多半是雲端）。開入口的那一頁照實寫。
 - SYNOX 沒在跑時寫的請求 120 秒後丟掉；命令列先看 `state.json` 說清楚。
+- 外部交辦的那一輪照擁有者的私訊組提示：soul.md（擁有者的偏好）在系統提示裡，AI 的回答可能帶到一點，回答會交給外部的 AI（**推測**：影響小；要完全不帶得改提示的分層，另議）。
 - 不做：WebSocket／HTTP、MCP Tasks 擴充、進度串流、外部 AI 按卡、遠端（手機）開關入口、伺服器版成員用外部入口。
 
 ## 資料格式（[0044](0044-data-versions-and-migrations.md)）
 
-新檔，沒有舊格式：`data/hub/settings.json`（`HUB_SETTINGS` v1：`enabled`、`write`、`expires_at`、`changed_at`、`changed_by`、`via`）、
-`data/hub/tasks.json.enc`（`HUB_TASKS` v1：最近的任務）。兩條鏈都有 0→1 的步驟（沒有版本號的檔照 v1 整理），寫檔一律目前的版本。
+新檔，沒有舊格式：`data/hub/settings.json.enc`（保管箱；`HUB_SETTINGS` v1：`enabled`、`write`、`expires_at`、`changed_at`、`changed_by`、`via`）、
+`data/hub/tasks.json.enc`（`HUB_TASKS` v1：`tasks`＝最近的任務、`chats`＝外部交辦過的對話代號）、`data/hub/off`（明文記號，沒有內容格式）。兩條鏈都有 0→1 的步驟（沒有版本號的檔照 v1 整理），寫檔一律目前的版本。
 收發資料夾裡的請求與回覆是**線上格式**（`synox_hub: 1`），不是持久化資料：版本不對的請求回 `bad_request`，不遷移。
 
 ## 沒有驗證的事

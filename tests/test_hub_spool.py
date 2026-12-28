@@ -198,9 +198,15 @@ def test_state_file_is_read_by_the_client(tmp_path):
 
 # ── 開關 ──
 
+def _settings(tmp_path, clock=None):
+    from synox.vault import Vault
+    data = str(tmp_path / "data")
+    return HubSettings(data, Vault(b"k" * 32, data), clock or Clock()), data
+
+
 def test_settings_default_off_enable_expire(tmp_path):
     clock = Clock()
-    s = HubSettings(str(tmp_path / "data"), clock)
+    s, _data = _settings(tmp_path, clock)
     assert s.active() == (False, s.read())
     assert not os.path.exists(s.path)                        # 沒開過＝沒有檔
     with pytest.raises(ValueError):
@@ -208,33 +214,66 @@ def test_settings_default_off_enable_expire(tmp_path):
     s.enable(days=1, write=True, by=1, via="web-local")
     on, data = s.active()
     assert on and data["write"] is True and data["schema_version"] == HUB_SETTINGS.current
+    assert b"enabled" not in open(s.path, "rb").read()       # 在保管箱裡（密文）
     clock.t += 86400 + 1
     on, data = s.active()
     assert not on and data["via"] == "expired"
-    assert json.loads(open(s.path, encoding="utf-8").read())["enabled"] is False
+    assert s.read()["enabled"] is False
+
+
+def test_a_plain_file_cannot_turn_it_on(tmp_path):
+    s, data = _settings(tmp_path)
+    os.makedirs(os.path.join(data, "hub"), exist_ok=True)
+    with open(os.path.join(data, "hub", "settings.json"), "w", encoding="utf-8") as f:
+        json.dump({"schema_version": 1, "enabled": True, "write": True, "expires_at": 9e12}, f)
+    assert s.active()[0] is False                            # 外部的 AI 寫一個 JSON 打不開
+    with open(s.path, "w", encoding="utf-8") as f:
+        f.write('{"synox_vault": 1}\nnot-a-token\n')        # 假的密文：解不開＝關、改名留著
+    assert s.active()[0] is False
+    assert any(n.startswith("settings.json.enc.corrupt-") for n in os.listdir(os.path.join(data, "hub")))
+    s.enable(days=7, write=False, by=1, via="web-local")     # 擁有者在網頁重新打開照常
+    assert s.active()[0] is True
+
+
+def test_no_vault_means_always_off(tmp_path):
+    s = HubSettings(str(tmp_path / "data"))
+    with pytest.raises(RuntimeError):
+        s.enable(days=7, write=False, by=1, via="web-local")
+    assert s.active()[0] is False
+
+
+def test_expiry_too_far_in_the_future_is_refused(tmp_path):
+    s, _data = _settings(tmp_path)
+    s._write({"schema_version": 1, "enabled": True, "write": False, "expires_at": s._clock() + 400 * 86400,
+              "changed_at": s._clock(), "changed_by": 1, "via": "web-local"})
+    assert s.active()[0] is False                            # 最長 90 天：不是 SYNOX 自己寫的就當作到期
+
+
+def test_the_off_mark_turns_it_off_and_is_removed(tmp_path):
+    from synox.hub.settings import request_off
+    s, data = _settings(tmp_path)
+    s.enable(days=30, write=True, by=1, via="web-local")
+    assert request_off(data) and request_off(data)           # 第二次＝已經有了，不動
+    on, got = s.active()
+    assert not on and got["via"] == "cli" and not os.path.exists(s.off_path)
+    assert s.read()["enabled"] is False
+    request_off(data)
+    s.enable(days=7, write=False, by=1, via="web-local")     # 網頁打開＝拿掉記號
+    assert not os.path.exists(s.off_path) and s.active()[0] is True
 
 
 def test_settings_unversioned_file_is_upgraded_and_newer_is_left_alone(tmp_path):
-    data_dir = tmp_path / "data"
-    (data_dir / "hub").mkdir(parents=True)
-    path = data_dir / "hub" / "settings.json"
-    path.write_text(json.dumps({"enabled": True, "write": "yes", "expires_at": 9e12}), encoding="utf-8")
-    s = HubSettings(str(data_dir))
-    data = s.read()
-    assert data["schema_version"] == 1 and data["enabled"] is True and data["write"] is False   # 看不懂的當作關
-    path.write_text(json.dumps({"schema_version": 99, "enabled": True}), encoding="utf-8")
-    s2 = HubSettings(str(data_dir))
+    s, data = _settings(tmp_path)
+    s._vault.save_json("settings", {"enabled": True, "write": "yes", "expires_at": s._clock() + 3600,
+                                    "changed_at": s._clock()})
+    got = s.read()
+    assert got["schema_version"] == 1 and got["enabled"] is True and got["write"] is False   # 看不懂的當作關
+    s._vault.save_json("settings", {"schema_version": 99, "enabled": True})
+    s2, _d = _settings(tmp_path)
     assert s2.active()[0] is False
     with pytest.raises(Exception):
         s2.enable(days=30, write=False, by=1, via="web-local")
-    assert json.loads(path.read_text(encoding="utf-8"))["schema_version"] == 99       # 沒有被舊格式蓋掉
-
-
-def test_broken_settings_mean_off(tmp_path):
-    data_dir = tmp_path / "data"
-    (data_dir / "hub").mkdir(parents=True)
-    (data_dir / "hub" / "settings.json").write_text("{oops", encoding="utf-8")
-    assert HubSettings(str(data_dir)).active()[0] is False
+    assert s2._vault.load_json("settings")["schema_version"] == 99       # 沒有被舊格式蓋掉
 
 
 # ── 其他 ──
@@ -268,3 +307,29 @@ def test_elevation_probe_and_fail_closed(monkeypatch):
                 raise OSError("no")
         monkeypatch.setattr(ctypes, "windll", Broken(), raising=False)
         assert paths.is_elevated() is True                   # 問不到＝當作是（外部入口不收）
+
+
+def test_a_folder_named_like_a_request_is_left_alone(tmp_path):
+    root, sp = _spool(tmp_path)
+    os.makedirs(os.path.join(root, "in", "new", f"{RID}.json"))
+    assert sp.claim() == []
+    assert os.path.isdir(os.path.join(root, "in", "new", f"{RID}.json"))
+    assert os.listdir(os.path.join(root, "work")) == []
+
+
+def test_pickup_race_keeps_waiting_for_the_reply(tmp_path, monkeypatch):
+    root, sp = _spool(tmp_path)
+    clock = Clock(1000.0)
+    client = Client(root, clock=clock, sleep=lambda s: setattr(clock, "t", clock.t + 1), poll=1)
+    rid = client.send("ping", {})
+    real_remove = os.remove
+
+    def racing_remove(path):
+        if path.endswith(os.path.join("in", "new", f"{rid}.json")):
+            sp.claim()                                       # SYNOX 剛好在這一刻拿走了
+            sp.respond(rid, P.ok(pong=True))
+            raise FileNotFoundError(path)
+        return real_remove(path)
+    monkeypatch.setattr(os, "remove", racing_remove)
+    out = client.wait(rid, timeout=30, no_pickup=3)
+    assert out["ok"] is True and out["pong"] is True         # 不能說「沒執行」

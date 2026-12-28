@@ -201,3 +201,89 @@ def test_exit_codes_map_to_states():
     assert tasks_mod.status_of_exit("out_of_steps", "blocked") == "failed"
     assert tasks_mod.status_of_exit("llm_error") == "failed"
     assert tasks_mod.status_of_exit("claim_blocked") == "failed"
+
+
+# ── 審查之後補的（ADR 0071 決定 6、8）──
+
+def test_private_tools_are_withheld_in_hub_turns_even_for_a_local_ai(make_bot, tmp_path):
+    from tests.conftest import FIXTURE_PACKS
+    from tests.test_hub_call import DIARY, DIARY_PY, _python_pack
+    _python_pack(str(tmp_path / "extra" / "diary"), DIARY, DIARY_PY)
+    bot = make_bot([{"tool": "diary__read", "args": {}}, "讀不到。"], pack_dirs=(FIXTURE_PACKS, str(tmp_path / "extra")))
+    service = hub.of(bot.app)
+    service._elevated = (lambda: False)
+    service.settings.enable(days=30, write=False, by=OWNER_ID, via="test")
+    service.on_change()
+    out = _start(bot, service, "把今天的日記念給我聽")
+    got = _get(service, out["task"])
+    assert got["tools"] == [{"tool": "diary__read", "ok": False, "effect": "read"}], got
+    assert "今天的日記" not in (got.get("answer") or "")
+    sent = bot.app.extras["synox_agent"].adapter.calls[0][1]
+    assert not any(t.name.startswith("diary__") for t in sent)       # 工具清單裡就沒有
+    bot2 = make_bot([{"tool": "diary__read", "args": {}}, "好"], pack_dirs=(FIXTURE_PACKS, str(tmp_path / "extra")))
+    bot2.talk(OWNER_ID, "念日記")                                    # 擁有者自己的對話（本機 AI）照舊拿得到
+    assert any(t.name == "diary__read" for t in bot2.app.extras["synox_agent"].adapter.calls[0][1])
+
+
+def test_every_turn_in_a_hub_chat_needs_a_card_for_writes(task_bot):
+    bot, service = task_bot(["好的，我會等你的指示。", {"tool": "note__add", "args": {"text": "擁有者接著說的"}},
+                             "要你按確認。"])
+    out = _start(bot, service, "等一下")
+    chat = _get(service, out["task"])["chat"]
+    ui = bot.app.extras["synox_web"]
+    owner = bot.app.users.get_or_create(OWNER_ID)
+    with guard_origin.using(guard_origin.Origin("web", OWNER_ID, surface="web")):
+        ui.send(owner, chat, {"text": "記一筆擁有者接著說的"})
+    bot.app.tasks.wait(10)
+    assert any(m.get("buttons") for m in _chat(bot, chat)["messages"])   # 那一段的寫入一律要卡
+    listed = service.handle(P.CALL, {"tool": "note", "action": "list"}, "cli")
+    assert "擁有者接著說的" not in listed["text"]
+
+
+def test_hub_chats_are_remembered_after_tasks_are_pruned(make_bot):
+    bot = make_bot(["好"])
+    vault = bot.app.extras["vault"]
+    data_dir = bot.app.extras["synox_config"].data_dir
+    store = TaskStore(data_dir, vault)
+    first = store.new(kind="ai", title="a", client="c", chat="c7")
+    store.update(first["id"], status=P.COMPLETED)
+    for i in range(tasks_mod.KEEP + 5):
+        t = store.new(kind="call", title=str(i), client="c", chat="c1")
+        store.update(t["id"], status=P.COMPLETED)
+    assert store.get(first["id"]) is None and store.is_chat("c7")      # 任務被擠掉，「那一段是外部交辦的」還記得
+    assert TaskStore(data_dir, vault).is_chat("c7")
+
+
+def test_unfinished_tasks_are_never_pushed_out(make_bot):
+    bot = make_bot(["好"])
+    store = TaskStore(bot.app.extras["synox_config"].data_dir, None)
+    waiting = store.new(kind="ai", title="等卡", client="c", chat="c3", status=P.INPUT_REQUIRED)
+    for i in range(tasks_mod.KEEP + 5):
+        t = store.new(kind="call", title=str(i), client="c", chat="c1")
+        store.update(t["id"], status=P.COMPLETED)
+    assert store.get(waiting["id"])["status"] == P.INPUT_REQUIRED
+
+
+def test_turning_off_cancels_queued_tasks(task_bot):
+    bot, service = task_bot(["好"])
+    service._ai_slots.acquire()
+    try:
+        out = service.handle(P.TASK_START, {"text": "排隊的"}, "c")
+        service.settings.disable(by=OWNER_ID, via="cli")
+        service.on_change()
+        assert _get(service, out["task"])["status"] == "cancelled"
+    finally:
+        service._ai_slots.release()
+    bot.app.tasks.wait(10)
+    assert _get(service, out["task"])["status"] == "cancelled"
+    assert bot.app.extras["synox_agent"].adapter.calls == []             # 沒有叫 AI
+
+
+def test_no_later_button_for_hub_turns(task_bot):
+    from types import SimpleNamespace
+    from synox.agent import deferred
+    bot, service = task_bot(["好"])
+    loop = bot.app.extras["synox_agent"]
+    ctx = SimpleNamespace(kind="user", user_id=OWNER_ID, key=(OWNER_ID, "thread:c1"))
+    api = SimpleNamespace(channel_name="web", hub_task="t-12345678")
+    assert deferred.later_for(loop, api, OWNER_ID, None, ctx, SimpleNamespace(text="x"), RuntimeError("x")) is None

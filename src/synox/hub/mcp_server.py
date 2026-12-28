@@ -230,7 +230,13 @@ def run(server: Server, stdin: IO[bytes], stdout: IO[bytes]) -> int:
         line = raw.strip()
         if not line:
             continue
-        if len(raw) > MAX_LINE:
+        if len(raw) > MAX_LINE and not raw.endswith(b"\n"):
+            while True:                                          # 太長的一則：丟到這一行的換行為止，只回一個錯誤
+                more = stdin.readline(MAX_LINE + 1)
+                if not more or more.endswith(b"\n"):
+                    break
+            reply = Server._error(None, INVALID_REQUEST, "Request too large")
+        elif len(raw) > MAX_LINE:
             reply = Server._error(None, INVALID_REQUEST, "Request too large")
         else:
             try:

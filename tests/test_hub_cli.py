@@ -152,15 +152,21 @@ def test_wait_times_out_as_working():
 def test_hub_off_from_the_terminal_and_status(make_bot, capsys, monkeypatch):
     bot = make_bot()
     service = hub.of(bot.app)
+    service._elevated = (lambda: False)
     service.settings.enable(days=30, write=False, by=OWNER_ID, via="test")
+    service.on_change()
+    service.tick()                                              # SYNOX 那一端：寫 state.json
     monkeypatch.setattr(client_mod, "load_config", lambda path="": bot.app.extras["synox_config"])
     assert cli.cmd_hub(argparse.Namespace(hub_cmd="status", generic=False, json=True, config="")) == 0
-    assert json.loads(capsys.readouterr().out)["enabled"] is True
+    st = json.loads(capsys.readouterr().out)
+    assert st["enabled"] is True and st["listening"] is True and st["write"] is False
     assert cli.cmd_hub(argparse.Namespace(hub_cmd="off", generic=False, json=False, config="")) == 0
     assert "關掉了" in capsys.readouterr().out
-    assert service.settings.active()[0] is False
-    assert "on" not in [a.dest for a in []]                      # 沒有「從終端機打開」這個指令
-    with pytest.raises(SystemExit):
+    assert service.tick() == "關著"                             # SYNOX 下一次看到記號就關
+    assert service.settings.read()["enabled"] is False and service.settings.read()["via"] == "cli"
+    assert cli.cmd_hub(argparse.Namespace(hub_cmd="status", generic=False, json=True, config="")) == 0
+    assert json.loads(capsys.readouterr().out)["enabled"] is False
+    with pytest.raises(SystemExit):                             # 終端機沒有「打開」
         from synox.__main__ import main
         main(["hub", "on"])
 
@@ -259,3 +265,14 @@ def test_mcp_stdio_loop_parses_lines_and_survives_garbage(conn):
     replies = [json.loads(x) for x in out.getvalue().splitlines()]
     assert [r.get("id") for r in replies] == [1, None, 2]
     assert replies[1]["error"]["code"] == -32700
+
+
+def test_mcp_drops_an_oversized_line_once(conn):
+    c = conn()
+    server = mcp_server.Server(lambda: c)
+    big = b'{"jsonrpc":"2.0","id":9,"method":"tools/list","pad":"' + b"x" * (mcp_server.MAX_LINE + 10) + b'"}'
+    lines = big + b"\n" + b'{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'
+    out = io.BytesIO()
+    mcp_server.run(server, io.BytesIO(lines), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r.get("id") for r in replies] == [None, 2] and replies[0]["error"]["code"] == -32600

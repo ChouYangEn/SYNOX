@@ -705,6 +705,8 @@ def later_for(loop, api, chat_id: int, user, ctx, st, error) -> Optional[Callabl
     person = int(ctx.user_id or 0)
     if int(chat_id) < 0 or not person or channel not in CHANNELS:
         return None
+    if getattr(api, "hub_task", None):              # 外部交辦的那一輪（ADR 0071）：不給〔⏰ 恢復後自動重跑〕
+        return None
     key, text, kind = key_name(ctx.key, person), st.text or "", aicall.kind_of(error)
     wait = getattr(error, "retry_after", None)
 

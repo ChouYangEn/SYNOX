@@ -246,38 +246,44 @@ def cmd_mcp(args, *, connect=None) -> int:
 
 
 def cmd_hub(args) -> int:
+    """status：看收發資料夾的 state.json（SYNOX 在跑、外部入口開著才有；終端機讀不到保管箱裡的設定，也不需要）。
+    off：寫「關掉」記號（SYNOX 下一秒就關、沒在跑就下次開的時候關）＋丟掉還沒處理的請求。終端機沒有「打開」。"""
     from synox.hub import client as client_mod, paths, skill
-    from synox.hub.settings import HubSettings
-    from synox.hub.spool import Spool
+    from synox.hub.settings import request_off
+    from synox.hub.spool import Client, Spool
     if args.hub_cmd == "skill":
         sys.stdout.write(skill.text(generic=bool(args.generic)))
         return 0
     config = client_mod.load_config(getattr(args, "config", "") or "")
     data_dir = client_mod.data_dir_of(config)
-    settings = HubSettings(data_dir)
+    root = paths.root_for(data_dir)
     if args.hub_cmd == "off":
-        settings.disable(by=None, via="cli")
-        root = paths.root_for(data_dir)
-        if not paths.is_link_like(root) and paths.unsafe_reason(root) in ("", "missing"):
+        ok = request_off(data_dir)
+        if not paths.is_link_like(root) and paths.unsafe_reason(root) == "":
             Spool(root).clear()
-        print("🔒 外部入口關掉了（還沒處理的請求一起丟掉）。要再打開：到這台電腦的 SYNOX 網頁 →「⚙ 設定」→「🔐 安全」。")
+        if not ok:
+            print("❌ 寫不進「關掉」的記號（看一下 data 資料夾的權限）。也可以到網頁的同一張卡按「關掉」。", file=sys.stderr)
+            return P.EXIT_FAILED
+        print("🔒 外部入口關掉了（還沒處理的請求一起丟掉；SYNOX 沒在跑的話，下次開的時候關）。"
+              "要再打開：到這台電腦的 SYNOX 網頁 →「⚙ 設定」→「🔐 安全」。")
         return 0
-    active, data = settings.active()
-    from synox.hub.spool import Client
-    state = Client(paths.root_for(data_dir)).state()
+    state = Client(root).state()
     running = client_mod.synox_running(data_dir)
-    out = {P.KEY: P.VERSION, "ok": True, "enabled": active, "write": bool(data.get("write")) if active else False,
-           "expires_at": data.get("expires_at") if active else None, "synox_running": running,
-           "listening": bool(state and state.get("enabled") and client_mod.pid_alive(state.get("pid")))}
+    listening = bool(state and state.get("enabled") and client_mod.pid_alive(state.get("pid")))
+    out = {P.KEY: P.VERSION, "ok": True, "synox_running": running, "listening": listening,
+           "enabled": listening, "write": bool(state.get("write")) if listening else False,
+           "expires_at": state.get("expires_at") if listening else None}
     if args.json:
         _print_json(out)
         return 0
-    if not active:
-        print("🔒 外部入口關著。要打開：到這台電腦的 SYNOX 網頁 →「⚙ 設定」→「🔐 安全」→「命令列與外部 AI」。")
-    else:
-        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(out["expires_at"])) if out["expires_at"] else "?"
+    if listening:
+        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(out["expires_at"])) \
+            if isinstance(out["expires_at"], (int, float)) else "?"
         print(f"🔓 外部入口開著（到 {until}）；外部呼叫{'可以直接寫入' if out['write'] else '要寫入時會出核准卡'}。")
-        print("   SYNOX " + ("在跑，收得到請求。" if out["listening"] else "沒在跑（或還沒準備好）。"))
+    elif running:
+        print("🔒 SYNOX 在跑，但外部入口關著。要打開：到這台電腦的 SYNOX 網頁 →「⚙ 設定」→「🔐 安全」→「命令列與外部 AI」。")
+    else:
+        print("💤 SYNOX 沒在跑（外部入口開不開，要等 SYNOX 開起來才知道）。")
     return 0
 
 

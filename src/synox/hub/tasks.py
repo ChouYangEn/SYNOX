@@ -29,12 +29,14 @@ from synox.hub import protocol as P
 
 KEEP = 50
 KEEP_DAYS = 14
+KEEP_CHATS = 500                # 記得哪幾段對話是外部交辦的（任務紀錄清掉了也記得：那一段的寫入照樣要卡）
 TITLE_MAX = 24
 VAULT_NAME = "tasks"
 MAX_PER_HOUR = 20
 MAX_RUNNING = 1
 
 HUB_TASKS = Chain("hub_tasks", current=1, title="外部入口的任務 hub/tasks.json.enc")
+CHAT_RE = __import__("re").compile(r"^c\d{1,6}$")
 
 
 @HUB_TASKS.step(0)
@@ -43,7 +45,11 @@ def _tasks_v0(data):
     rows = data.get("tasks") if isinstance(data.get("tasks"), list) else []
     keep = [r for r in rows if isinstance(r, dict) and P.TASK_ID_RE.match(str(r.get("id", "")))
             and r.get("status") in P.STATES]
-    return {"schema_version": 1, "tasks": keep}
+    chats = data.get("chats") if isinstance(data.get("chats"), list) else []
+    chats = [c for c in chats if isinstance(c, str) and CHAT_RE.match(c)]
+    chats += [r["chat"] for r in keep if r.get("kind") == "ai" and isinstance(r.get("chat"), str)
+              and CHAT_RE.match(r["chat"]) and r["chat"] not in chats]
+    return {"schema_version": 1, "tasks": keep, "chats": chats}
 
 
 # 一輪的出口 → 任務狀態（設計稿第 6 節）
@@ -85,6 +91,7 @@ class TaskStore:
         self._lock = threading.RLock()
         self._vault = vault.at(os.path.join(data_dir, "hub")) if vault is not None else None
         self._tasks: Dict[str, Dict[str, Any]] = {}
+        self._chats: List[str] = []                 # 外部交辦的那幾段對話（照時間，最多 KEEP_CHATS）
         self.writable = self._vault is not None
         self._started: List[float] = []            # 最近一小時開的 A 任務（只在記憶體）
         self._load()
@@ -119,6 +126,7 @@ class TaskStore:
                     row.update(status=P.FAILED, note="SYNOX 重開了，這件沒做完（要重做請再交辦一次）",
                                error={"code": "internal", "message": "SYNOX 重開，中斷"})
                 self._tasks[row["id"]] = row
+        self._chats = [c for c in (data.get("chats") or []) if isinstance(c, str) and CHAT_RE.match(c)][-KEEP_CHATS:]
         self._prune()
 
     def _set_aside(self) -> None:
@@ -132,7 +140,8 @@ class TaskStore:
         if self._vault is None or not self.writable:
             return
         rows = sorted(self._tasks.values(), key=lambda r: r.get("created") or 0)
-        data = HUB_TASKS.upgrade_data({"schema_version": HUB_TASKS.current, "tasks": rows})
+        data = HUB_TASKS.upgrade_data({"schema_version": HUB_TASKS.current, "tasks": rows,
+                                       "chats": list(self._chats)})
         try:
             self._vault.save_json(VAULT_NAME, data)
         except Exception:
@@ -146,7 +155,9 @@ class TaskStore:
             value = r.get("updated") or r.get("created")
             return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else now
         rows = sorted(self._tasks.values(), key=when, reverse=True)
-        keep = [r for r in rows if when(r) >= cutoff or r.get("status") not in P.FINAL][:KEEP]
+        unfinished = [r for r in rows if r.get("status") not in P.FINAL]          # 還沒結束的一律留著（不會被擠掉）
+        done = [r for r in rows if r.get("status") in P.FINAL and when(r) >= cutoff]
+        keep = unfinished + done[:max(0, KEEP - len(unfinished))]
         self._tasks = {r["id"]: r for r in keep}
 
     # ── 操作 ──
@@ -162,9 +173,15 @@ class TaskStore:
                     "created": now, "updated": now, "answer": "", "tools": [], "exit": "", "note": "", "error": None}
             task.update(fields)
             self._tasks[tid] = task
+            if kind == "ai" and isinstance(chat, str) and CHAT_RE.match(chat) and chat not in self._chats:
+                self._chats = (self._chats + [chat])[-KEEP_CHATS:]
             self._prune()
             self._save()
             return dict(task)
+
+    def is_chat(self, chat: str) -> bool:
+        with self._lock:
+            return chat in self._chats
 
     def get(self, tid: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -265,48 +282,59 @@ _local = threading.local()
 
 
 def in_hub_turn() -> bool:
-    """這個執行緒正在跑外部入口那一段對話的一輪（外部入口發起的、或核准卡之後的叫醒輪）。gate.py 看。"""
+    """這個執行緒正在跑外部交辦的那一段對話的一輪（不管是誰開的：外部入口、核准後叫醒、重送、擁有者自己打的）。
+    gate.py（寫入要卡）、AgentLoop.withheld（私人工具不給）看。"""
     return bool(getattr(_local, "task", None))
+
+
+def mark(chat: Optional[str]) -> None:
+    """標記／清掉這個執行緒（service 在開輪之前先標，系統提示與工具清單那一步就看得到）。"""
+    _local.task = chat or None
+
+
+def thread_of(ctx) -> str:
+    key = getattr(ctx, "key", None)
+    if not isinstance(key, tuple) or len(key) != 2 or not str(key[1]).startswith("thread:"):
+        return ""
+    return str(key[1])[len("thread:"):]
 
 
 class HubTurnHook:
     """ADR 0048 的 TurnHook（鴨子型別，不 import kernel）：只觀察。
-    on_turn_start：這一輪屬於某件 A 任務的對話、而且是外部入口發起或叫醒輪 → 標記這個執行緒、記下開始時的對話 rev。
-    on_turn_end：照出口改任務狀態、收這一輪送進那一段的 AI 回答與用過的工具（不帶參數）。"""
+    on_turn_start：這一輪在外部交辦的那一段對話裡（service.is_hub_chat，任務紀錄清掉了也認得）→ 標記這個執行緒
+    （**每一輪都標**：外部入口發起的、核准後的叫醒輪、「先問我」卡的重送、擁有者自己在那一段打的字——那一段的寫入一律要卡、
+    私人工具一律不給）；任務狀態只在「外部入口發起／叫醒／任務在等人」時改，並記下開始時的對話 rev。
+    on_turn_end：照出口改任務狀態、收這一輪送進那一段的 AI 回答與用過的工具（不帶參數）；清掉標記。"""
     name = "hub"
     order = 60
 
     def __init__(self, service):
         self.service = service
 
-    def _task_of(self, ctx) -> Optional[Dict[str, Any]]:
-        key = getattr(ctx, "key", None)
-        if not isinstance(key, tuple) or len(key) != 2 or not str(key[1]).startswith("thread:"):
-            return None
-        if getattr(ctx, "parent", None) is not None:
-            return None
-        return self.service.tasks.by_chat(str(key[1])[len("thread:"):])
-
     def on_turn_start(self, ctx, info=None) -> None:
-        task = self._task_of(ctx)
+        if getattr(ctx, "parent", None) is not None:
+            return
+        chat = thread_of(ctx)
+        if not chat or not self.service.is_hub_chat(chat):
+            return
+        _local.task = chat
+        task = self.service.tasks.by_chat(chat)
         if task is None:
             return
         from synox.guard import origin as guard_origin
         hub_origin = self.service.from_hub(guard_origin.current())
         wake = getattr(ctx, "kind", "") == "wake"
-        human_answer = task.get("status") == P.INPUT_REQUIRED     # 擁有者在網頁回答 AI 的問題
-        if not (hub_origin or wake or human_answer):
+        waiting = task.get("status") == P.INPUT_REQUIRED          # 擁有者在網頁回答 AI 的問題
+        if not (hub_origin or wake or waiting):
             return
         ctx.hub_task = task["id"]
         ctx.hub_rev = self.service.chat_rev()
-        if hub_origin or wake:
-            _local.task = task["id"]
         self.service.tasks.update(task["id"], status=P.WORKING, note="在做")
 
     def on_turn_end(self, ctx) -> None:
-        tid = getattr(ctx, "hub_task", None)
-        if getattr(_local, "task", None) == tid:
+        if getattr(ctx, "parent", None) is None:
             _local.task = None
+        tid = getattr(ctx, "hub_task", None)
         if not tid:
             return
         status = status_of_exit(getattr(ctx, "exit", "") or "crash", getattr(ctx, "exit_detail", "") or "")

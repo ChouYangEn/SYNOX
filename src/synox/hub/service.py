@@ -96,7 +96,7 @@ class HubService:
         self.config = config
         self.data_dir = config.data_dir
         self._clock = clock
-        self.settings = HubSettings(self.data_dir, clock)
+        self.settings = HubSettings(self.data_dir, vault, clock)
         self.tasks = tasks_mod.TaskStore(self.data_dir, vault, clock)
         self.caller = Caller(self)
         self.root = paths.root_for(self.data_dir, env)
@@ -107,6 +107,7 @@ class HubService:
         self._minute: Deque[float] = deque()
         self._ai_slots = threading.Semaphore(tasks_mod.MAX_RUNNING)
         self._cancelled: set = set()
+        self._queued: set = set()                  # 排隊中、還沒開跑的 A 任務（跟 _cancelled 一起由 _lock 保護）
         self._prepared = False
         self._last_sweep = 0.0
         self.blocked = ""                       # 開著但不能收的原因（elevated／spool_unsafe）
@@ -165,6 +166,11 @@ class HubService:
         return any(t.get("status") in (P.WORKING, P.INPUT_REQUIRED) for t in self.tasks.recent(tasks_mod.KEEP))
 
     def _shut(self) -> None:
+        with self._lock:                           # 排隊中、還沒開跑的外部任務一起取消
+            dropped = list(self._queued)
+            self._cancelled.update(dropped)
+        for tid in dropped:
+            self.tasks.update(tid, status=P.CANCELLED, note="外部入口關掉了，這件沒有做")
         if self._prepared or os.path.exists(os.path.join(self.root, paths.STATE)):
             if not paths.is_link_like(self.root):
                 self.spool.clear()
@@ -214,6 +220,8 @@ class HubService:
         for rid, req, problem in self.spool.claim():
             handled += 1
             if problem:
+                if not self._rate_ok():                # 壞掉的請求也算進每分鐘上限；超過的不回、不記（不讓紀錄被灌爆）
+                    continue
                 code = "too_large" if problem == "too_large" else "bad_request"
                 self.audit("hub_request", target="", ok=False, code=code)
                 self.spool.respond(rid, P.error(code, f"{P.ERROR_TEXT[code]}（{problem}）"))
@@ -395,6 +403,8 @@ class HubService:
         chats.append(uid, chat["id"], "me", mask_code(text))
         api = _web_channel_cls()(chats, uid, chat["id"], home=getattr(self.app, "home", None), task=task["id"])
         self._ensure_hook()
+        with self._lock:
+            self._queued.add(task["id"])
         try:
             self.app.tasks.run(lambda: self._run_task(task["id"], api, owner, text), name="hub-task")
         except Exception:
@@ -408,8 +418,14 @@ class HubService:
 
     def _run_task(self, tid: str, api, owner, text: str) -> None:
         with self._ai_slots:
-            if tid in self._cancelled:
+            with self._lock:                       # 跟取消同一把鎖：取消落在這之前＝不跑；之後＝走正在跑的停
+                self._queued.discard(tid)
+                cancelled = tid in self._cancelled
                 self._cancelled.discard(tid)
+            if cancelled:
+                return
+            if not self.settings.active()[0] or self.elevated():     # 排隊的時候外部入口關掉、到期、提權了：不跑
+                self.tasks.update(tid, status=P.CANCELLED, note="外部入口關掉了，這件沒有做")
                 return
             loop = self.loop()
             if loop is None:
@@ -417,12 +433,16 @@ class HubService:
                 return
             self.tasks.update(tid, note="在做")
             uid = int(owner.tg_id)
-            with guard_origin.using(guard_origin.Origin("hub", uid, surface="hub")):
-                try:
-                    ticket = loop.reserve(api, uid, owner, text)
-                    loop.run_turn(api, uid, owner, text, ticket=ticket)
-                except Exception:
-                    logging.exception("[HUB] task %s: the turn crashed", tid)
+            tasks_mod.mark(api.chat)               # 開輪之前就標記：系統提示與工具清單那一步就不給私人工具
+            try:
+                with guard_origin.using(guard_origin.Origin("hub", uid, surface="hub")):
+                    try:
+                        ticket = loop.reserve(api, uid, owner, text)
+                        loop.run_turn(api, uid, owner, text, ticket=ticket)
+                    except Exception:
+                        logging.exception("[HUB] task %s: the turn crashed", tid)
+            finally:
+                tasks_mod.mark(None)
             task = self.tasks.get(tid)
             if task is not None and task.get("status") == P.WORKING:
                 self.tasks.update(tid, status=P.FAILED, note="沒有做完",
@@ -438,8 +458,11 @@ class HubService:
         if task.get("kind") == "call":
             self.tasks.update(tid, status=P.CANCELLED, note="外部呼叫取消了（卡片之後按了也不會記回來）")
             return self._task_envelope(self.tasks.get(tid) or task)
-        if task.get("note") == "排隊中":
-            self._cancelled.add(tid)
+        with self._lock:
+            queued = tid in self._queued
+            if queued:
+                self._cancelled.add(tid)
+        if queued:
             self.tasks.update(tid, status=P.CANCELLED, note="還在排隊就取消了")
             return self._task_envelope(self.tasks.get(tid) or task)
         loop = self.loop()
@@ -553,6 +576,22 @@ class HubService:
     def pack_of(self, node):
         group = node.path.split(".", 1)[0]
         return next((p for p in (self.app.extras.get("synox_packs", []) or []) if p.manifest.group == group), None)
+
+    def is_hub_chat(self, chat: str) -> bool:
+        """這一段對話是外部交辦的嗎：任務紀錄記得（清掉了也記得，最多 KEEP_CHATS 段），或標題是「📨 …」（沒有保管箱、
+        重開之後也認得；擁有者自己的對話標題以「📨」開頭＝也當作是，只會比較嚴）。"""
+        if not chat:
+            return False
+        if self.tasks.is_chat(chat):
+            return True
+        chats = self.chats()
+        if chats is None:
+            return False
+        try:
+            found = chats.get(int(self.owner().tg_id), chat)
+        except Exception:
+            return False
+        return bool(found and str(found.get("title") or "").startswith(TASK_PREFIX.strip()))
 
     def chat_rev(self) -> int:
         chats = self.chats()

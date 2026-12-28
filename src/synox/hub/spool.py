@@ -110,7 +110,7 @@ class Spool:
         return not paths.is_link_like(self.root) and paths.unsafe_reason(folder) == ""
 
     def _own_files(self, folder: str, limit: int = 1000) -> List[str]:
-        """只列「我們自己的檔名」（<32 個十六進位字>.json、.tmp-…、bad-…）；別的名字一律不碰（不搬、不刪）。
+        """只列「我們自己的檔名」（<32 個十六進位字>.json、.tmp-…）、而且是檔案（不是資料夾）；別的名字一律不碰（不搬、不刪）。
         資料夾不安全＝空清單。"""
         if not self._safe(folder):
             return []
@@ -118,10 +118,17 @@ class Spool:
         try:
             with os.scandir(folder) as it:
                 for entry in it:
-                    if NAME_RE.match(entry.name) or OWN_TMP_RE.match(entry.name):
-                        out.append(entry.path)
-                        if len(out) >= limit:
-                            break
+                    if not (NAME_RE.match(entry.name) or OWN_TMP_RE.match(entry.name)):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False) or (paths.is_link_like(entry.path)
+                                                                   and os.path.isdir(entry.path)):
+                            continue                  # 資料夾、junction：不搬、不刪（刪不掉，也不是我們寫的）
+                    except OSError:
+                        continue
+                    out.append(entry.path)
+                    if len(out) >= limit:
+                        break
         except OSError:
             pass
         return out
@@ -277,8 +284,14 @@ class Client:
                 return data if isinstance(data, dict) else P.error("internal", "SYNOX 的回覆讀不懂。")
             waited = self._clock() - start
             if waited >= no_pickup and os.path.exists(pending):
-                _remove(pending)                     # 收回：之後 SYNOX 才醒來也不會執行
-                return P.error("no_response")
+                try:
+                    os.remove(pending)               # 收回：之後 SYNOX 才醒來也不會執行
+                    return P.error("no_response")
+                except FileNotFoundError:
+                    pass                             # 剛好被 SYNOX 拿走了：照常等回覆（不能說「沒執行」）
+                except OSError:
+                    return P.error("no_response", "SYNOX 沒有回應，而且請求收不回來：它之後可能還是會執行，"
+                                                  "重送之前先用 synox task 看一下。")
             if waited >= timeout:
                 return {**P.error("timeout"), "status": P.WORKING}
             self._sleep(self.poll)

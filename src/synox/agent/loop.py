@@ -833,6 +833,9 @@ class AgentLoop:
         packs = (getattr(app, "extras", None) or {}).get("synox_packs", []) if app is not None else []
         if not packs:
             return {}
+        from synox.hub import tasks as hub_tasks       # 外部交辦的那一段（ADR 0071 決定 8）：答案會回到外部的 AI，私人工具一律不給
+        if hub_tasks.in_hub_turn():
+            return skillload_mod.private_packs(packs)
         return skillload_mod.withheld(packs, getattr(self, "adapter", None), getattr(self, "agent", None))
 
     def system_prompt(self, skills, tools, native: bool, user=None, nonce: str = "") -> str:
