@@ -100,6 +100,7 @@ docs/adr/0068-tool-protocol-and-inbox.md
 docs/adr/0069-named-workers.md
 docs/adr/0070-autostart-supervisor-tray.md
 docs/adr/0071-cli-hub-external-callers.md
+docs/adr/0072-mcp-client-dual-era.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -443,6 +444,7 @@ src/synox/packs/manifest.py
 src/synox/packs/mcp.py
 src/synox/packs/mcp_http.py
 src/synox/packs/mcp_schema.py
+src/synox/packs/mcp_version.py
 src/synox/packs/oauth.py
 src/synox/packs/packwarn.py
 src/synox/packs/pkgload.py

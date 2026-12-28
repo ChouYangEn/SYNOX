@@ -42,6 +42,7 @@
 - [ ] 2026-12-29 · 以系統管理員身分跑 SYNOX 時外部入口不收（ADR 0071）· 用「以系統管理員身分執行」開 SYNOX，外部入口開著 → `synox call` · 回 `elevated`（exit 3）；網頁的卡寫「以系統管理員身分在跑」
 - [ ] 2026-12-29 · 收發資料夾的位置與權限（ADR 0071）· 外部入口打開後看 `%LOCALAPPDATA%\SYNOX\hub\` 底下多一個 16 碼的資料夾；右鍵 → 內容 → 安全性 · 只有這個帳號（與 SYSTEM、Administrators）有權限，別的使用者沒有；關掉外部入口後 `state.json` 不見了
 
+- [ ] 2026-12-29 · SYNOX 接得上只講 MCP 2026-07-28 新版的真工具伺服器（ADR 0072）· 等有正式支援 2026-07-28 的官方 SDK 範例伺服器（stdio 一個、遠端 HTTP 一個）後，各做成 kind=mcp 的 pack 裝進 SYNOX，打一次它的指令；再拿一個只講舊版的伺服器打一次 · 兩個新版都回得到結果、`logs` 有「speaking MCP 2026-07-28」；舊版照常；工具的 READ／WRITE／DANGER 與核准卡跟以前一樣
 - [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
 - [ ] 2026-12-24 · 0.3.0-alpha.7 的 ZIP 與安裝程式附的工具庫是 v0.7.0-alpha.1、介紹頁的介紹影片還在 · 解開發佈頁的 `SYNOX-0.3.0-alpha.7.zip` 看 `SYNOX\tools\`（或裝好後 `synox tools list`）；網頁工具庫按「重新載入清單」；打開線上介紹頁 · 24 個工具＋28 套外觀，版本跟工具庫 v0.7.0-alpha.1 發佈頁的 `index.json` 一樣；工具庫清單讀得到、沒有簽章錯誤；介紹頁「先看一支介紹影片」播得出來，工具下載連結指 v0.7.0-alpha.1、按了下載得到
 - [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）

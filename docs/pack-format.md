@@ -738,7 +738,11 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
   `./` 開頭＝pack 資料夾裡），SYNOX_* 環境變數、`auth.fields` 的 secret（只走環境變數）、像密鑰的環境變數拿掉（`requires.env`／
   `auth.fields[].env` 例外）也都一樣。`capabilities` **一定要有 `subprocess`**（沒有＝pack.json 不合）——所以預設的角色上限下，
   伺服器版只有管理員以上看得到（成員、訪客跟不存在一樣），要開給成員得在 `policy.roles` 給 member `subprocess`。
-- `timeout`：每次 `tools/call` 等幾秒（預設 60）；`start_timeout`：啟動＋`initialize`＋`tools/list` 等幾秒（預設 20）。
+- `timeout`：每次 `tools/call` 等幾秒（預設 60）；`start_timeout`：啟動＋握手＋`tools/list` 各等幾秒（預設 20）。
+- **MCP 新舊兩代都能連**（[ADR 0072](adr/0072-mcp-client-dual-era.md)）：每條新連線先送 `server/discover` 探新版（2026-07-28，
+  沒有 `initialize`、每個請求的 `_meta` 帶版本）；對方回別的錯誤或 `start_timeout` 秒內不回＝舊版，照舊 `initialize`
+  （2025-11-25 以前；程序在探測時結束也會換一條直接用舊版）。探到是舊版會記到 SYNOX 重開為止，之後不再等探測。
+  雙方沒有共同的版本＝清楚失敗、說對方支援哪幾版。新版工具回「要 SYNOX 補資料」（多輪請求）目前不支援。
 - **只有 `tools_allow` 列的工具存在**：每個變成一個指令（`/<群組>_<工具名轉成小寫英數字與 _>`，例如 `getWeather` → `get_weather`），
   伺服器列了別的也看不到、叫不到。**effect 只看 `effects`**：伺服器的 `annotations`（readOnlyHint 之類）一律不算；沒寫 effect 的當 `DANGER`。
 - 參數：第一次啟動時讀 `tools/list` 的 `inputSchema`（存在 `data/mcp/<pack>.tools.json`，之後載入先用存的）：`string`→`text`、
@@ -799,9 +803,13 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
 - **只往宣告的主機連**：每個 JSON-RPC 訊息 POST 到 `url`（`Accept: application/json, text/event-stream`）；**不跟著轉址**
   （伺服器回 3xx 一律拒，訊息會說它想轉到哪）。
 - **回應**：`application/json`（一個物件）或 `text/event-stream`（只讀這一次 POST 的串流、找到自己那個 id 的回應就停；
-  夾在裡面的通知、伺服器反問不處理；不開 GET 長連線、不續傳）。`initialize` 回了 `Mcp-Session-Id` 就之後每個請求都帶，
+  夾在裡面的通知、伺服器反問不處理；不開 GET 長連線、不續傳）。
+- **新舊兩代**（[ADR 0072](adr/0072-mcp-client-dual-era.md)）：先 POST `server/discover`；成功或回新版規格的錯誤＝新版（2026-07-28）：
+  沒有 session，每個請求帶 `MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 標頭，工具 `inputSchema` 用 `x-mcp-header` 標的參數
+  鏡射成 `Mcp-Param-*`（非 ASCII 用 base64 記號）；標得不合規的工具照規格不出現（跟伺服器沒列一樣）。
+  回 4xx 而內容不是新版錯誤＝舊版：`initialize` 回了 `Mcp-Session-Id` 就之後每個請求都帶，
   也帶 `MCP-Protocol-Version`。帶了 session id 卻回 404＝伺服器那邊過期 → 自動重新 initialize、再試一次。閒置 10 分鐘或 SYNOX 關閉時
-  送 `DELETE` 結束 session。
+  送 `DELETE` 結束 session。新版連線中途說「不支援這個版本」＝重新探測、再試一次。
 - **token**：`auth.type=token` → `auth.fields` 的 secret 欄位（`mcp.bearer` 指定，沒寫＝第一個 secret 欄位），網頁「連接」表單填、
   存保管箱（伺服器版每人一份）；送出時只放 `Authorization: Bearer …`。不寫 log、沒有 argv、結果與錯誤訊息裡出現會遮成 `***`。
   `auth.type=none`＝不帶 token。換了 token，下一次呼叫換一條新連線。
