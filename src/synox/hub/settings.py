@@ -25,7 +25,7 @@ from synox.datastore.versioned import TooNewError, atomic_write_bytes
 FILE = os.path.join("hub", "settings.json")
 DAYS = (1, 7, 30, 90)
 DEFAULT_DAYS = 30
-VIA = ("web-local", "cli", "expired", "elevated", "test")
+VIA = ("web-local", "web", "cli", "expired", "elevated", "test")
 
 HUB_SETTINGS = Chain("hub_settings", current=1, title="外部入口的開關 hub/settings.json")
 
