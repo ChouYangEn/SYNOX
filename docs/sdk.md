@@ -40,7 +40,7 @@ synox-sdk zip .                                                 → dist/hello-0
 ## SDK 版本（`requires.sdk`）
 
 SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.8`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
-0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」；只加不改）。
+0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」）；還有 `caller().local`：是不是這台電腦送來的（見下面「誰叫的」）。都只加不改。
 0.2.7 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
 0.2.5 加了：kind=python 工具的回覆可以帶圖：`kit.send_image`／`kit.edit_image`／`kit.can_show_images`（見下面「回覆帶圖」；只加不改）。
@@ -310,7 +310,7 @@ c = caller()                     # Caller(kind="telegram", human=True)；kind：
 require_human()                  # 不是人（AI、排程、手機入口、背景工作、不明）→ ToolError("not_human", "這個動作要你本人在 Telegram 或 SYNOX 網頁做")
 ```
 
-**`caller().local`：是不是這台電腦送來的**（[ADR 0067](adr/0067-local-service-bridge.md)「本機的請求」）。
+**`caller().local`：是不是這台電腦送來的**（SDK 0.2.8 起；[ADR 0067](adr/0067-local-service-bridge.md)「本機的請求」）。
 
 ```python
 c = caller()
