@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0067，下一份是 **0068**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0069，下一份是 **0071**；0068 已保留給跨程序協定、0070 已保留給服務化，那兩條線進來時照保留的號碼用）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -97,9 +97,9 @@
 | [0065](0065-deferred-recovery-and-catch-up.md) | （原本叫 0059，與 dev 撞號改號）AI 恢復的時間點與看得到的狀態（0053 的補強）：週額度與時區的重置時間、`anthropic-ratelimit-*-reset`、抖動上限 2 分鐘、知道要等很久就延長期限；免費的用量查詢（§2 已被 0066 取代）；排程的 `/ai` 走 `multi` 也排；錯過太久的 `/schedule_*` 明說不無聲跳過；AI 叫不動時跳過的心跳恢復後補看；主控頁「AI 狀態與排著的事」；逾時的背景任務不疊執行緒 | 已實作（分支 `claude/deferred-recovery`；P1～P6 是提案） |
 | [0066](0066-quota-oracle-hook.md) | （原本叫 0060，與 dev 撞號改號）工具提供的額度查詢（quota oracle）接點：pack.json `quota.sources`＋`pack.quota_oracle(fn)`（SDK 0.2.7、只收 kind=python）、只問載入成功且有鎖的工具、系統來源＋45 秒逾時、不疊執行緒、回的只當資料；說用完了＝晚點再試，說還有＝仍要真的探測，最多 6 小時一定真的探測；取代 0065 §2 | 已實作（分支 `claude/quota-oracle-hook`；真機待驗） |
 | [0067](0067-local-service-bridge.md) | （原本叫 0063，與 dev 撞號改號）本機服務接頭（0039 的增補）：連接的服務預設唯讀（每個服務一個寫入開關，預設關）、核准蓋到綁定（解析後的直譯器與程式路徑進指紋）、SYNOX 提權時不載入、本機 HTTP 的 `kind: "http"`（固定 loopback、端點白名單、一定要權杖）；設計稿 [design/20261218-local-service-bridge.md](../design/20261218-local-service-bridge.md) | 提案（還沒有程式；待決題在設計稿第 9 節） |
-
 | [0068](0068-tool-protocol-and-inbox.md) | 工具協定（一條規則、L0–L3）、輕量 SDK 與收件夾：最後一個不是事件的 JSON 行是結果、進度事件行（MCP 欄位名、每行 flush）、取消檔 `SYNOX_CANCEL_FILE`（不用 stdin）、L3 只給已經在跑的服務；收件夾（maildir 式、只收擁有者開的名字、先搬再檢查、提權不讀、純文字通知不給 AI 不帶按鈕不轉手機、頻率上限）；SDK 0.2.8 的 `progress`／`heartbeat`／`result`／`notify`、`synox-sdk check --output／--exec`；修訂 0067 第 9 條 | 提案（有程式：分支 `feat/sdk-inbox`） |
+| [0069](0069-named-workers.md) | 有名字的工作者（0052 的增補）：`<data_dir>/agents/<name>.md`（Markdown＋frontmatter，欄位照 Claude Code）、解析不了就整份不載入（多行 YAML、放寬權限的欄位、偽造分隔符）、工作者的 `tools` 是獨立的收窄（空集合＝只剩 `system__cannot_do`）、位置固定、擁有者在電腦前核准指紋（`workers.lock`，改過就不載入）、角色層不包分隔符且優先序最低、`system__delegate` 的 `agent` 參數（沒有工作者＝跟 0052 一字不差）；第一步不換模型、不並行、不放內建範例 | 提案（第一步有程式：分支 `feat/workers`；真的 AI 來源待實測） |
 
-編號保留：0069（子 agent 與工作者，另一條線）、0070（保留）；下一個新的從 0071 開始。
+編號保留：0070（登入時常駐，另一條線）；下一個新的從 0071 開始。
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

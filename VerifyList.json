@@ -369,6 +369,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過；符號連結那一條在沒開開發人員模式的 Windows 上略過（暫存資料夾，不連網、不開埠）"
+    },
+    {
+      "id": "named-workers",
+      "what": "有名字的工作者（ADR 0069）：解析失敗整份不載入、空集合只剩 cannot_do、指紋核准、擋偽造分隔符、角色層位置、沒有工作者＝跟 0052 一字不差",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_workers.py", "tests/test_subagents.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（假模型、暫存資料夾，不連網、不開埠；建連結那條在不能建 symlink 的 Windows 跳過，另一條用假的 realpath 守同一件事）"
     }
   ]
 }

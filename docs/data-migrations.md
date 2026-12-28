@@ -163,6 +163,8 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/.synox.key` | 文字 | 魔術字 `SYNOXKEY1` | – | vault/keyring | 金鑰 | 不接（自己有格式版本） |
 | `R/lang.txt` | 文字 | 無 | – | wizard/i18n | 設定 | 待接（旁檔） |
 | `D/agent_index.json`、`D/mcp/<pack>.tools.json`、`D/envs/<pack>/env.json` | JSON | 有／無 | 物件 | 每次重建 | 快取 | 不需要（重建） |
+| `D/workers.lock`（2026-12-29，[adr/0069](adr/0069-named-workers.md)） | JSON（只有名字、指紋、核准時間與路徑代號） | `schema_version: 1`（`agent/workers.LOCK`，0→1 補上 `workers` 物件；比較新的版本寫的或讀不懂：一個都不算核准、不覆蓋） | 物件 | agent/workers.approve／revoke（`python -m synox workers`）→ workers.scan | 核准紀錄 | ✅ |
+| `D/agents/*.md`（同上） | Markdown＋frontmatter | 無（使用者寫的、SYNOX 只讀不寫；看不懂的寫法整份不載入、不認的欄位忽略，所以不需要版本） | – | 使用者 → agent/workers.scan | 設定（工作者的角色） | 不需要 |
 | `D/install_files.json`（2026-12-08，[adr/0062](adr/0062-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
 | 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
 | `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
@@ -175,6 +177,7 @@ ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選�
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
 ADR 0059 再多一個布林鍵 `ask_buttons`（同樣只加不改、不升版；還沒回答的問題與「我正在聽」只在記憶體，沒有新的資料檔）。
 ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
+ADR 0069（有名字的工作者）**沒有新的設定鍵**（跟著 `agent.subagents`；位置固定、不給設定），新的資料檔只有 `D/workers.lock`（見上表）。
 ADR 0050 再多 `status_card`、`status_card_end` 兩個鍵（同樣只加不改、不升版；狀態卡與送出匣只在記憶體）。網頁對話紀錄（`D/web_chats/`）的「拿掉」（`hidden`）是直接刪掉那一則＋只在記憶體的 tombstone，**檔案格式不變**。
 ADR 0056 再多 `skill_load`、`remote_skills` 兩個鍵（同樣只加不改、不升版；讀說明書載入過的工具只在記憶體）。`data/agent_index.json` 的項目
 只在工具寫了新的 `agent` 鍵時才多 `load_tools`、`also`、`topic_tools`、`not`、`confusable`、`remote`（沒寫的工具檔案一字不差；這個檔每次載入重寫、給健康檢查與網頁看）。

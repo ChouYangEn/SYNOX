@@ -44,10 +44,26 @@ DELEGATE_TASK_MAX = 2000
 DELEGATE_LIST_MAX = 40                  # 說明裡最多列幾個可選的工具名（多的寫「…等 N 個」）
 
 
-def delegate_spec(offerable=()) -> ToolSpec:
-    """給 AI 的派工工具規格（原生工具呼叫與文字協定一樣）。offerable：只用來寫說明裡「可選的工具名」。"""
+DELEGATE_WORKERS_MAX = 20               # 說明與 enum 最多列幾個工作者（docs/adr/0069）
+
+
+def delegate_spec(offerable=(), workers=()) -> ToolSpec:
+    """給 AI 的派工工具規格（原生工具呼叫與文字協定一樣）。offerable：只用來寫說明裡「可選的工具名」。
+    workers（docs/adr/0069，已核准、載入的 agent/workers.Worker）：有才多一個選填參數 agent（enum＝名字、說明列
+    「名字：描述」）；沒有＝跟 ADR 0052 一字不差。名字與描述在 workers.parse 已經擋過偽造分隔符、控制字元、長度。"""
     names = [str(n) for n in offerable or ()]
     listed = "、".join(names[:DELEGATE_LIST_MAX]) + (f"…等 {len(names)} 個" if len(names) > DELEGATE_LIST_MAX else "")
+    spec = _delegate_spec(listed)
+    roster = list(workers or ())[:DELEGATE_WORKERS_MAX]
+    if roster:
+        spec.parameters["properties"]["agent"] = {
+            "type": "string", "enum": [w.name for w in roster],
+            "description": "選填：交給哪一個有名字的工作者（它有自己的角色說明；工具只會更少，不會更多）。"
+                           "不寫＝一般的小幫手。可選：" + "；".join(f"{w.name}：{w.description}" for w in roster)}
+    return spec
+
+
+def _delegate_spec(listed: str) -> ToolSpec:
     return ToolSpec(
         DELEGATE,
         "把一件獨立、範圍清楚的子任務交給一個全新的小幫手做（它看不到這段對話，只看得到你寫的任務說明）。"

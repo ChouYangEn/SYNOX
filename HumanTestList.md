@@ -158,6 +158,10 @@
 - [ ] 2026-12-04 · LLOP 0.4 的用量上限與停用的 key（SYNOX 顯示的字）· 請服務提供者在 LLOP 管理頁給你的 key 設很小的上限（例如每分鐘 1 次請求），設定頁選 LLOP 後在對話裡連傳兩句；再請他在管理頁把這把 key 停用，再傳一句 · 第二句回「LLOP…：請求太頻繁（429）。請等約 N 秒再試。」（token 上限是「這把金鑰的 token 用量到上限」）；停用後回「這把 API key 已被管理員停用（403）。請聯絡管理員（給你 key 的服務提供者）。」，不是「金鑰不對或已失效」；畫面與紀錄看不到 key 與 API 連結
 - [ ] 2026-12-04 · 安裝教學「接 LLOP」改成 LLOP 0.4 的字 · 用瀏覽器打開 `docs/guide/index.html`，走「接 LLOP」那幾頁（電腦與手機寬度各一次）· 第 1 頁寫「LLOP 沒有帳號密碼」；第 4 頁加密版的小提示是 prepare → add 兩步、兩行指令在手機寬度不會撐破版面；最後一頁多兩個「如果」（太頻繁要等、key 被停用找服務提供者）
 - [ ] 2026-12-04 · LLOP 加密＋明文都通（ntu_easy_llm 0.6.0a5／LLOP SDK 0.4）· 步驟照 `docs/advanced-install.md`「AI 來源：接 LLOP」。請管理員在 LLOP 管理頁建 key，給你「API 網址＋key」。**明文**：`.venv\Scripts\llmop client add-plain --profile plain --api-link <API 網址>`（貼 key）→ 網頁「設定 → AI → 遠端服務 → API 金鑰 → LLOP」，設定檔選 plain（沒看到按重新整理）→ 詳細設定「回覆長度上限（token）」填 4096 以上 →「列出模型」→ 選一個 →「測一下」→「存起來」→ 在對話裡聊一句。**加密**：`.venv\Scripts\llmop client prepare --profile enc` → 把印出的 `public_key` 交給管理員、他建好 key 後給你 key 與 22 字的指紋 → `.venv\Scripts\llmop client add --profile enc --api-link <API 網址> --fingerprint <指紋> --test`（貼 key）→ 網頁改選設定檔 enc，同樣列出模型、測一下、聊一句。再故意把上限改回 1024、請它回答一題要想一下的題目；最後請它寫一篇很長的回答（直連的網址）· 明文與加密兩個設定檔都出現在下拉選單；`add --test` 印「Worker fingerprint matches; pinned」且測試請求成功；兩個都列得出模型、「測一下」是「✅ 通了！」或「接得通，但模型這次沒有回出字」（後者在對話裡要聊得通）、對話有回覆；上限 1024 時若回不出字，對話另有一則「⚠️ AI 來源的提醒」說思考把上限用光、建議 4096 以上（不是「格式看不懂／網址填錯」）；很長的回答約 100 秒時被切斷，畫面是一句錯誤而不是卡住（記下實際看到的字，回報給維護者）；畫面、紀錄、`config.json` 都看不到 key 與 API 網址的秘密路徑
+- [ ] 2026-12-29 · 有名字的工作者（ADR 0069）用真的 AI 派工 · 設定 `agent.subagents: true`；照 docs/workers.md 在 `data/agents/researcher.md` 放一個查資料的工作者（tools 只給查詢類工具），在終端機 `python -m synox workers approve researcher` 核准；聊天叫 AI「派查資料的人去查 X」 · AI 有用 researcher、回答有出處；追蹤檔（`agent.trace`）的子輪結果第一段有「工作者：researcher」
+- [ ] 2026-12-29 · `tools: none` 的工作者做不到寫入 · 放一個 `tools: none` 的工作者並核准，叫 AI 派它記一筆帳 · 它回報做不到或「需要使用者確認」，帳本沒有多一筆
+- [ ] 2026-12-29 · 改過的工作者檔不生效 · 核准 researcher 之後用記事本改一個字，再叫 AI 派工 · AI 的派工選項裡沒有 researcher；`python -m synox workers` 說「核准後被改過」；重新 approve 之後又有了
+- [ ] 2026-12-29 · 核准只能在電腦前親手做 · 在 Windows 的終端機跑 `python -m synox workers approve researcher < nul`（或從別的程式叫）· 顯示「要在這台電腦的終端機親手做」、沒有核准
 
 ## 測過了
 

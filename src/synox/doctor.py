@@ -605,6 +605,17 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
         out(line)
     problems += bad
 
+    # 有名字的工作者（agent/workers.py；docs/adr/0069）：沒有 agents/ 資料夾＝一行都沒有
+    try:
+        from synox.agent import workers as workers_mod
+        worker_lines, bad = workers_mod.doctor_lines(config.data_dir)
+        for line in worker_lines:
+            out(line)
+        problems += bad
+    except Exception as e:
+        out(f"• 工作者：❌ 讀不到（{type(e).__name__}）")
+        problems += 1
+
     # packs
     from synox.packs import envs
     from synox.packs import lock as pack_lock
