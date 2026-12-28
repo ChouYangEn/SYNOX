@@ -67,8 +67,7 @@ def test_task_runs_in_its_own_web_chat_and_completes(task_bot):
 
 
 def test_write_in_a_hub_task_needs_a_card_then_the_wake_turn_completes_it(task_bot):
-    bot, service = task_bot([{"tool": "note__add", "args": {"text": "買牛奶"}}, "我要先請你按確認。",
-                             "記好了：買牛奶。"])
+    bot, service = task_bot([{"tool": "note__add", "args": {"text": "買牛奶"}}, "記好了：買牛奶。"])
     out = _start(bot, service, "記一筆買牛奶")
     got = _get(service, out["task"])
     assert got["status"] == "input_required" and P.exit_code(got) == 5, got
@@ -76,7 +75,7 @@ def test_write_in_a_hub_task_needs_a_card_then_the_wake_turn_completes_it(task_b
     assert any(m.get("buttons") for m in _chat(bot, got["chat"])["messages"])     # 卡在那一段
     _press(bot, got["chat"])
     got = _get(service, out["task"])
-    assert got["status"] == "completed", got
+    assert got["status"] == "completed" and "記好了" in got["answer"], got
     listed = service.handle(P.CALL, {"tool": "note", "action": "list"}, "cli")
     assert "買牛奶" in listed["text"]
     assert notes is not None
