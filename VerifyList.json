@@ -353,6 +353,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pending", "last_run": null, "last_result": null
+    },
+    {
+      "id": "linked-quiet-log-and-local-caller",
+      "what": "連接服務的 log:false（成功、失敗、逾時、背景、長工作與取消都不在 job_logs 留內容、錯誤不附輸出、裝進來的工具照舊留）＋Origin.local（終端機與本機網頁為真；代理標頭、public_url、對外 Host、非 loopback、Telegram 為假；舊的二元組比較不壞）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_link_quiet.py", "tests/test_scope.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }
