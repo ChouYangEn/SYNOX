@@ -254,6 +254,17 @@ class ScanResult:
     def drop(self, reason: str) -> None:
         self.dropped[reason] = self.dropped.get(reason, 0) + 1
 
+    def summary(self) -> str:
+        """主控面板那一行（只有張數與原因代碼，沒有內容）。"""
+        if self.skipped:
+            return f"沒讀（{self.skipped}）"
+        if not self.shown and not self.dropped:
+            return ""
+        out = f"顯示 {self.shown} 則"
+        if self.dropped:
+            out += "；丟掉 " + "、".join(f"{k} {v}" for k, v in sorted(self.dropped.items()))
+        return out
+
 
 class Inbox:
     """post(text, level, data)：放進通知清單的那個函式（install 給的是 hub.store.add 給擁有者；測試給假的）。"""
@@ -491,7 +502,7 @@ def install(app, config) -> Optional[Inbox]:
         from synox import runtime
         rt = runtime.of(app)
         if rt is not None:
-            rt.loop.register(TASK_ID, "📮 收件夾", fn=lambda _ctx=None: box.scan(), interval=float(SCAN_INTERVAL),
+            rt.loop.register(TASK_ID, "📮 收件夾", fn=lambda _ctx=None: box.scan().summary(), interval=float(SCAN_INTERVAL),
                              timeout=60.0)
     except Exception:
         logging.exception("[INBOX] cannot register the inbox task")

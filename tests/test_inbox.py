@@ -169,6 +169,7 @@ def test_rate_limit_and_one_summary(box):
         drop(box, f"第 {i} 張")
     res = box.scan()
     assert res.shown == 3 and res.dropped == {"rate": 3}
+    assert res.summary() == "顯示 3 則；丟掉 rate 3"
     assert len(box.posted) == 4 and box.posted[-1][2].get("suppressed") is True
     assert "還有 3 張" in box.posted[-1][0]
     drop(box, "再一張")
