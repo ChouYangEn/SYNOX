@@ -342,7 +342,30 @@ def tighten_problems(m) -> List[str]:
                                                        for c in getattr(m, "commands", []) or []]
     for where, value in timeouts:
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > MAX_TIMEOUT_S:
-            out.append(f"{where} 最多 {MAX_TIMEOUT_S} 秒（要更久請做成服務自己的背景工作＋一個查狀態的 READ 指令）")
+            out.append(f"{where} 最多 {MAX_TIMEOUT_S} 秒（跑得久的寫入指令請宣告 \"events\": true 當長工作，"
+                       f"或做成服務自己的背景工作＋一個查狀態的 READ 指令）")
+    out += long_problems(m)
+    return out
+
+
+def long_problems(m) -> List[str]:
+    """長工作（packs/link_jobs.py；ADR 0067「長工作」）多守的：只放在寫入類指令；這一版不收 cancel／grace；
+    有長工作的服務不能有叫 jobs／cancel_job 的指令（那兩個名字留給看狀態與取消）。"""
+    from synox.packs import link_jobs
+    from synox.packs.manifest import norm_effect
+    out: List[str] = []
+    commands = [c for c in getattr(m, "commands", []) or [] if isinstance(c, dict)]
+    for c in commands:
+        name = c.get("name")
+        for key in link_jobs.NOT_YET:
+            if key in c:
+                out.append(f"commands.{name}.{key}：這一版還不支援「先請程式自己停」，停的時候一律連同子程序收掉；請拿掉 {key}")
+        if link_jobs.is_long(c) and norm_effect(c.get("effect")) not in ("WRITE", "DANGER"):
+            out.append(f"commands.{name}：長工作（events: true）只能放在寫入類的指令（effect WRITE 或 DANGER）")
+    if any(link_jobs.is_long(c) for c in commands):
+        clash = [c.get("name") for c in commands if c.get("name") in link_jobs.RESERVED]
+        if clash:
+            out.append(f"有長工作的服務不能有叫 {'、'.join(clash)} 的指令（留給看長工作與取消）")
     return out
 
 

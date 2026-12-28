@@ -755,6 +755,10 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
             problems += ai_problems(c["ai"], where)
         if "confirm" in c and not isinstance(c["confirm"], bool):
             problems.append(f"{where} 的 confirm 要是 true 或 false")
+        # events／idle_timeout／max_runtime：長工作（只對連接的本機服務生效；packs/link_jobs.py、ADR 0067「長工作」）
+        if any(k in c for k in ("events", "idle_timeout", "max_runtime")):
+            from synox.packs import link_jobs
+            problems += link_jobs.field_problems(c, where)
         if install and "summary" in c:
             problem = one_line_problem(c["summary"], f"{where} 的 summary")
             if problem:

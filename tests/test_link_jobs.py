@@ -1,0 +1,487 @@
+# -*- coding: utf-8 -*-
+"""連接的本機服務的長工作（packs/link_jobs.py、packs/cli_events.py；ADR 0067「長工作」）：
+進度事件把閒置計時歸零、沒有進度就收整棵樹、硬上限延不了、宣告超過上限被夾住、沒宣告的照舊 600 秒、
+取消、SYNOX 關掉時收掉、同一個服務一次一個、事件協定（MCP 欄位、不認得的忽略、結果信封不會被事件蓋掉）。
+
+一律假的 JobRunner（真的 JobRunner 的 deadline／extend／cancel／逾時邏輯，只把「開子程序」換成假的程序物件）、
+暫存資料夾、假的宣告；不執行任何外部程式、不開埠、不連網。"""
+
+import json
+import subprocess
+import threading
+import time
+from datetime import datetime, timedelta
+
+import pytest
+
+from conftest import OWNER_ID
+
+from isdtelekit.jobs.cli import last_json
+from isdtelekit.jobs.runner import Job, JobRunner
+
+from synox import procs
+from synox.packs import cli_events, link, link_jobs
+from synox.packs.manifest import read
+
+from test_pack_link import do_link, manifest, unlocked, write_service
+
+pytestmark = pytest.mark.usefixtures("no_sockets", "no_subprocess")
+
+
+@pytest.fixture(autouse=True)
+def _not_elevated(monkeypatch):
+    monkeypatch.setattr(link, "_probe", lambda: "")
+
+
+# ── 假的 JobRunner：只換掉「開程序」與「殺程序」，計時與狀態用真的 ─────────────
+
+class FakeProc:
+    def __init__(self):
+        self._ev = threading.Event()
+        self.returncode = None
+        self.pid = None
+        self.killed = False
+
+    def wait(self, timeout=None):
+        if not self._ev.wait(timeout):
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return self.returncode
+
+    def poll(self):
+        return self.returncode if self._ev.is_set() else None
+
+    def kill(self):
+        self.killed = True
+        self.exit(-9)
+
+    def exit(self, rc):
+        if not self._ev.is_set():
+            self.returncode = rc
+            self._ev.set()
+
+
+class FakeRunner(JobRunner):
+    def __init__(self, tmp_path):
+        self.now = datetime(2026, 1, 1, 9, 0, 0)
+        super().__init__(log_root=str(tmp_path / "job_logs"), poll_seconds=3600, clock=lambda: self.now)
+        self.dir = tmp_path / "job_logs"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.procs = {}
+        self.started = []
+
+    def start(self, name, argv, *, cwd=None, timeout=None, env=None, on_done=None, input_text=None,
+              deadline=None, **_kw):
+        job_id = str(next(self._ids))
+        log = self.dir / f"{job_id}.log"
+        log.write_bytes(b"")
+        job = Job(job_id, name, list(argv), cwd or ".", str(log), timeout, self.now, deadline=deadline)
+        proc = FakeProc()
+        with self._lock:
+            self._jobs[job_id] = job
+            self._handles[job_id] = (proc, None)
+        self.procs[job_id] = proc
+        self.started.append({"argv": list(argv), "timeout": timeout, "deadline": deadline, "stdin": input_text})
+        threading.Thread(target=self._watch, args=(job, on_done), daemon=True).start()
+        if deadline is not None:
+            self._track(job, None)
+        return job
+
+    @staticmethod
+    def _kill(process, win_job):
+        process.kill()
+
+    # 測試用
+    def write(self, job_id, *lines):
+        with open(self.dir / f"{job_id}.log", "ab") as f:
+            for line in lines:
+                f.write((line if isinstance(line, str) else json.dumps(line, ensure_ascii=False)).encode("utf-8") + b"\n")
+
+    def advance(self, seconds):
+        self.now += timedelta(seconds=seconds)
+        self.check_deadlines()
+
+
+class FakeCli:
+    def __init__(self, runner, problem=None):
+        self._jobs = runner
+        self.cwd = "."
+        self._problem = problem
+
+    def unavailable(self):
+        return self._problem
+
+    def _job_name(self, args):
+        return "svc_" + (args[0] if args else "")
+
+    def argv(self, *args):
+        return ["svc"] + list(args) + ["--json"]
+
+    def _env(self):
+        return {}
+
+
+class Api:
+    def __init__(self):
+        self.sent = []
+
+    def send_message(self, chat_id, text, **_kw):
+        self.sent.append(text)
+
+
+class Run:
+    """一次 start 的回呼：finish（拿到的 reply）、cleanup、結束的 Event。"""
+
+    def __init__(self):
+        self.replies = []
+        self.cleaned = 0
+        self.over = threading.Event()
+
+    def finish(self, reply):
+        self.replies.append(reply)
+        self.over.set()
+
+    def cleanup(self):
+        self.cleaned += 1
+        self.over.set()
+
+
+def start(jobs, runner, spec=None, *, pack="svc", lock=None, stdin=None, api=None, run=None):
+    run = run or Run()
+    api = api or Api()
+    job, text = jobs.start(pack=pack, group=pack, command="note", cli=FakeCli(runner), args=["note"], stdin=stdin,
+                           spec={"events": True, **(spec or {})}, api=api, chat_id=1, user=None,
+                           finish=run.finish, cleanup=run.cleanup, write_lock=lock)
+    return job, text, run, api
+
+
+PROGRESS = {"synox": "progress", "progress": 1, "total": 10, "message": "轉第 1 段"}
+
+
+# ── 協定（cli_events） ────────────────────────────────────────────────
+
+def test_event_lines_use_mcp_fields_and_ignore_the_unknown():
+    e = cli_events.parse(json.dumps({"synox": "progress", "progress": 3, "total": 10, "message": "轉第 3 段",
+                                     "x_extra": 1}))
+    assert (e.kind, e.progress, e.total, e.message) == ("progress", 3, 10, "轉第 3 段")
+    rpc = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 2, "progressToken": "t"}}
+    assert cli_events.parse(json.dumps(rpc)).progress == 2
+    assert cli_events.parse('{"synox": "heartbeat"}').kind == "heartbeat"
+    for line in ('{"synox": "log", "message": "x"}', '{"synox": "progress"}', '{"synox": "progress", "progress": "3"}',
+                 '{"synox": "progress", "progress": -1}', '{"ok": true}', "progress 3/10", "",
+                 json.dumps({"synox": "progress", "progress": 1, "message": "x" * 5000})):
+        assert cli_events.parse(line) is None, line
+    long_msg = cli_events.parse(json.dumps({"synox": "progress", "progress": 1, "message": "a\x1b[31m" + "字" * 500}))
+    assert len(long_msg.message) <= cli_events.MAX_MESSAGE + 1 and "\x1b" not in long_msg.message
+
+
+def test_result_is_the_last_non_event_json():
+    out = "\n".join([json.dumps({"ok": True, "n": 1}), json.dumps(PROGRESS), "雜訊", '{"synox": "heartbeat"}'])
+    assert last_json(out) == {"synox": "heartbeat"}               # 舊的 last_json 會把事件當結果
+    assert cli_events.result_of(out) == {"ok": True, "n": 1}
+    assert cli_events.result_of(json.dumps(PROGRESS)) is None
+
+
+def test_progress_must_increase_heartbeat_always_counts():
+    t = cli_events.Tracker()
+    assert t.feed(cli_events.Event("progress", 1, 10, "a")) is True
+    assert t.feed(cli_events.Event("progress", 1, 10, "a")) is False   # 一樣的不算
+    assert t.feed(cli_events.Event("progress", 0.5)) is False           # 倒退的不算
+    assert t.feed(cli_events.Event("heartbeat")) is True
+    assert t.feed(cli_events.Event("progress", 4)) is True
+    assert t.text().startswith("4/10（40%）")
+
+
+# ── 宣告 ─────────────────────────────────────────────────────────────
+
+def test_limits_are_clamped_and_default_to_the_maximum():
+    assert link_jobs.limits_of({"events": True}) == (600, 14400)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 99999, "max_runtime": 99999}) == (600, 14400)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 120, "max_runtime": 1800}) == (120, 1800)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 1, "max_runtime": 1}) == (30, 60)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 300, "max_runtime": 100}) == (300, 300)
+
+
+def test_field_shapes():
+    assert link_jobs.field_problems({"events": True, "idle_timeout": 60, "max_runtime": 600}, "c") == []
+    assert link_jobs.field_problems({"events": "yes"}, "c")
+    assert link_jobs.field_problems({"events": True, "idle_timeout": 0}, "c")
+    assert link_jobs.field_problems({"events": True, "max_runtime": True}, "c")
+    assert any("events" in p for p in link_jobs.field_problems({"max_runtime": 600}, "c"))
+    assert not link_jobs.is_long({"events": False}) and not link_jobs.is_long({})
+
+
+def _service(tmp_path, *commands, **cli_over):
+    raw = manifest()
+    raw["cli"]["commands"] += list(commands)
+    raw["cli"].update(cli_over)
+    folder = write_service(tmp_path / "svc", raw)
+    return read(folder)
+
+
+NOTE = {"name": "note", "argv": ["note"], "effect": "WRITE", "summary": "做影片筆記", "events": True,
+        "idle_timeout": 600, "max_runtime": 14400}
+
+
+def test_link_tightening_for_long_jobs(tmp_path):
+    assert link.tighten_problems(_service(tmp_path, NOTE)) == []
+    m = _service(tmp_path, {**NOTE, "effect": "READ"})
+    assert any("寫入類" in p for p in link.tighten_problems(m))
+    for key, value in (("cancel", "stdin"), ("grace", 5)):
+        m = _service(tmp_path, {**NOTE, key: value})
+        assert any("還不支援" in p for p in link.tighten_problems(m)), key
+    m = _service(tmp_path, NOTE, {"name": "jobs", "argv": ["jobs"], "effect": "READ", "summary": "x"})
+    assert any("jobs" in p for p in link.tighten_problems(m))
+
+
+def test_undeclared_commands_keep_the_600_second_cap(tmp_path):
+    m = _service(tmp_path, {"name": "slow", "argv": ["slow"], "effect": "WRITE", "summary": "x", "timeout": 601})
+    assert any("最多 600 秒" in p for p in link.tighten_problems(m))
+    assert link.tighten_problems(_service(tmp_path, {"name": "slow", "argv": ["slow"], "effect": "WRITE",
+                                                     "summary": "x", "timeout": 600})) == []
+    assert not link_jobs.is_long({"name": "slow", "timeout": 600})
+
+
+def test_manifest_rejects_bad_long_fields(tmp_path):
+    from synox.packs.manifest import ManifestError
+    raw = manifest()
+    raw["cli"]["commands"].append({**NOTE, "idle_timeout": "ten"})
+    folder = write_service(tmp_path / "svc", raw)
+    with pytest.raises(ManifestError, match="idle_timeout"):
+        read(folder, strict=True)
+
+
+# ── 計時（真的 JobRunner 的 deadline／extend／timeout） ─────────────────────
+
+def test_progress_resets_the_idle_timer(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, text, run, _api = start(jobs, runner)
+    assert job is not None and "#1" in text
+    rj = job.runner_job
+    assert runner.started[0]["deadline"] == runner.now + timedelta(seconds=600)
+    for _ in range(5):                                   # 每 500 秒有一次進度：跑了 2500 秒都沒被收
+        runner.advance(500)
+        runner.write(rj.id, "一般的雜訊行", {**PROGRESS, "progress": job.tracker.events + 1})
+        assert jobs.pump(job) == 1
+        assert rj.deadline == runner.now + timedelta(seconds=600)
+        runner.check_deadlines()
+        assert not rj.done.is_set()
+    runner.write(rj.id, {"ok": True, "message": "筆記好了"})
+    runner.procs[rj.id].exit(0)
+    assert run.over.wait(5)
+    assert run.replies[0].ok and run.replies[0].data == {"ok": True, "message": "筆記好了"}
+    assert job.state == link_jobs.COMPLETED and job.tracker.text().startswith("5/10")
+
+
+def test_no_progress_kills_the_tree_at_the_idle_timeout(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, _text, run, api = start(jobs, runner, {"idle_timeout": 120})
+    rj = job.runner_job
+    runner.write(rj.id, PROGRESS)
+    jobs.pump(job)
+    runner.write(rj.id, PROGRESS, PROGRESS)              # 一樣的進度不算（不延）
+    runner.advance(100)
+    jobs.pump(job)
+    runner.advance(21)
+    assert run.over.wait(5)
+    assert runner.procs[rj.id].killed                      # JobRunner.cancel／deadline＝收整棵樹（Windows 是 Job Object）
+    assert job.state == link_jobs.FAILED and job.why == link_jobs.WHY_IDLE
+    reply = run.replies[0]
+    assert not reply.ok and "沒有新的進度" in reply.error and "逾時" in reply.error
+    assert any("結束" in t for t in api.sent)
+
+
+def test_heartbeat_counts_as_alive(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 60})
+    runner.advance(50)
+    runner.write(job.runner_job.id, '{"synox": "heartbeat"}')
+    jobs.pump(job)
+    runner.advance(50)
+    assert not job.runner_job.done.is_set()
+    runner.procs[job.runner_job.id].exit(0)
+
+
+def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
+    monkeypatch.setattr(link_jobs, "IDLE_MIN_S", 0)
+    monkeypatch.setattr(link_jobs, "HARD_MIN_S", 0)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=0.02)
+    job, _text, run, _api = start(jobs, runner, {"idle_timeout": 0.1, "max_runtime": 0.4})
+    rj = job.runner_job
+    assert runner.started[0]["timeout"] == 0.4             # 硬上限＝JobRunner 的 timeout（沒有延長的方法）
+
+    def chatty():                                          # 一直印進度（閒置一直被延），硬上限照樣到
+        n = 1
+        while not rj.done.is_set():
+            runner.write(rj.id, {**PROGRESS, "progress": n})
+            n += 1
+            rj.done.wait(0.02)
+    threading.Thread(target=chatty, daemon=True).start()
+    assert run.over.wait(5)
+    assert job.why == link_jobs.WHY_HARD and job.state == link_jobs.FAILED
+    assert runner.procs[rj.id].killed and rj.timeout == 0.4
+    assert "小時的上限" in run.replies[0].error
+
+
+def test_declared_values_above_the_caps_are_clamped_when_started(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 86400, "max_runtime": 864000})
+    assert runner.started[0]["timeout"] == 14400
+    assert runner.started[0]["deadline"] == runner.now + timedelta(seconds=600)
+    assert runner.started[0]["stdin"] is None              # 沒宣告 stdin：照舊 DEVNULL
+    runner.procs[job.runner_job.id].exit(0)
+
+
+def test_cancel_stops_the_tree_and_does_not_call_finish(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    lock = threading.Lock()
+    job, _text, run, api = start(jobs, runner, lock=lock)
+    assert lock.locked()
+    assert jobs.cancel(job.id) is job
+    assert run.over.wait(5)
+    assert runner.procs[job.runner_job.id].killed
+    assert run.replies == [] and run.cleaned == 1
+    assert job.state == link_jobs.CANCELLED and job.why == link_jobs.WHY_USER
+    assert any("已取消" in t for t in api.sent)
+    assert not lock.locked()                               # 寫入還回去了
+    assert jobs.cancel(job.id) is None
+
+
+def test_synox_shutdown_kills_long_jobs(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, _text, run, api = start(jobs, runner)
+    assert [c["kind"] for c in procs.snapshot()] == ["link_job"]
+    assert procs.kill_all("shutdown") == 1               # app.on_stop／atexit 叫的那一個
+    assert run.over.wait(5)
+    assert runner.procs[job.runner_job.id].killed
+    assert job.state == link_jobs.CANCELLED and job.why == link_jobs.WHY_SHUTDOWN
+    assert any("不會活過重開" in t for t in api.sent)
+    assert procs.snapshot() == []
+
+
+def test_one_long_job_per_service_and_it_holds_the_write_slot(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    lock = threading.Lock()
+    job, _text, _run, _api = start(jobs, runner, lock=lock)
+    second, text, run2, _api2 = start(jobs, runner, lock=lock)
+    assert second is None and "已經有一個長工作" in text and run2.cleaned == 1
+    assert "正在做長工作 #1" in jobs.busy_text("svc", "svc")
+    other, _t, _r, _a = start(jobs, runner, pack="other")       # 別的服務不受影響
+    assert other is not None
+    runner.procs[job.runner_job.id].exit(0)
+    runner.procs[other.runner_job.id].exit(0)
+
+
+def test_a_short_write_holding_the_slot_refuses_the_long_job(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    lock = threading.Lock()
+    lock.acquire()
+    job, text, run, _api = start(jobs, runner, lock=lock)
+    assert job is None and "正在寫別的東西" in text and run.cleaned == 1 and runner.started == []
+    lock.release()
+
+
+def test_program_that_cannot_start_reports_and_frees_everything(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    lock = threading.Lock()
+    run = Run()
+    job, text = jobs.start(pack="svc", group="svc", command="note", cli=FakeCli(runner, problem="找不到 svc。"),
+                           args=["note"], stdin=None, spec={"events": True}, api=Api(), chat_id=1, user=None,
+                           finish=run.finish, cleanup=run.cleanup, write_lock=lock)
+    assert job is None and "找不到" in text and run.cleaned == 1 and not lock.locked()
+    assert jobs.running("svc") is None and procs.snapshot() == []
+
+
+def test_flood_without_newlines_is_dropped(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    job, _text, _run, _api = start(jobs, runner)
+    with open(runner.dir / f"{job.runner_job.id}.log", "ab") as f:
+        f.write(b"x" * (cli_events.MAX_LINE * 3))
+    assert jobs.pump(job) == 0 and job._buf == b""
+    runner.procs[job.runner_job.id].exit(0)
+
+
+# ── 經過 loader：連接的服務、聊天指令 ────────────────────────────────────
+
+def _linked_bot(tmp_path, make_bot, *, writer=True):
+    raw = manifest()
+    raw["cli"]["commands"].append(NOTE)
+    folder, data, _cfg, _ = do_link(tmp_path, tmp_path / "svc", raw=raw)
+    if writer:
+        link.set_writer(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    bot = make_bot(pack_dirs=(folder,), lock_packs=False)
+    runner = FakeRunner(tmp_path)
+    bot.app.jobs = runner
+    return bot, runner, data
+
+
+def test_long_command_through_chat_reports_and_sends_the_result_back(tmp_path, make_bot, monkeypatch):
+    from isdtelekit.jobs import cli as jobs_cli
+    calls = []
+    monkeypatch.setattr(jobs_cli.JsonCli, "call", lambda self, *a, **k: calls.append(a) or jobs_cli.CliReply(0, {"ok": True}))
+    bot, runner, _data = _linked_bot(tmp_path, make_bot)
+    assert bot.app.registry.node("ledger.jobs") is not None and bot.app.registry.node("ledger.cancel_job") is not None
+    bot.say(OWNER_ID, "/ledger_note")
+    bot.app.tasks.wait(5)
+    assert any("長工作 #1" in t for t in bot.texts(OWNER_ID))
+    assert len(runner.started) == 1 and runner.started[0]["timeout"] == 14400 and calls == []
+    rj = runner.get("1")
+
+    bot.say(OWNER_ID, "/ledger_add 5")                     # 同一個服務的一般寫入：不排隊，直接說
+    bot.app.tasks.wait(5)
+    assert calls == [] and any("正在做長工作 #1" in t for t in bot.texts(OWNER_ID))
+    bot.say(OWNER_ID, "/ledger")                           # READ 不受影響
+    bot.app.tasks.wait(5)
+    assert calls == [("month",)], bot.texts(OWNER_ID)[-3:]
+
+    runner.write(rj.id, {**PROGRESS, "progress": 3})
+    link_jobs.manager(bot.app).pump(link_jobs.manager(bot.app).get("1"))
+    bot.say(OWNER_ID, "/ledger_jobs")
+    bot.app.tasks.wait(5)
+    assert any("#1 note" in t and "3/10" in t for t in bot.texts(OWNER_ID))
+
+    runner.write(rj.id, {"ok": True, "message": "筆記好了"})
+    runner.procs[rj.id].exit(0)
+    item = link_jobs.manager(bot.app).get("1")
+    for _ in range(100):
+        if item.state != link_jobs.WORKING:
+            break
+        time.sleep(0.05)
+    bot.app.tasks.wait(5)
+    texts = bot.texts(OWNER_ID)
+    assert item.state == link_jobs.COMPLETED
+    assert any("結束" in t for t in texts) and any("筆記好了" in t for t in texts)
+
+
+def test_cancel_from_chat_needs_the_writer_and_stops_the_job(tmp_path, make_bot):
+    bot, runner, data = _linked_bot(tmp_path, make_bot)
+    bot.say(OWNER_ID, "/ledger_note")
+    bot.app.tasks.wait(5)
+    rj = runner.get("1")
+    bot.say(OWNER_ID, "/ledger_cancel_job 9")
+    bot.app.tasks.wait(5)
+    assert any("沒有在跑的長工作 #9" in t for t in bot.texts(OWNER_ID))
+    bot.say(OWNER_ID, "/ledger_cancel_job 1")
+    bot.app.tasks.wait(5)
+    assert rj.done.wait(5) and runner.procs[rj.id].killed
+    item = link_jobs.manager(bot.app).get("1")
+    for _ in range(100):
+        if item.state != link_jobs.WORKING:
+            break
+        time.sleep(0.05)
+    assert item.state == link_jobs.CANCELLED
+
+    from isdtelekit.core.registry import AI, TYPED
+    from synox import policy
+    user = bot.app.dispatcher.user_manager.get_or_create(OWNER_ID)
+    link.set_writer(data, "ledger", False, by=OWNER_ID, via="console")
+    assert not policy.decide(bot.app, user, bot.app.registry.node("ledger.cancel_job"), via=TYPED).allowed
+    assert policy.decide(bot.app, user, bot.app.registry.node("ledger.jobs"), via=TYPED).allowed
+    from synox.agent.loop import ai_decision                # 兩個都不給 AI
+    assert ai_decision(bot.app, user, bot.app.registry.node("ledger.jobs")) is None
+
+
+def test_writer_off_means_no_long_job(tmp_path, make_bot):
+    bot, runner, _data = _linked_bot(tmp_path, make_bot, writer=False)
+    bot.say(OWNER_ID, "/ledger_note")
+    bot.app.tasks.wait(5)
+    assert runner.started == [] and any("只能讀" in t for t in bot.texts(OWNER_ID))

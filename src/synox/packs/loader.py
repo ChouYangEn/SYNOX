@@ -63,7 +63,7 @@ from isdtelekit.core.registry import DANGER, READ, WRITE, Field
 from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
-from synox.packs import envs, kit, packwarn, render
+from synox.packs import envs, kit, link_jobs, packwarn, render
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -907,11 +907,20 @@ def _install_cli(app, pack: Pack) -> None:
 
             # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
             serial = pack.link is not None and cmd.effect in (WRITE, DANGER)
+            # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
+            # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
+            long_job = pack.link is not None and link_jobs.is_long(by_name.get(cmd.name) or {})
 
             def call_and_finish():
                 try:
                     if serial:
                         from synox.packs import link as pack_link
+                        busy = link_jobs.manager(app).busy_text(m.name, m.group)
+                        if busy:                         # 長工作占著寫入：直接說，不排隊等好幾個小時
+                            habits.remove_prefs_file(prefs_path)
+                            say(api, chat_id, busy)
+                            done.set()
+                            return
                         with pack_link.lock_for(pack):
                             reply = cli.call(*argv, **timeout)
                     else:
@@ -922,6 +931,18 @@ def _install_cli(app, pack: Pack) -> None:
                 finish(reply)
 
             try:
+                if long_job:
+                    from synox.packs import link as pack_link
+
+                    def cleanup():
+                        habits.remove_prefs_file(prefs_path)
+                        done.set()
+                    _job, text = link_jobs.manager(app).start(
+                        pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
+                        spec=by_name.get(cmd.name) or {}, api=api, chat_id=chat_id, user=user, finish=finish,
+                        cleanup=cleanup, write_lock=pack_link.lock_for(pack) if serial else None)
+                    say(api, chat_id, text)
+                    return
                 if cmd.background and serial:
                     say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
                     app.tasks.run(call_and_finish, name=f"pack-{m.name}-{cmd.name}")
@@ -1001,6 +1022,8 @@ def _install_cli(app, pack: Pack) -> None:
                            # 網頁工具頁的表單說明（pack.json fields[].help；只給人看，不進 AI 的 schema）
                            "help": {f["name"]: f["help"] for f in c.get("fields") or []
                                     if isinstance(f.get("help"), str) and f["help"].strip()}}
+    if pack.link is not None and any(link_jobs.is_long(c) for c in m.commands):
+        link_jobs.install_leaves(app, pack)        # /<群組>_jobs、/<群組>_cancel_job（ADR 0067「長工作」）
 
 
 def tampered_text(m: Manifest, changes: List[str]) -> str:
