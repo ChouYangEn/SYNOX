@@ -166,7 +166,8 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
 | `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
-沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內
+沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`、
+`job_quiet/`——不留紀錄的指令跑的時候暫放、讀完就刪的輸出，ADR 0067）不在範圍內
 （`agent_trace` 每一行自己帶 `"v": 1`，讀的程式照它分辨，[adr/0048](adr/0048-turn-kernel.md) §6）。
 `config.json` 多了選填的 `agent` 區塊（ADR 0048 §7）：只加不改、沒寫＝預設、舊版讀到不認得的頂層鍵本來就忽略，所以 `schema_version` 不升。
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。

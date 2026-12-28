@@ -105,7 +105,7 @@ synox-sdk zip .
 |---|---|
 | 刪除前先問人看過資料 | `raise Confirm("要刪 3 筆")` |
 | 存 token、密碼 | 在 `pack.json` 宣告 `auth.fields`，程式裡 `secret("欄位名")` 取值（使用者在工具頁「連接」填；不要印出來） |
-| 知道是誰叫的／擋掉 AI 呼叫 | `caller()`、`require_human()` |
+| 知道是誰叫的／擋掉 AI 呼叫／只收這台電腦的請求 | `caller()`、`require_human()`、`caller().local` |
 | 失敗時告訴 SYNOX 怎麼辦 | `fail("code", "訊息", remedy="needs_config")`，見 [tool-health.md](tool-health.md) |
 | 要給別人用、驗證不是被改過 | `synox-sdk keygen`／`sign`／`verify`，見 [sdk.md](sdk.md) 與 [signing.md](signing.md) |
 | 同一個檔當 MCP server 給別的 AI 用戶端 | `python tool.py --mcp`，見 [sdk.md](sdk.md)「serve()」 |

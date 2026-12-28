@@ -10,6 +10,7 @@
   [0024](0024-tool-apps-services.md) §3.1（本機的埠誰都可以去聽）、[0026](0026-remote-tool-apps.md)（手機入口；不變）、[0044](0044-data-versions-and-migrations.md)（鎖多欄位＝資料格式改動）、
   [security.md](../security.md)「五關」「運行空間」。待合併分支上的 0060（摘要卡）、0061（工具宣告的排程）是「等人處理的事」那一段的依據。
 - 長工作（2026-12-29 補）：`src/synox/packs/link_jobs.py`、`packs/cli_events.py`、`sandbox.grants_for`；測試 `tests/test_link_jobs.py`。
+- 不留紀錄的指令、本機的請求（2026-12-29 補）：`src/synox/packs/quiet_jobs.py`、`guard/origin.py`（`local`）；測試 `tests/test_link_quiet.py`。
 - 程式（預計）：`src/synox/packs/link.py`（0039 的）、`packs/lock.py`（`link.binding`、`link.writer`）、`packs/manifest.py`（連接的收緊、`kind: "http"`）、
   `packs/http_local.py`（新：loopback 客戶端）、`policy.py`（寫入權的條件）、`doctor.py`、`web/server.py`＋設定頁。
 - 標籤：**已查證**／**推測**／**待實測**。
@@ -101,6 +102,28 @@
 
 **代價**：沒看取消檔的程式、閒置與硬上限到了，都是硬收（寫到一半的輸出檔可能壞掉）；SYNOX 重開時跑到一半的長工作就沒了，要重新叫。
 閒置的精度大約 ±15 秒（runtime 任務每 5 秒讀一次、JobRunner 每 10 秒看一次期限）。進度訊息是服務印的文字，只給人看、不進 AI、截長、拿掉控制字元。
+
+## 不留紀錄的指令、本機的請求（2026-12-29 補；仍是提案的一部分）
+
+兩件都只**收緊**，沒有放寬任何一條。程式：`src/synox/packs/quiet_jobs.py`、`guard/origin.py`、`web/server.py`、`packs/kit.py`、`sdk/author.py`；
+測試 `tests/test_link_quiet.py`。
+
+| # | 決定 |
+|---|---|
+| P1 | 連接的服務的指令可以宣告 `"log": false`＝**輸出不留在工作紀錄**。沒寫或 `true`＝照舊（輸出整份進 `data/job_logs`，30 天後刪） |
+| P2 | 標了的指令：輸出寫到 `data/job_quiet/<亂數>.out`（不在 `job_logs`、備份不收），SYNOX 讀完結果就刪；`job_logs` 只留一個小檔：哪個指令、何時開始與結束、狀態、結束碼、輸出幾個位元組。給人看的回覆、給 AI 的結果照常（那是當次對話用的） |
+| P3 | 錯誤訊息不帶輸出：「沒有回 JSON」不附輸出的最後一段。工具自己的失敗信封（`reason`／`message`）照舊——那是工具自己寫給人看的一句話 |
+| P4 | 成功、失敗、逾時、背景、長工作（含取消、閒置與硬上限）都一樣：結束就刪；刪不掉的（孫程序還開著檔）下次載入那個服務時清（正在跑的不碰） |
+| P5 | **只對連接的本機服務生效**：裝進來的工具寫了也照舊留紀錄（第三方工具不能把自己的輸出從擁有者查問題的紀錄裡藏起來）。形狀（要是布林）在第 1 關查 |
+| P6 | 來源多一個「**本機的請求**」旗標（`Origin.local`）：終端機一定是；網頁只有過了 `guard.web_api.is_local`（對方是 loopback、Host 對、沒有代理標頭、沒設對外網址、不在容器）才是；聊天、手機入口、AI 代叫、排程、背景工作一律不是（誰傳 true 都改回 false）。**不用「來源是 127.0.0.1」判斷**：經中繼或反向代理進來的到本機時來源也是 127.0.0.1 |
+| P7 | 工具看得到、改不了：python 工具 `kit.caller().local`；子程序工具 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`）。`caller()` 照舊是 `(kind, human)` 二元組（舊工具的比較、拆包不壞），`local` 是另外的屬性；舊版 SYNOX 沒給＝false |
+
+**為什麼**：會把私人內容整篇印出來的指令（例如讀一篇日記全文）要等 P1–P4 才能接（工作紀錄留 30 天，那種全文不該在那裡）；影片筆記這類工具要能「只收這台電腦的請求」，
+但伺服器版設了 `public_url` 時，從外面經反向代理進來的網頁請求種類也是 `web`，工具分不出來（P6–P7）。
+
+**代價與不做**：指令的參數（argv）照舊出現在 SYNOX 主程式 log 的「started」那一行（vendor `JobRunner` 印的，不改 vendor）——
+不想留下來的內容走 `stdin`（`commands[].stdin`）。對話紀錄（網頁的對話、聊天通道）照舊有回覆的內容。`local` 是「自己再檢查一次」，
+不是邊界：真正的邊界仍是 `callers`、寫入權與核准。工具站（`web.app`）與 MCP 工具這一版沒有 `local`（一律 false）。
 
 ## 資料格式（[0044](0044-data-versions-and-migrations.md)）
 

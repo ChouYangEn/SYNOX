@@ -193,7 +193,8 @@ Web UI 設定頁上傳、點兩下 `.synoxpack`（精靈裡勾過的話，`Insta
   已經裝好的舊工具載入時，壞掉的那一條當作沒寫。
 - 安裝報告多一行白話（「/demo_export 只收你本人；/demo_rm_all 一定要先用手機驗證器解鎖」）。升級時拿掉或放寬一條＝紅字，新增或收緊＝一般字。
 - 工具自己也能再檢查一次（多一層，不是邊界）：python 工具用 `kit.caller()`、`kit.require_human()`；子程序工具用 `synox_sdk` 的
-  `caller()`、`require_human()`（SDK 0.2.3 起，見 docs/sdk.md）。
+  `caller()`、`require_human()`（SDK 0.2.3 起，見 docs/sdk.md）。`caller().local`＝這台電腦送來的（終端機、這台電腦的瀏覽器；
+  經對外網址、反向代理、中繼的網頁不算；ADR 0067「本機的請求」）。
 
 ### `agent` 區塊（給 AI 的登記，[ADR 0030](adr/0030-tool-registration-index.md)）
 
@@ -687,6 +688,30 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**（要做請重新叫）。
 `stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 14400 秒（SYNOX 的天花板，寫更大的當 14400）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
 程式在 `packs/link_jobs.py`（計時、收程序）與 `packs/cli_events.py`（事件格式）。
+
+**輸出不留紀錄**（[ADR 0067](adr/0067-local-service-bridge.md)「不留紀錄的指令」；會把私人內容整篇印出來的指令，例如讀一篇日記全文）：
+在那個指令多寫 `"log": false`
+
+```json
+{"name": "show", "argv": ["show", "--day={day}"], "effect": "READ", "summary": "讀一天", "log": false,
+ "fields": [{"name": "day", "ask": "哪一天", "required": true}]}
+```
+
+| | 沒寫或 `"log": true`（預設） | `"log": false` |
+|---|---|---|
+| `data/job_logs` | 輸出整份留 30 天 | 只留一個小檔：哪個指令、何時開始與結束、狀態、結束碼、輸出幾個位元組（沒有內容） |
+| 跑的時候輸出放哪 | `data/job_logs/<日期>/…` | `data/job_quiet/<亂數>.out`（備份不收），SYNOX 讀完結果就刪 |
+| 「沒有回 JSON」的錯誤 | 附輸出的最後 300 字 | 只說有幾個位元組 |
+| 給人看的回覆、給 AI 的結果 | 照常 | 照常（那是當次對話用的） |
+
+成功、失敗、逾時、背景、長工作（含取消）都一樣。刪不掉的（例如它開的孫程序還開著那個檔）下一次載入這個服務時清。
+注意：**參數（argv）照舊會出現在 SYNOX 主程式 log 的「started」那一行**——不想留下來的內容請走 `stdin`（`commands[].stdin`），不要放參數；
+工具自己的失敗信封（`reason`／`message`）照舊顯示，不要把私人內容寫進去；對話紀錄照舊有回覆的內容。
+**只有連接的本機服務有這個**；裝進來的工具寫了 `"log": false` 也照舊留紀錄。程式在 `packs/quiet_jobs.py`。
+
+**是不是這台電腦送來的**：工具可以看 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`；python 工具 `kit.caller().local`）。
+終端機、這台電腦的瀏覽器＝`true`；經對外網址（`public_url`）、反向代理、中繼、手機入口的網頁，聊天、AI 代叫、排程＝`false`。
+想讓某個指令只收這台電腦的請求，就在程式裡檢查它（多一層，不是邊界；邊界仍是 `callers` 與寫入權）。見 [sdk.md](sdk.md)「caller()」。
 
 指令：`python -m synox link <資料夾> [--yes] [--trust-publisher <名字>]`、`python -m synox unlink <名字>`（不碰服務的任何檔）、
 `python -m synox links`（狀態：✅ 核准有效／⚠️ 改過了／❓ 資料夾不見了／❌ 宣告不合／⛔ SYNOX 以系統管理員身分在跑）。

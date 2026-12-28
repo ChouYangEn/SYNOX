@@ -97,7 +97,7 @@ SynoxApp.ready(function () {
 
 `pack.json` 可以寫 `"callers": {"指令名": ["human"]}`（這個指令只收你本人；AI、排程、手機入口都不行）與 `"stepup": ["指令名"]`
 （一定要先用手機驗證器解鎖）。畫面上的動作對到同名的指令，所以收緊也套在畫面上（手機入口的來源是 `remote`）。
-程式裡可以用 `kit.caller()` 看這一次是誰叫的、`kit.require_human()` 自己再檢查一次（多一層，不是邊界）。詳見 [pack-format.md](pack-format.md)「範圍」。
+程式裡可以用 `kit.caller()` 看這一次是誰叫的、`kit.require_human()` 自己再檢查一次（多一層，不是邊界）；`kit.caller().local`＝這台電腦送來的（工具站的請求這一版一律 `False`）。詳見 [pack-format.md](pack-format.md)「範圍」。
 
 ## 測試
 

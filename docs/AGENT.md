@@ -397,6 +397,10 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`／`HARD_MAX_S` 只能往嚴改；
     沙盒的 `RuntimeMaxSec` 要等於硬上限；每個長工作要在 `procs` 帳本（SYNOX 關掉一起收，不活過重開）；讀輸出是 runtime 任務 `link.jobs`；
     事件的文字不進 AI；只有宣告了 `events` 的指令才解析事件行。測試用假的 JobRunner（`tests/test_link_jobs.py`）。
+    **不留紀錄**（`commands[].log: false`；`packs/quiet_jobs.py`，ADR 0067 P1–P5）：只對連接的服務生效（`loader.quiet_name` 看 `pack.link`），
+    輸出放 `data/job_quiet/`、讀完結果就 `scrub`（`job_logs` 只留摘要、錯誤不附輸出）；新增叫子程序的路（面板、背景、長工作以外的）也要走
+    `make_cli(…, quiet=…)`，不要直接 `JsonCli(app.jobs, …)` 繞過。**本機的請求**（`Origin.local`，P6–P7）：只有 `console` 與過了
+    `guard.web_api.is_local` 的 `web` 是 true（`web/server.web_origin`）；不要用來源位址判斷、不要讓其他種類變成 true。測試 `tests/test_link_quiet.py`。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；
