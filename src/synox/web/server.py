@@ -125,9 +125,20 @@ def in_container(environ=None, exists=os.path.exists) -> bool:
     return str(environ.get(CONTAINER_ENV, "")).strip() == "1" or any(exists(p) for p in CONTAINER_MARKERS)
 
 
-def web_origin(session: Session) -> "guard_origin.Origin":
-    """主機台的來源：surface＝"web:"＋這個登入的代號（防偽造 token 的雜湊前 16 碼；兩個登入不一樣，不洩漏 cookie）。"""
-    return guard_origin.Origin("web", int(session.tg_id), surface="web:" + digest(session.csrf)[:16])
+def web_origin(session: Session, local: bool = False) -> "guard_origin.Origin":
+    """主機台的來源：surface＝"web:"＋這個登入的代號（防偽造 token 的雜湊前 16 碼；兩個登入不一樣，不洩漏 cookie）。
+    local：這個請求過了 guard.web_api.is_local（這台電腦的瀏覽器；工具用 kit.caller().local／SYNOX_CALLER_LOCAL 看得到）。"""
+    return guard_origin.Origin("web", int(session.tg_id), surface="web:" + digest(session.csrf)[:16], local=bool(local))
+
+
+def _local_request(ui, headers) -> bool:
+    """這個請求是不是這台電腦的瀏覽器（沿用 guard.web_api.is_local；不看「來源是 127.0.0.1」）。出錯＝不是。"""
+    from synox.guard.web_api import is_local
+    try:
+        return bool(is_local(ui, headers))
+    except Exception:
+        logging.exception("[WEB] is_local failed (treated as not local)")
+        return False
 
 HOST = "127.0.0.1"                    # 只綁這個；要對外由營運者自己架反向代理＋TLS（docs/security.md）。
 #                                       唯一的例外是 SYNOX 自己的容器（bind_host，docs/docker.md「為什麼容器裡綁 0.0.0.0 是安全的」）
@@ -480,7 +491,7 @@ class WebUI:
         """認出登入之後，這個請求裡做的每件事來源都是 web（ADR 0025 §2）；surface 分得出是哪一個登入。"""
         if session is None:
             return self._route(method, target, headers, body, session)
-        with guard_origin.using(web_origin(session)):
+        with guard_origin.using(web_origin(session, _local_request(self, headers))):
             return self._route(method, target, headers, body, session)
 
     def _route(self, method: str, target: str, headers: Dict[str, str], body: bytes,
@@ -518,7 +529,7 @@ class WebUI:
                 return self.login_post(headers, body)
             m = PANEL_RE.match(path)
             if m and method == "GET":                   # 隔開的面板：只認票、不看 cookie（所以在 /api/ 的檢查之前）
-                return self.panel_ticketed(m.group(1), m.group(2), m.group(3))
+                return self.panel_ticketed(m.group(1), m.group(2), m.group(3), headers)
             m = re.match(r"^/tutorials/([a-z][a-z0-9_-]{0,31})/?$", path)
             if m and method == "GET":
                 return self.tutorial(m.group(1))
@@ -761,7 +772,7 @@ class WebUI:
             return None
         return self.app.users.get_or_create(found.tg_id), session
 
-    def panel_ticketed(self, name: str, ticket: str, route: Optional[str]) -> Resp:
+    def panel_ticketed(self, name: str, ticket: str, route: Optional[str], headers=None) -> Resp:
         nothing = _page(404, "找不到", "沒有這一頁。")        # 票不對、過期、別的 pack 的：一律一樣的 404，不說為什麼
         found = self._panel_session(name, ticket)
         if found is None:
@@ -779,7 +790,7 @@ class WebUI:
         fn = pack.web_routes.get(route)
         if route not in pack.manifest.web.get("api", []) or fn is None:
             return _err(404, "沒有這個資料。")
-        with guard_origin.using(web_origin(session)):          # 跟 /api/packs/<name>/<route> 一樣算「網頁、這個登入」
+        with guard_origin.using(web_origin(session, _local_request(self, headers or {}))):   # 跟 /api/packs/<name>/<route> 一樣算「網頁、這個登入」
             data = fn(user)
         # 標頭：面板是 opaque origin，fetch 送出的 Origin 是 "null"、不帶 cookie（我們也不要 cookie）。
         # - Access-Control-Allow-Origin: null＋Vary: Origin：讓面板讀得到回應；不給 Allow-Credentials（票就是唯一的憑證）。

@@ -1085,18 +1085,39 @@ def context() -> Context:
 
 HUMAN_CALLERS = ("telegram", "discord", "web", "console")
 NOT_HUMAN = "這個動作要你本人在 Telegram 或 SYNOX 網頁做"
+LOCAL_CALLERS = ("web", "console")      # 只有這兩種可能是「這台電腦送來的」
 
 
-class Caller(NamedTuple):
+class _CallerTuple(NamedTuple):
     kind: str          # telegram／discord／web／console／remote／ai／schedule／system／unknown
     human: bool
 
 
+class Caller(_CallerTuple):
+    """(kind, human) 這個二元組照舊（`== ("web", True)`、`kind, human = caller()` 都照舊能用）；
+    `.local` 是另外掛的屬性：這台電腦送來的（SYNOX_CALLER_LOCAL=1）；舊版 SYNOX 沒給＝False。"""
+
+    def __new__(cls, kind: str, human: bool, local: bool = False):
+        self = super().__new__(cls, kind, human)
+        self._local = bool(local)
+        return self
+
+    @property
+    def local(self) -> bool:
+        return bool(getattr(self, "_local", False))
+
+    def __repr__(self) -> str:
+        return f"Caller(kind={self.kind!r}, human={self.human!r}, local={self.local!r})"
+
+
 def caller() -> Caller:
     """這一次是誰叫的（SYNOX 給的環境變數 SYNOX_CALLER；舊版 SYNOX 沒給＝unknown）。看得到、改不了；
-    「自己再檢查一次」用，真正的邊界是 SYNOX 的 callers 宣告（pack.json）。"""
+    「自己再檢查一次」用，真正的邊界是 SYNOX 的 callers 宣告（pack.json）。
+    local：是不是這台電腦送來的（環境變數 SYNOX_CALLER_LOCAL 是 "1"，而且 kind 是 web 或 console）——
+    終端機，或這台電腦的瀏覽器；經對外網址、反向代理、中繼、手機入口的網頁都不算。沒給或看不懂＝False。"""
     kind = _env("SYNOX_CALLER") or "unknown"
-    return Caller(kind, kind in HUMAN_CALLERS)
+    local = _env("SYNOX_CALLER_LOCAL") == "1" and kind in LOCAL_CALLERS
+    return Caller(kind, kind in HUMAN_CALLERS, local)
 
 
 def require_human() -> None:

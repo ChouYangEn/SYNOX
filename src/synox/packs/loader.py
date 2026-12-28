@@ -672,6 +672,12 @@ def _caller_kind() -> str:
     return origin.current().kind
 
 
+def _caller_local() -> str:
+    """"1"＝這台電腦送來的（Origin.local：終端機，或過了 guard.web_api.is_local 的網頁）；其他一律 "0"。"""
+    from synox.guard import origin
+    return "1" if origin.current().local else "0"
+
+
 def context_env(m: Manifest, config, values: Dict[str, str], secret_fields=()) -> Dict[str, str]:
     """synox_sdk 的 context()／secret() 讀的環境變數（每次呼叫照下令的人；蓋過 pack 自己寫的同名變數）：
     SYNOX_USER_DATA_DIR、SYNOX_TG_ID、SYNOX_MODE（personal｜server）、SYNOX_PACK_DIR、SYNOX_PACK_NAME，
@@ -681,6 +687,8 @@ def context_env(m: Manifest, config, values: Dict[str, str], secret_fields=()) -
            "SYNOX_PACK_DIR": values.get("pack_dir") or m.folder, "SYNOX_PACK_NAME": m.name,
            # 誰叫的（ADR 0025 §2；synox_sdk 的 caller()／require_human() 讀）：只有種類，看得到、改不了
            "SYNOX_CALLER": _caller_kind(),
+           # 是不是這台電腦送來的（ADR 0067「本機的請求」；synox_sdk 的 caller().local 讀）：經中繼／對外網址的網頁是 "0"
+           "SYNOX_CALLER_LOCAL": _caller_local(),
            # P7：packs.lock 鎖每一個檔（含 __pycache__）；子程序的 python 不准在 pack 資料夾裡寫 .pyc
            "PYTHONDONTWRITEBYTECODE": "1",
            # 審查 C #C2：子程序的 python 不讀使用者層的 site-packages（%APPDATA%\Python、~/.local 裡的 .pth 會在
