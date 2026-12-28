@@ -358,8 +358,7 @@ def _finish_page(tmp_path, monkeypatch):
     monkeypatch.setattr(pages.logic, "save", lambda path, cfg, *a, **k: cfg)
     monkeypatch.setattr(pages.logic, "web_login_link", lambda path: "http://127.0.0.1:1/login")
     monkeypatch.setattr(pages.shortcuts, "create_desktop_shortcut", lambda root_: None)
-    monkeypatch.setattr(pages.shortcuts, "enable_autostart", lambda root_: "x")
-    monkeypatch.setattr(pages.shortcuts, "disable_autostart", lambda: None)
+    monkeypatch.setattr(pages, "apply_autostart", lambda wanted, root_, data: [])     # ADR 0070（test_autostart_ui）
     calls["assoc"] = []
     monkeypatch.setattr(pages.shortcuts, "register_synoxpack", lambda root_: calls["assoc"].append("register"))
     monkeypatch.setattr(pages.shortcuts, "unregister_synoxpack", lambda: calls["assoc"].append("unregister"))

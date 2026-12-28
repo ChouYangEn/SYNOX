@@ -36,7 +36,7 @@
     claude_failed         = 'Could not open the window that installs Claude Code: {0}. You can use "One-click install (PowerShell)" on the AI page of the setup wizard later.'
     all_tools_later       = '"Install every tool" is still being built, so nothing extra is installed this time. You can pick tools on the Tools page of the SYNOX web page later.'
     autostart_on          = 'Start at sign-in is set up: {0}'
-    autostart_failed      = 'Could not set up start at sign-in (setup continues).'
+    autostart_failed      = 'Start at sign-in was not set up (setup continues): open SYNOX with the desktop shortcut for now; after fixing what is shown above, run .venv\Scripts\python.exe -m synox autostart on to try again.'
     system_python         = 'You chose -UseSystemPython: using a Python already installed on this PC (advanced).'
     system_python_warning = 'Note: Python on each PC (Conda, Microsoft Store, different versions) is different, which makes problems harder to track down; if there is no Python, winget installs one (this changes the PC''s settings). The Microsoft Store python shortcut is never used. To go back to SYNOX''s own Python: Uninstall.bat env, then double-click Setup.bat.'
     venv_outside          = 'The current .venv was made with a Python outside the SYNOX folder ({0}); it keeps working. To switch to SYNOX''s own Python: Uninstall.bat env, then double-click Setup.bat.'

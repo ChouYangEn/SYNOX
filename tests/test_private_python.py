@@ -274,8 +274,8 @@ def test_wizard_autostart_default_follows_the_setup_plan(value, expect, tmp_path
     seen = []
     root, wiz, calls, widgets = _finish_page(tmp_path, monkeypatch)     # 完成頁照環境變數決定預設勾不勾
     try:
-        monkeypatch.setattr(pages.shortcuts, "enable_autostart", lambda root_: seen.append("enable"))
-        monkeypatch.setattr(pages.shortcuts, "disable_autostart", lambda: seen.append("disable"))
+        monkeypatch.setattr(pages, "apply_autostart",
+                            lambda wanted, root_, data: seen.append("enable" if wanted else "disable") or [])
         wiz.next_btn.invoke()
         assert seen == [expect]
     finally:

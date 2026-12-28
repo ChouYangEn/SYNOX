@@ -7,6 +7,7 @@ r"""
                                   只能在這台電腦前、本人在終端機打字確認；SYNOX 拿著系統管理員權限、或別的帳號寫得進 SYNOX
                                   資料夾 → 拒絕（osident.py）。開好之後收掉舊的「啟動」資料夾 SYNOX.cmd／.lnk（不要兩個都開）
     synox autostart off           刪掉這一份的工作（不需要確認：只會變少）
+    enable_from_setup / disable_from_setup   安裝精靈與 Setup.bat 的「開機自動啟動」勾選（同一套檢查；舊的「啟動」資料夾收掉）
     synox autostart resume        （Update.bat 用）清掉更新記號；有登記工作就請排程器開它（回 0），沒有回 3（照舊 Start.bat）
 
 工作的設定（task_xml，純函式；測試逐欄位驗）：LogonTrigger＋UserId＝本人 SID、InteractiveToken、LeastPrivilege、
@@ -387,6 +388,83 @@ def resume(root: str, data_dir: str, *, scheduler: Optional[Scheduler] = None) -
         return 3
 
 
+ON_COMMAND = r".venv\Scripts\python.exe -m synox autostart on"
+OFF_COMMAND = r".venv\Scripts\python.exe -m synox autostart off"
+MANUAL_HINT = ("沒有設定登入時自動啟動：先用桌面的 SYNOX 捷徑手動開。照上面的說明修好之後，在 SYNOX 資料夾開一般的命令列視窗"
+               f"（不要用系統管理員）執行 {ON_COMMAND} 再開一次。")
+
+
+def enable_from_setup(root: str, data_dir: str, *, scheduler: Optional[Scheduler] = None, ident=None, acl_api=None,
+                      legacy_off: Optional[Callable[[], None]] = None) -> Tuple[bool, List[str]]:
+    """安裝精靈完成頁（Tk 視窗）勾了「開機自動啟動」、按下完成：走 `enable` 的同一套檢查與建立。
+    使用者在這台電腦的桌面上親手勾、親手按完成＝本人在電腦前的確認（取代命令列的打 yes；精靈沒有網路、AI 進得來的入口）。
+    身分（系統管理員、系統帳號、背景工作階段）與資料夾權限檢查**照舊**，不過就不建、說清楚原因與手動開的方法。
+    不管開成沒開成，舊的「啟動」資料夾捷徑都收掉（舊做法退休：不要兩個一起開，也不要在檢查不過時留著一條沒檢查過的路）。
+    回 (開成了沒有, 給人看的每一行)。"""
+    off = legacy_off or _legacy_off
+    try:
+        lines = enable(root, data_dir, scheduler=scheduler, ident=ident, acl_api=acl_api, interactive=True,
+                       confirm=lambda _q: True, legacy_off=off)
+        return True, lines
+    except Refused as e:
+        why = str(e)
+    except SchedulerError as e:
+        why = f"工作排程器沒有建好（{e}）。"
+    try:
+        off()
+    except OSError:
+        pass
+    return False, [why, MANUAL_HINT]
+
+
+def disable_from_setup(root: str, *, scheduler: Optional[Scheduler] = None,
+                       legacy_off: Optional[Callable[[], None]] = None) -> List[str]:
+    """精靈沒勾「開機自動啟動」：工作排程器的工作與舊的「啟動」資料夾捷徑都拿掉（只會變少）。"""
+    lines: List[str] = []
+    try:
+        (legacy_off or _legacy_off)()
+    except OSError:
+        pass
+    if not _is_windows():
+        return lines
+    try:
+        sch = scheduler or default_scheduler()
+        if sch.query_xml(task_name(root)) is not None:
+            lines += disable(root, scheduler=sch)
+    except SchedulerError as e:
+        lines.append(f"⚠️ 關不掉登入時自動啟動（{e}）：可以自己打開「工作排程器」刪掉「{task_name(root)}」。")
+    return lines
+
+
+def legacy_present(folder: Optional[str] = None) -> bool:
+    """舊的「開機自動啟動」（「啟動」資料夾的 SYNOX.cmd／.lnk）還在嗎。"""
+    from synox.wizard import shortcuts
+    folder = folder or shortcuts.startup_dir()
+    return any(os.path.exists(os.path.join(folder, shortcuts.STARTUP_NAME + ext)) for ext in (".cmd", ".lnk"))
+
+
+_HERE_CACHE: Dict[str, Tuple[float, Optional[bool]]] = {}
+HERE_TTL = 60.0
+
+
+def registered_here(root: str, *, scheduler: Optional[Scheduler] = None, ttl: float = HERE_TTL,
+                    clock: Optional[Callable[[], float]] = None) -> Optional[bool]:
+    """這一份有沒有登記「登入時自動啟動」（給鬧鐘提醒之類常常問的地方用：結果記 ttl 秒，不每次叫 schtasks）。
+    不是 Windows＝None；讀不到工作排程器＝None（不知道）。"""
+    if not _is_windows():
+        return None
+    import time as _time
+    now = (clock or _time.monotonic)()
+    key = os.path.normcase(os.path.abspath(root))
+    hit = _HERE_CACHE.get(key)
+    if hit is not None and scheduler is None and now - hit[0] < ttl:
+        return hit[1]
+    st = status(root, scheduler)
+    value: Optional[bool] = None if st["error"] else bool(st["registered"] and st["here"])
+    _HERE_CACHE[key] = (now, value)
+    return value
+
+
 def _confirm_yes(question: str) -> bool:
     try:
         return input(question).strip().lower() in ("yes", "y", "是", "好")
@@ -399,6 +477,7 @@ def _legacy_off() -> None:
     shortcuts.disable_autostart()
 
 
-__all__ = ["Refused", "Scheduler", "SchedulerError", "SchtasksScheduler", "check_can_enable", "default_scheduler",
-           "disable", "enable", "foreign_tasks", "parse_task", "points_here", "remove_foreign", "resume", "status",
-           "task_name", "task_xml"]
+__all__ = ["MANUAL_HINT", "OFF_COMMAND", "ON_COMMAND", "Refused", "Scheduler", "SchedulerError", "SchtasksScheduler",
+           "check_can_enable", "default_scheduler", "disable", "disable_from_setup", "enable", "enable_from_setup",
+           "foreign_tasks", "legacy_present", "parse_task", "points_here", "registered_here", "remove_foreign", "resume",
+           "status", "task_name", "task_xml"]
