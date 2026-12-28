@@ -324,10 +324,59 @@ def test_real_acl_reader_reads_a_temp_folder(tmp_path):
     (osident.Ident(False, osident.SYSTEM, 0, True), "system"),
     (osident.Ident(False, ME, 0, True), "session0"),
     (osident.Ident(None, "", None, None), "unknown"),
+    (osident.Ident(False, ME, None, True), "unknown"),         # 讀不到工作階段＝不知道，不准
     (osident.Ident(False, ME, 1, True), None),
 ])
 def test_blocked(ident, code):
     assert osident.blocked(ident) == code
+
+
+# ── 提權判斷只有一份（連接的本機服務、收件夾共用；取最嚴）──────────────────────
+
+class _FakeIdentApi:
+    def __init__(self, elevated=False, sid=ME, session=1, admin=False, broken=()):
+        self.v = {"elevated": elevated, "user_sid": sid, "session": session, "is_admin": admin, "uac": True}
+        self.broken = set(broken)
+
+    def __getattr__(self, name):
+        if name not in ("elevated", "user_sid", "session", "is_admin", "uac"):
+            raise AttributeError(name)
+
+        def call():
+            if name in self.broken:
+                raise OSError(5, name)
+            return self.v[name]
+        return call
+
+
+@pytest.mark.parametrize("kw, code", [
+    ({}, ""),
+    ({"elevated": True}, "admin"),
+    ({"admin": True}, "admin"),                                 # IsUserAnAdmin 說是就是（兩項取嚴）
+    ({"sid": osident.SYSTEM}, "service"),
+    ({"session": 0}, "service"),
+    ({"broken": ("elevated",)}, "unknown"),                     # 讀不到權杖＝當作提權
+    ({"broken": ("user_sid",)}, "unknown"),
+    ({"broken": ("session",)}, "unknown"),
+    ({"broken": ("is_admin",)}, ""),                            # 只有 IsUserAnAdmin 讀不到：TokenElevation 照算
+])
+def test_elevated_reason_is_strictest(monkeypatch, kw, code):
+    monkeypatch.setattr(osident.os, "name", "nt")
+    assert osident.elevated_reason(_FakeIdentApi(**kw)) == code
+
+
+def test_elevated_reason_without_windows_api_fails_closed(monkeypatch):
+    monkeypatch.setattr(osident.os, "name", "nt")
+    monkeypatch.setattr(osident, "_api", lambda: None)
+    assert osident.elevated_reason() == "unknown"
+
+
+def test_link_and_inbox_share_the_one_probe(monkeypatch):
+    from synox.notify import inbox as inboxmod
+    from synox.packs import link
+    monkeypatch.setattr(osident, "elevated_reason", lambda api=None: "admin")
+    assert link._probe_elevated() == "admin" and inboxmod._probe_elevated() == "admin"
+    assert inboxmod.elevated() == "admin"
 
 
 def test_enable_refuses_elevated_and_non_interactive(tmp_path, monkeypatch):

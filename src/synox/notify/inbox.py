@@ -65,27 +65,12 @@ class UnsafeFolder(Exception):
     """收件夾或處理區的某一層是 reparse point（符號連結、junction）或不是資料夾：不讀、不建。"""
 
 
-# ── 提權（ADR 0067 決定 5；跟 packs/link.py 的判斷一樣，合併後可以共用）────────────────
+# ── 提權（ADR 0067 決定 5；判斷只有一份：osident.elevated_reason，跟 packs/link.py 共用）────────────────
 
 def _probe_elevated() -> str:
-    """""＝一般權限；否則原因代碼（admin｜service｜root）。只問作業系統。"""
-    if os.name == "nt":
-        import ctypes
-        try:
-            if ctypes.windll.shell32.IsUserAnAdmin():
-                return "admin"
-        except Exception:
-            pass
-        try:
-            session = ctypes.c_ulong(0)
-            pid = ctypes.windll.kernel32.GetCurrentProcessId()
-            if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)) and session.value == 0:
-                return "service"
-        except Exception:
-            pass
-        return ""
-    geteuid = getattr(os, "geteuid", None)
-    return "root" if callable(geteuid) and geteuid() == 0 else ""
+    """""＝一般權限；否則原因代碼（admin｜service｜root｜unknown）。只問作業系統。"""
+    from synox import osident
+    return osident.elevated_reason()
 
 
 def elevated(probe: Optional[Callable[[], str]] = None) -> str:

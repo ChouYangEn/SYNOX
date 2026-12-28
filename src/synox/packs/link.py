@@ -149,24 +149,10 @@ def _now(now: Optional[float] = None) -> str:
 # ── 提權（ADR 0067 決定 5） ───────────────────────────────────────────
 
 def _probe_elevated() -> str:
-    """""＝一般權限；否則原因代碼（admin｜service｜root）。只問作業系統，不開任何東西。"""
-    if os.name == "nt":
-        import ctypes
-        try:
-            if ctypes.windll.shell32.IsUserAnAdmin():
-                return "admin"
-        except Exception:
-            pass
-        try:
-            session = ctypes.c_ulong(0)
-            pid = ctypes.windll.kernel32.GetCurrentProcessId()
-            if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)) and session.value == 0:
-                return "service"              # 第 0 個工作階段＝系統服務（沒有人登入的背景）
-        except Exception:
-            pass
-        return ""
-    geteuid = getattr(os, "geteuid", None)
-    return "root" if callable(geteuid) and geteuid() == 0 else ""
+    """""＝一般權限；否則原因代碼（admin｜service｜root｜unknown）。只問作業系統，不開任何東西。
+    判斷只有一份：`osident.elevated_reason`（收件夾、登入時常駐共用；取最嚴，查不出來＝unknown）。"""
+    from synox import osident
+    return osident.elevated_reason()
 
 
 _probe: Callable[[], str] = _probe_elevated        # 測試換成假的

@@ -392,6 +392,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     loader 載入前過 `link.load_gate`（提權＝`blocked-elevated`、收緊表、`changed`），每次叫子程序前 `Pack.tampered_since_load` 連綁定一起對；
     同一個服務的寫入用 `link.lock_for(pack)` 排隊。不要加讓連接的服務繞過這些的捷徑（自動重核准、只改說明自動放行、聊天裡核准、提權照載入）；
     要放寬任何一條先寫 ADR、由維護者決定。測試一律換掉 `link._probe`（提權）與 `JsonCli.call`（不執行外部程式）。
+    **提權的判斷只有一份**：`osident.elevated_reason`（本條、39 的收件夾、41 的登入時常駐共用；任何一項看出提權或查不出來就算提權），不要在別處另寫一份。
     **長工作**（`commands[].events: true`；`packs/link_jobs.py`＋`packs/cli_events.py`，ADR 0067「長工作」）：硬上限是 JobRunner 的 `timeout`，
     **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`／`HARD_MAX_S` 只能往嚴改；
     沙盒的 `RuntimeMaxSec` 要等於硬上限；每個長工作要在 `procs` 帳本（SYNOX 關掉一起收，不活過重開）；讀輸出是 runtime 任務 `link.jobs`；
