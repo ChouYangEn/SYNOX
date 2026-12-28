@@ -48,7 +48,12 @@ class NullChannel:
         return _nothing
 
 
+_CHANNEL_CLS = []
+
+
 def _web_channel_cls():
+    if _CHANNEL_CLS:
+        return _CHANNEL_CLS[0]
     from synox.web.channel import WebChannel
 
     class HubChannel(WebChannel):
@@ -57,7 +62,30 @@ def _web_channel_cls():
         def __init__(self, store, tg_id, chat, home=None, task: str = ""):
             super().__init__(store, tg_id, chat, home=home)
             self.hub_task = task or "log"
+    _CHANNEL_CLS.append(HubChannel)
     return HubChannel
+
+
+class LazyLogChannel:
+    """直接執行時給 CaptureApi 的 real：工具真的送了帶按鈕的面板、圖片…才建「🔌 外部呼叫」那一段（讀的呼叫不多一段對話）。"""
+    channel_name = "web"
+
+    def __init__(self, service):
+        self._service = service
+        self._real = None
+
+    def _get(self):
+        if self._real is None:
+            self._real = self._service.log_channel() or NullChannel()
+        return self._real
+
+    def send_message(self, *a, **kw):
+        return self._get().send_message(*a, **kw)
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return getattr(self._get(), name)
 
 
 class HubService:

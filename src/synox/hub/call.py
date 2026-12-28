@@ -237,8 +237,8 @@ class Caller:
 
     def _run(self, node, tool, argv, structured, client, user) -> Dict[str, Any]:
         from synox import health
-        api = self.service.log_channel()
-        real = api if api is not None else self.service.null_channel()
+        from synox.hub.service import LazyLogChannel
+        real = LazyLogChannel(self.service) if self.service.chats() is not None else self.service.null_channel()
         store = self.service.tasks
         tid = "t-" + __import__("secrets").token_hex(4)
         waker = tasks_mod.CallWaker(store, tid, self.service.secrets_of)
@@ -262,7 +262,7 @@ class Caller:
             return P.error("tool_failed", health.failures.ai_line(failure))
         if capture.carded or getattr(capture, "wanted_card", False):     # 工具執行中要確認（needs_confirm）
             text = capture.close()
-            task = store.new(kind="call", title=node.command, client=client, chat=getattr(api, "chat", ""),
+            task = store.new(kind="call", title=node.command, client=client, chat=str(getattr(real, "chat", "") or ""),
                              tool=tool, status=P.INPUT_REQUIRED, note="工具要確認：等擁有者在網頁上按核准卡",
                              id=tid)
             self.service.audit("hub_call", target=tool, ok=True, code="card", client=client)
@@ -281,7 +281,7 @@ class Caller:
             except Exception:
                 pass
         data = self.service.compact([p for p in capture.payloads()], user)
-        if node.effect == WRITE and api is not None:
+        if node.effect == WRITE:
             self.service.note(f"✍️ 外部呼叫（自稱：{client}）執行了 {node.command}（寫入）")
         self.service.audit("hub_call", target=tool, ok=True, code="ok", client=client)
         return P.ok(tool=tool, text=P.clip(self.service.scrub(text, user)), data=data, task=None)

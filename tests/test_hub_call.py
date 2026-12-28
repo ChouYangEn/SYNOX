@@ -250,3 +250,10 @@ def test_rate_limit_and_busy(hub_bot):
     service._inflight = P.INFLIGHT
     service.dispatch("f" * 32, {"op": P.CALL, "args": {"tool": "note"}, "client": "c"})
     assert replies[-1]["error"]["code"] == "busy"
+
+
+def test_read_calls_do_not_add_a_chat(hub_bot):
+    bot, service = hub_bot()
+    _call(service, "note", "list")
+    titles = [c.get("title") for c in bot.app.extras["synox_web"].chats.list_chats(OWNER_ID)]
+    assert LOG_TITLE not in titles                               # 讀的呼叫不在網頁多一段對話（只記安全紀錄）
