@@ -1,5 +1,11 @@
 # Changelog
 
+## 未發佈
+
+- **（提案 [ADR 0069](docs/adr/0069-named-workers.md)）有名字的工作者**：開著 `agent.subagents` 時，可以在 `data/agents/<名字>.md` 寫一個帶自己角色說明的小幫手
+  （格式跟 Claude Code 的 `.claude/agents/*.md` 一樣），在這台電腦用 `python -m synox workers approve <名字>` 親手核准後，主 AI 派工時就能指定交給它。
+  工作者只會比主 AI 能做的更少；檔案被改過就不載入、要再核准；寫法看不懂（例如多行清單）或有 `permissionMode` 這類欄位就整份不載入。說明在 [docs/workers.md](docs/workers.md)。
+
 ## 0.3.0-alpha.7（2026-12-24）
 
 這版重點：主控頁多了「排程與自動化」與「AI 狀態與排著的事」；工具可以宣告每天幾點跑、做完某件事就跑，也可以放到 🔔 面板當分頁；AI 額度用完時更準時接著做、錯過的排程會告訴你；AI 要你選的時候變成按鈕；本地模型更省記憶體與時間；Setup.bat 不再裝出第二份 SYNOX。

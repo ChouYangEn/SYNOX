@@ -95,6 +95,8 @@ docs/adr/0063-llm-context-efficiency.md
 docs/adr/0064-child-process-lifecycle.md
 docs/adr/0065-deferred-recovery-and-catch-up.md
 docs/adr/0066-quota-oracle-hook.md
+docs/adr/0067-local-service-bridge.md
+docs/adr/0069-named-workers.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -102,6 +104,7 @@ docs/claude-code-cli.md
 docs/commands.md
 docs/data-migrations.md
 docs/debug-notes.md
+docs/design/20261218-local-service-bridge.md
 docs/discord-concepts.md
 docs/discord.md
 docs/docker.md
@@ -182,6 +185,7 @@ docs/tutorials/discord/index.html
 docs/tutorials/telegram/README.md
 docs/tutorials/telegram/index.html
 docs/versioning.md
+docs/workers.md
 examples/any-language-cli/README.md
 examples/any-language-cli/SKILL.md
 examples/any-language-cli/pack.json
@@ -306,6 +310,8 @@ src/synox/agent/turnout.py
 src/synox/agent/usage_report.py
 src/synox/agent/validate.py
 src/synox/agent/wake.py
+src/synox/agent/workers.py
+src/synox/agent/workers_cli.py
 src/synox/aliases.py
 src/synox/app.py
 src/synox/assets/synox.ico
