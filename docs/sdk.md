@@ -40,7 +40,7 @@ synox-sdk zip .                                                 → dist/hello-0
 ## SDK 版本（`requires.sdk`）
 
 SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.8`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
-0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`notify()`（見下面「跨程序」；只加不改）。
+0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」；只加不改）。
 0.2.7 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
 0.2.5 加了：kind=python 工具的回覆可以帶圖：`kit.send_image`／`kit.edit_image`／`kit.can_show_images`（見下面「回覆帶圖」；只加不改）。
@@ -67,7 +67,7 @@ SYNOX 安裝時（第 1、2 關）、載入時、doctor 都會對這台的 `SDK_
 
 ```python
 import sys
-from synox_sdk import progress, heartbeat, result, failure, notify, Cancelled
+from synox_sdk import progress, heartbeat, result, failure, Cancelled
 
 for i in range(1, 11):
     do_part(i)
@@ -81,7 +81,9 @@ sys.exit(result({"parts": 10}, "做好了"))   # 最後一行的結果信封，�
 | `heartbeat()` | 印 `{"synox": "heartbeat"}`＝還活著（沒有進度可說時） |
 | `cancelled()`／`Cancelled` | SYNOX 要你停了嗎（`SYNOX_CANCEL_FILE` 指的檔出現）；`progress()`／`heartbeat()` 看到就丟 `Cancelled`（`ToolError` 的子類別，在 `@tool` 裡沒接＝失敗信封 `cancelled`） |
 | `result(data, message, ai=…)`／`failure(code, reason, …)` | 印最後一行結果信封、回結束碼（不用 `@tool` 的腳本） |
-| `notify(text, to=…, level="info")` | 丟一張紙條到這台電腦的 SYNOX 收件夾（先寫 tmp/ 再改名進 new/）；回 False＝擁有者還沒開這個名字（`python -m synox inbox allow <名字>`） |
+| `inbox_root()` | 這台電腦的 SYNOX 收件夾在哪（`SYNOX_INBOX_DIR`，沒有＝Windows `%LOCALAPPDATA%\SYNOX\inbox`） |
+
+丟紙條（[tool-protocol.md](tool-protocol.md)「紙條」）：`synox-sdk notify --to <名字> "文字"`，或在裝了 SYNOX 的 Python 裡 `from synox.sdk import notify`；`notify(text, to=…, level="info")` 先寫 tmp/ 再改名進 new/，回 False＝擁有者還沒開這個名字（`python -m synox inbox allow <名字>`）。**它不在單檔版 `synox_sdk.py` 裡**：那個檔會被複製進 pack、過第 2 關的靜態掃描，寫檔的程式碼會讓每個用它的工具都要宣告 filesystem 能力。不用 SYNOX 的程式照 tool-protocol.md 的兩步自己寫（十行）。
 
 `--mcp` 模式下 `progress()`／`heartbeat()` 什麼都不印（stdout 是 JSON-RPC）。看自己的程式做到哪一級：`synox-sdk check --exec -- python tool.py note --json`。
 

@@ -469,6 +469,7 @@ src/synox/schedule/timeparse.py
 src/synox/sdk/__init__.py
 src/synox/sdk/__main__.py
 src/synox/sdk/author.py
+src/synox/sdk/notes.py
 src/synox/sdk/protocol.py
 src/synox/telegram_link.py
 src/synox/telegram_token.py

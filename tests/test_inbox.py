@@ -13,6 +13,7 @@ from synox.datastore import core
 from synox.datastore.versioned import TooNewError
 from synox.notify import inbox as inboxmod
 from synox.sdk import author
+from synox.sdk.notes import notify
 
 NAME = "downloader"
 
@@ -225,11 +226,11 @@ def test_deny_stops_and_clears(box):
     assert box.deny(NAME) == 2
     assert not os.path.exists(os.path.join(box.root, NAME))
     assert NAME not in inboxmod.load_senders(box.data_dir)
-    assert author.notify("x", to=NAME, root=box.root) is False   # 寄件的程式看得出來關了
+    assert notify("x", to=NAME, root=box.root) is False   # 寄件的程式看得出來關了
 
 
 def test_sdk_notify_end_to_end(box):
-    assert author.notify("轉檔完成", to=NAME, root=box.root) is True
+    assert notify("轉檔完成", to=NAME, root=box.root) is True
     assert box.scan().shown == 1
     assert box.posted[0][0].endswith("轉檔完成")
 
@@ -285,7 +286,7 @@ def test_install_posts_only_to_the_owner_list(tmp_path, monkeypatch):
     b = inboxmod.install(app, Config(str(data)))
     assert app.extras[inboxmod.EXTRA] is b
     b.allow(NAME)
-    assert author.notify("好了", to=NAME) is True
+    assert notify("好了", to=NAME) is True
     b.scan()
     [item] = hub.store.items
     assert item["uid"] == 4242 and item["kind"] == "inbox" and item["actions"] == [] and item["data"]["unverified"]

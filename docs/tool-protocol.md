@@ -99,8 +99,22 @@ synox-sdk notify --to downloader "下載好了：lecture-03.mp4"
 ```
 
 ```python
-from synox_sdk import notify
+from synox.sdk import notify                             # 裝了 SYNOX 的 Python（單檔版 synox_sdk.py 沒有這個，見 sdk.md）
 notify("下載好了：lecture-03.mp4", to="downloader")      # 回 False＝收件夾沒開
+```
+
+不用任何 SDK，自己寫（Python；別的語言同樣兩步）：
+
+```python
+import json, os, time, uuid
+box = os.path.join(os.environ.get("SYNOX_INBOX_DIR") or os.path.join(os.environ["LOCALAPPDATA"], "SYNOX", "inbox"), "downloader")
+if os.path.isdir(os.path.join(box, "new")):              # 沒有＝擁有者沒開，不要自己建
+    name = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:12]}.json"
+    tmp = os.path.join(box, "tmp", name)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "text": "下載好了：lecture-03.mp4", "level": "info"}, f, ensure_ascii=False)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(box, "new", name))      # 寫完才改名進 new/
 ```
 
 ## 最小的例子

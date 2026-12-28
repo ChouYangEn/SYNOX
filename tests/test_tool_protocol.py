@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from synox import sdk
-from synox.sdk import author, protocol
+from synox.sdk import author, notes, protocol
 
 
 class Stream(io.StringIO):
@@ -107,8 +107,9 @@ def test_result_and_failure_print_the_last_line_and_return_exit_codes():
 def test_sdk_version_and_single_file_have_the_new_helpers():
     assert author.SDK_VERSION == "0.2.8"
     single = sdk.single_file_source()
-    for name in ("def progress(", "def heartbeat(", "def cancelled(", "def result(", "def failure(", "def notify("):
+    for name in ("def progress(", "def heartbeat(", "def cancelled(", "def result(", "def failure(", "def inbox_root("):
         assert name in single
+    assert "def notify(" not in single            # 會寫檔：放進 pack 會讓第 2 關要求 filesystem 能力（在 synox/sdk/notes.py）
 
 
 # ── SDK：丟紙條（原子改名） ─────────────────────────────────────────────
@@ -121,7 +122,7 @@ def _box(root, name="downloader"):
 
 def test_notify_without_an_open_inbox_returns_false_and_creates_nothing(tmp_path):
     root = tmp_path / "inbox"
-    assert author.notify("下載好了", to="downloader", root=str(root)) is False
+    assert notes.notify("下載好了", to="downloader", root=str(root)) is False
     assert not root.exists()
 
 
@@ -137,8 +138,8 @@ def test_notify_writes_tmp_then_renames_into_new(tmp_path, monkeypatch):
             seen["blob"] = f.read()
         return real_replace(src, dst)
 
-    monkeypatch.setattr(author.os, "replace", spy)
-    assert author.notify("下載好了：lecture-03.mp4", to="downloader", level="warn", root=str(root)) is True
+    monkeypatch.setattr(notes.os, "replace", spy)
+    assert notes.notify("下載好了：lecture-03.mp4", to="downloader", level="warn", root=str(root)) is True
     assert os.path.dirname(seen["src"]) == str(box / "tmp")
     assert os.path.dirname(seen["dst"]) == str(box / "new")
     note = json.loads(seen["blob"].decode("utf-8"))
@@ -155,9 +156,9 @@ def test_notify_cleans_up_tmp_when_the_rename_fails(tmp_path, monkeypatch):
     def boom(src, dst):
         raise OSError("disk")
 
-    monkeypatch.setattr(author.os, "replace", boom)
+    monkeypatch.setattr(notes.os, "replace", boom)
     with pytest.raises(OSError):
-        author.notify("x", to="downloader", root=str(root))
+        notes.notify("x", to="downloader", root=str(root))
     assert os.listdir(box / "tmp") == [] and os.listdir(box / "new") == []
 
 
@@ -167,11 +168,11 @@ def test_notify_checks_its_arguments(tmp_path, monkeypatch):
     monkeypatch.delenv("SYNOX_PACK_NAME", raising=False)
     for kw in ({"to": ""}, {"to": "Bad Name"}, {"to": "../x"}, {"to": "downloader", "level": "alarm"}):
         with pytest.raises(ValueError):
-            author.notify("x", root=str(root), **kw)
+            notes.notify("x", root=str(root), **kw)
     with pytest.raises(ValueError):
-        author.notify("   ", to="downloader", root=str(root))
+        notes.notify("   ", to="downloader", root=str(root))
     monkeypatch.setenv("SYNOX_PACK_NAME", "downloader")    # 從 SYNOX 叫的工具：沒給 to＝自己的名字
-    assert author.notify("字" * 900, root=str(root)) is True
+    assert notes.notify("字" * 900, root=str(root)) is True
     [name] = os.listdir(root / "downloader" / "new")
     note = json.loads((root / "downloader" / "new" / name).read_text(encoding="utf-8"))
     assert len(note["text"]) == author.NOTE_TEXT_MAX

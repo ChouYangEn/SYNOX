@@ -56,7 +56,9 @@ from synox.packs import glance as pack_glance
 from synox.sdk import author
 from synox.sdk.author import (Confirm, Context, Ok, SpecError, ToolError, ToolFailure, confirm_envelope,  # noqa: F401
                               confirmed, context, error_envelope, fail, ok_envelope, peer_status, report_status, secret,
-                              serve, tool, schedule, on_event)
+                              serve, tool, schedule, on_event, progress, heartbeat, cancelled, Cancelled, result, failure,
+                              inbox_root)
+from synox.sdk.notes import notify  # noqa: F401
 
 EXIT_OK, EXIT_ERROR = 0, 1
 
@@ -1102,7 +1104,7 @@ def main(argv=None) -> int:
             print("❌ 要給 pack 資料夾，或 --output 檔／--exec -- <程式…>")
             return 2
         if args.cmd == "notify":
-            if author.notify(args.text, to=args.to, level=args.level):
+            if notify(args.text, to=args.to, level=args.level):
                 print(f"📮 放進 {args.to} 的收件夾了（SYNOX 每 15 秒看一次；沒開著就等它開）")
                 return 0
             print(f"❌ {args.to} 的收件夾還沒開：在 SYNOX 那台電腦跑 python -m synox inbox allow {args.to}")

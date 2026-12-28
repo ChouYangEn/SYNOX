@@ -8,7 +8,7 @@
   （進度事件的計時與收程序，`packs/link_jobs.py`、`packs/cli_events.py`，跟這份同一批）、[0044](0044-data-versions-and-migrations.md)（`data/inbox.json` 的版本）、
   [0029](0029-reminder-delivery-on-notify-hub.md)（通知中心）、[0001](0001-runtime-loop.md)（背景工作是 runtime 任務）。
 - 文件：[tool-protocol.md](../tool-protocol.md)（給作者的一頁）、[schema/tool-protocol-v1.json](../schema/tool-protocol-v1.json)、[sdk.md](../sdk.md)「跨程序」。
-- 程式：`src/synox/sdk/author.py`（SDK 0.2.8 的小幫手）、`src/synox/sdk/protocol.py`（`synox-sdk check --output／--exec`）、
+- 程式：`src/synox/sdk/author.py`（SDK 0.2.8 的小幫手）、`src/synox/sdk/notes.py`（`notify()`）、`src/synox/sdk/protocol.py`（`synox-sdk check --output／--exec`）、
   `src/synox/notify/inbox.py`（收件夾）、`src/synox/datastore/core.py`（`INBOX`）、`python -m synox inbox`。
 - 標籤：**已查證**／**推測**／**待實測**。
 
@@ -38,7 +38,7 @@ SYNOX 叫外部程式的契約原本只有「結束碼＋最後一行 JSON」（
 | 10 | 紙條變成什麼 | 通知清單一則 `kind: "inbox"`、開頭「📮 來源未驗證：自稱是「名字」」、純文字（拿掉控制與方向字元、遮像密鑰的字、500 字）、**沒有按鈕、不經 `Hub.notify`（不轉 Telegram／Discord）、不交給 AI**。電腦提醒視窗這一版不跳（視窗只認提醒卡） |
 | 11 | 上限 | 每名字每輪 50 張、每名字每分鐘顯示 3 張、全部每分鐘 10 張；多的合併成一則「還有 N 張略過了」（每名字每分鐘最多一則）；格式不對＝丟掉並記一行（只記名字與原因代碼） |
 | 12 | 提權 | SYNOX 以系統管理員或系統服務身分在跑（查不出來也算）時，收件夾**整個不讀、不建、不能開新名字**；伺服器版不裝 |
-| 13 | SDK | 協定先、SDK 後：任何語言照格式印 JSON 就接得上。Python 單檔版加 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`notify()`（SDK 0.2.8，只加不改）；`synox-sdk check --output／--exec` 告訴作者做到哪一級、哪裡不合；`synox-sdk notify --to` 不寫程式也能丟紙條 |
+| 13 | SDK | 協定先、SDK 後：任何語言照格式印 JSON 就接得上。Python 單檔版加 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（SDK 0.2.8，只加不改）；寫紙條的 `notify()` 放在 `synox.sdk`（`notes.py`），**不進單檔版**——單檔版會被複製進 pack、過第 2 關的靜態掃描，寫檔的程式碼會讓每個用它的工具都要宣告 filesystem 能力（不放寬掃描）；`synox-sdk check --output／--exec` 告訴作者做到哪一級、哪裡不合；`synox-sdk notify --to` 不寫程式也能丟紙條 |
 
 ## 為什麼
 

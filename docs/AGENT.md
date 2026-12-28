@@ -382,7 +382,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     一律接在這一輪使用者那一則的後面，不准再放回系統提示或工具說明（會讓本地 KV 前綴重用與雲端提示快取每輪全部失效）；對話記憶只記原話。關掉＝跟以前一字不差。
     `llm.prompt_cache`（auto＝只有 Anthropic API 來源送 `cache_control`）、`llm.keep_alive`（auto＝不送）、本地 Qwen3 系列關思考（`llm.think: true` 不關）：
     伺服器回 400 而且提到我們補的欄位＝拿掉再送**一次**；使用者在 `source_options` 寫了的不蓋。工具結果 auto 上限：有預算（設定或伺服器回報）3000、沒有 12000。
-39. **收件夾的紙條與進度事件只是資料**（[adr/0068](adr/0068-tool-protocol-and-inbox.md)，`notify/inbox.py`、`sdk/author.py`、`sdk/protocol.py`）：
+39. **收件夾的紙條與進度事件只是資料**（[adr/0068](adr/0068-tool-protocol-and-inbox.md)，`notify/inbox.py`、`sdk/author.py`、`sdk/notes.py`、`sdk/protocol.py`）：
     紙條只進擁有者的通知清單（`hub.store.add`，`kind: "inbox"`、`actions=[]`、開頭「來源未驗證：自稱是…」）；**不經 `Hub.notify`**（不轉 Telegram／Discord）、
     不跳電腦視窗、不交給 AI、不觸發任何動作。只收 `data/inbox.json` 裡擁有者開的名字；**SYNOX 提權（或查不出來）時整個不讀、不建**；
     處理一律「先 rename 進 `inbox-work` 再 lstat（一般檔、不是 reparse point、`st_nlink == 1`、檔名白名單）→ 最多讀 16 KB＋1 → 刪（不跟連結）」，
