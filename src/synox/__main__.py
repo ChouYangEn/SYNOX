@@ -72,6 +72,7 @@ def cmd_run(args) -> int:
         print(f"❌ {e}")
         return 2
     _deps_at_start(config)
+    _console_title()
     from synox.app import build
     app = build(config, config_path=os.path.abspath(args.config or CONFIG_PATH))
     if config.discord_enabled and "discord" not in app.extras:
@@ -91,6 +92,17 @@ def cmd_run(args) -> int:
             app.on_start.append(lambda _app: _web_only_started(_app, config, failed, open_browser=_wants_browser(args)))
     app.run(channels)
     return 2 if failed else 0
+
+
+def _console_title() -> None:
+    """監工開的、看得到的 SYNOX 視窗（沒裝托盤時，docs/adr/0070）標題叫 SYNOX，跟 Start.bat 開的一樣好認。"""
+    if os.name != "nt" or os.environ.get("SYNOX_LAUNCHER") != "supervisor":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW("SYNOX")
+    except Exception:                                    # noqa: BLE001 — 沒有主控台（有托盤時）就算了
+        pass
 
 
 def _deps_at_start(config, sync=None) -> None:
@@ -806,9 +818,12 @@ def cmd_supervise(args) -> int:
     def envcheck() -> None:
         subprocess.run([supervise.console_python(), "-m", "synox.envcheck"], cwd=root, capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=900)
+    tray = supervise.tray_available()
     sup = supervise.Supervisor(root, data_dir, config_path=args.config or "",
-                               start_tray=lambda: supervise.start_tray_detached(root, data_dir, args.config or ""),
-                               envcheck=envcheck)
+                               start_tray=(lambda: supervise.start_tray_detached(root, data_dir, args.config or ""))
+                               if tray else None,
+                               envcheck=envcheck, visible=not tray)
+    # 沒裝托盤：SYNOX 開最小化的視窗（看得到、關掉＝停止）；有托盤：不開視窗，狀態在托盤，訊息寫 data/logs/（ADR 0070）
     return sup.run()
 
 

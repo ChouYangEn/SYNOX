@@ -122,6 +122,32 @@ def test_backoff_grows(tmp_path):
     assert gaps[0] >= supervise.BACKOFF[0] and gaps[1] >= supervise.BACKOFF[1] and gaps[2] >= supervise.BACKOFF[2]
 
 
+def test_visible_window_closed_by_user_means_stop_not_crash(tmp_path):
+    clock = Clock()
+    sup, data, spawned = make_sup(tmp_path, clock, [lambda c: FakeProc(c, 5, code=0xC000013A)], visible=True)
+    assert sup.run() == 0 and len(spawned) == 1               # 關掉 SYNOX 視窗＝停止（跟 Start.bat 一樣）
+    clock2 = Clock()
+    hidden, data2, spawned2 = make_sup(tmp_path / "b", clock2, [lambda c: FakeProc(c, 5, code=0xC000013A),
+                                                                  lambda c: (supervise.write_mark(
+                                                                      str(tmp_path / "b" / "data"), supervise.STOP_MARK,
+                                                                      "stop", c), FakeProc(c, 0, 0))[1]])
+    hidden.run()
+    assert len(spawned2) == 2                                  # 沒有視窗（有托盤）時同一個結束碼＝當掉、重開
+
+
+def test_spawn_tree_console_flag():
+    import subprocess
+    from synox import procs
+    seen = {}
+    procs.spawn_tree(["x"], popen=lambda argv, **kw: seen.update(kw), console=True)
+    if os.name == "nt":
+        assert seen["creationflags"] & subprocess.CREATE_NEW_CONSOLE
+        assert not seen["creationflags"] & subprocess.CREATE_NO_WINDOW
+    procs.spawn_tree(["x"], popen=lambda argv, **kw: seen.update(kw))
+    if os.name == "nt":
+        assert seen["creationflags"] & subprocess.CREATE_NO_WINDOW
+
+
 def test_stale_marks_from_before_start_are_cleared(tmp_path):
     clock = Clock()
     data = str(tmp_path / "data")

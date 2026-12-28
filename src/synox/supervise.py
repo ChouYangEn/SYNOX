@@ -51,6 +51,8 @@ MAX_PER_HOUR = 6
 UPDATE_STALE = 3600                  # 秒：更新記號放這麼久還在＝殘骸
 STOP_GRACE = 20                      # 秒：看到停止記號、本體還沒結束，最多等這麼久再自己收
 POLL = 1.0
+# 使用者按了視窗右上角的 ✕（主控台關掉）：Windows 給的結束碼 STATUS_CONTROL_C_EXIT。跟 Start.bat 一樣＝停止，不是當掉
+WINDOW_CLOSED = (0xC000013A, -1073741510)
 
 STATE = Chain("supervise", current=1, title="監工狀態 supervise.json")
 
@@ -257,7 +259,8 @@ class Supervisor:
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
                  alive: Optional[Callable] = None, python: Optional[str] = None,
                  claim: Optional[Callable[[str], Optional[int]]] = None,
-                 release: Optional[Callable[[str], None]] = None, out: Callable[[str], None] = print):
+                 release: Optional[Callable[[str], None]] = None, out: Callable[[str], None] = print,
+                 visible: bool = False):
         self.root = root
         self.data_dir = data_dir
         self.config_path = config_path
@@ -272,6 +275,7 @@ class Supervisor:
         self.claim = claim
         self.release = release
         self.out = out
+        self.visible = visible           # 沒裝托盤＝SYNOX 開一個最小化的視窗（沒有隱藏的背景程式，AGENT.md invariant 5）
         self.started = 0.0
         self.state: dict = {}
 
@@ -280,6 +284,13 @@ class Supervisor:
         from synox import procs
         env = dict(os.environ, SYNOX_LAUNCHER="supervisor", SYNOX_NO_BROWSER="1", SYNOX_NO_BANNER="1",
                    PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        if self.visible:                 # 跟 Start.bat 一樣：最小化、不搶焦點的 SYNOX 視窗，訊息印在視窗裡
+            info = None
+            if os.name == "nt":
+                info = subprocess.STARTUPINFO()
+                info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                info.wShowWindow = 7     # SW_SHOWMINNOACTIVE
+            return procs.spawn_tree(argv, console=True, cwd=self.root, env=env, startupinfo=info)
         log = os.path.join(self.data_dir, RUN_LOG)
         os.makedirs(os.path.dirname(log), exist_ok=True)
         try:
@@ -429,6 +440,8 @@ class Supervisor:
                 if self._fresh(RESTART_MARK):
                     clear_mark(self.data_dir, RESTART_MARK)
                     return code, "restart"
+                if self.visible and code in WINDOW_CLOSED:   # 使用者關掉了 SYNOX 視窗＝停止
+                    return code, "stop"
                 return code, "crash"
             why = self._stopping()
             if why:                                           # 停止的人（synox stop）會自己停本體；太久沒停就自己收
