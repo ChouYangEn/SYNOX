@@ -129,6 +129,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `R/config.json` | JSON | `schema_version`（新） | 物件 | wizard/logic.write_config → config.SynoxConfig.load | 設定 | ✅ |
 | `D/packs.lock` | JSON | `version`（沿用） | 物件 | packs/lock → lock.load | 核准紀錄 | ✅ |
 | `D/pack_data.json` | JSON | `schema_version` | 物件 | datastore/packdata.record → recorded | 工具資料版本 | ✅ |
+| `D/inbox.json` | JSON | `schema_version` | 物件 | notify/inbox（`datastore.core.INBOX`，ADR 0068） | 收件夾開給誰 | ✅ |
 | 工具的 `D/<name>[.<key>].json(.enc)`、資料夾 | 工具決定 | `pack_data.json` | 工具決定 | 工具 | 使用者資料 | ✅（工具宣告 data_schema 才有作用） |
 | `D/identities.json` | JSON | `version: 2`（程式裡自己轉 v1） | 物件 | identity.Identities | 帳號對應 | 待接 |
 | `D/secrets.json.enc`、`D/pack_secrets.json.enc` | 保管箱 | 無 | 物件 | vault／packs/secrets | 密鑰 | 待接 |

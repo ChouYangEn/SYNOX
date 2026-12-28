@@ -7,6 +7,9 @@
 
 ## 待測
 
+- [ ] 2026-12-29 · 收件夾在真的 Windows 帳號下只有自己寫得進去（ADR 0068）· 以一般使用者開 SYNOX → `python -m synox inbox allow demo` → 用檔案總管看 `%LOCALAPPDATA%\SYNOX\inbox` 的「內容 → 安全性」；再用另一個 Windows 帳號（或「以其他使用者身分執行」的 PowerShell）試著在 `...\inbox\demo\new\` 建一個檔 · 安全性只列出你自己的帳號（沒有 Users、Everyone、繼承）；另一個帳號建檔被拒（存取被拒）；你自己照樣能建能刪
+- [ ] 2026-12-29 · 紙條真的出現在網頁 🔔、而且不會跑到手機（ADR 0068）· SYNOX 開著、Telegram 有接上；終端機 `python -m synox inbox allow demo` → `python -m synox.sdk notify --to demo "下載好了：測試"` → 等 15 秒看網頁 🔔；再連丟 6 張 · 網頁 🔔 出現「📮 來源未驗證：自稱是「demo」」＋那句話、沒有任何按鈕；Telegram 沒有收到；連丟的只顯示 3 張＋一則「還有 N 張…略過」；`python -m synox inbox deny demo` 之後再丟回「收件夾還沒開」
+- [ ] 2026-12-29 · 以系統管理員身分開 SYNOX 時收件夾不讀（ADR 0068）· 先用一般身分 `inbox allow demo`、丟一張紙條但先關掉 SYNOX → 用「以系統管理員身分執行」開 SYNOX、等 30 秒 · 網頁 🔔 沒有那張紙條、檔案還在 `new\` 裡；log 有一行 `the inbox is not read`；改回一般身分開才出現
 - [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
 - [ ] 2026-12-24 · 0.3.0-alpha.7 的 ZIP 與安裝程式附的工具庫是 v0.7.0-alpha.1、介紹頁的介紹影片還在 · 解開發佈頁的 `SYNOX-0.3.0-alpha.7.zip` 看 `SYNOX\tools\`（或裝好後 `synox tools list`）；網頁工具庫按「重新載入清單」；打開線上介紹頁 · 24 個工具＋28 套外觀，版本跟工具庫 v0.7.0-alpha.1 發佈頁的 `index.json` 一樣；工具庫清單讀得到、沒有簽章錯誤；介紹頁「先看一支介紹影片」播得出來，工具下載連結指 v0.7.0-alpha.1、按了下載得到
 - [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）

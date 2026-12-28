@@ -98,4 +98,8 @@
 | [0066](0066-quota-oracle-hook.md) | （原本叫 0060，與 dev 撞號改號）工具提供的額度查詢（quota oracle）接點：pack.json `quota.sources`＋`pack.quota_oracle(fn)`（SDK 0.2.7、只收 kind=python）、只問載入成功且有鎖的工具、系統來源＋45 秒逾時、不疊執行緒、回的只當資料；說用完了＝晚點再試，說還有＝仍要真的探測，最多 6 小時一定真的探測；取代 0065 §2 | 已實作（分支 `claude/quota-oracle-hook`；真機待驗） |
 | [0067](0067-local-service-bridge.md) | （原本叫 0063，與 dev 撞號改號）本機服務接頭（0039 的增補）：連接的服務預設唯讀（每個服務一個寫入開關，預設關）、核准蓋到綁定（解析後的直譯器與程式路徑進指紋）、SYNOX 提權時不載入、本機 HTTP 的 `kind: "http"`（固定 loopback、端點白名單、一定要權杖）；設計稿 [design/20261218-local-service-bridge.md](../design/20261218-local-service-bridge.md) | 提案（還沒有程式；待決題在設計稿第 9 節） |
 
+| [0068](0068-tool-protocol-and-inbox.md) | 工具協定（一條規則、L0–L3）、輕量 SDK 與收件夾：最後一個不是事件的 JSON 行是結果、進度事件行（MCP 欄位名、每行 flush）、取消檔 `SYNOX_CANCEL_FILE`（不用 stdin）、L3 只給已經在跑的服務；收件夾（maildir 式、只收擁有者開的名字、先搬再檢查、提權不讀、純文字通知不給 AI 不帶按鈕不轉手機、頻率上限）；SDK 0.2.8 的 `progress`／`heartbeat`／`result`／`notify`、`synox-sdk check --output／--exec`；修訂 0067 第 9 條 | 提案（有程式：分支 `feat/sdk-inbox`） |
+
+編號保留：0069（子 agent 與工作者，另一條線）、0070（保留）；下一個新的從 0071 開始。
+
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

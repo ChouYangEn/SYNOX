@@ -281,3 +281,22 @@ def test_check_exec_stops_a_program_that_runs_too_long(tmp_path):
     script.write_text("import time\nprint('{\"synox\": \"heartbeat\"}', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     rep = protocol.check_command([sys.executable, str(script)], timeout=1.5)
     assert not rep.ok and "被停掉" in rep.format()
+
+
+# ── 文件與 schema 跟程式一致 ───────────────────────────────────────────
+
+def test_schema_matches_the_constants():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "docs", "schema", "tool-protocol-v1.json"), encoding="utf-8") as f:
+        schema = json.load(f)
+    defs = schema["$defs"]
+    assert defs["note_file_name"]["pattern"] == author.INBOX_FILE_RE.pattern
+    assert defs["inbox_name"]["pattern"] == author.INBOX_NAME_RE.pattern
+    assert defs["note"]["properties"]["level"]["enum"] == list(author.NOTE_LEVELS)
+    assert defs["note"]["properties"]["v"]["const"] == author.NOTE_V
+    assert defs["result"]["then"]["properties"]["status"]["enum"] == list(protocol.TASK_STATES)
+    assert defs["progress"]["properties"]["synox"]["const"] == author.EVENT_PROGRESS
+    with open(os.path.join(root, "docs", "tool-protocol.md"), encoding="utf-8") as f:
+        doc = f.read()
+    for word in ("SYNOX_CANCEL_FILE", "SYNOX_INBOX_DIR", "flush", "最後一個 JSON 行", "inbox allow"):
+        assert word in doc

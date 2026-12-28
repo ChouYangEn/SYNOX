@@ -329,6 +329,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",
       "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "tool-protocol-and-inbox",
+      "what": "工具協定與收件夾（ADR 0068）：SDK 的 flush／取消檔／原子改名、synox-sdk check 判對判錯、收件夾拒收連結與硬連結、頻率上限、提權不讀、只進通知清單",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_tool_protocol.py", "tests/test_inbox.py"],
+      "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過；符號連結那一條在沒開開發人員模式的 Windows 上略過（暫存資料夾，不連網、不開埠）"
     }
   ]
 }

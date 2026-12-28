@@ -96,6 +96,7 @@ docs/adr/0064-child-process-lifecycle.md
 docs/adr/0065-deferred-recovery-and-catch-up.md
 docs/adr/0066-quota-oracle-hook.md
 docs/adr/0067-local-service-bridge.md
+docs/adr/0068-tool-protocol-and-inbox.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -165,6 +166,7 @@ docs/release-build.md
 docs/release-playbook.md
 docs/runtime-api.md
 docs/sandbox-roadmap.md
+docs/schema/tool-protocol-v1.json
 docs/sdk-quickstart.md
 docs/sdk.md
 docs/security.md
@@ -176,6 +178,7 @@ docs/testing/theme-apply-checklist.md
 docs/themes.md
 docs/tool-apps.md
 docs/tool-health.md
+docs/tool-protocol.md
 docs/tools.md
 docs/tutorials-engine.md
 docs/tutorials/README.md

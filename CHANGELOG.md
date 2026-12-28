@@ -1,5 +1,9 @@
 # Changelog
 
+## 未發佈
+
+- **別的程式可以主動告訴你一件事，也有一頁「任何程式怎麼接上 SYNOX」**（[ADR 0068](docs/adr/0068-tool-protocol-and-inbox.md)、[工具協定](docs/tool-protocol.md)）：在這台電腦 `python -m synox inbox allow <名字>` 開一個收件夾，那支程式（或 `synox-sdk notify --to <名字> "下載好了"`）丟的紙條會變成網頁 🔔 裡一則標「來源未驗證」的純文字通知（不給 AI、沒有按鈕、不轉 Telegram／Discord、有頻率上限；SYNOX 以系統管理員身分在跑時不讀）。不開任何網路埠。工具作者：SDK 0.2.8 多了 `progress()`／`heartbeat()`／`result()`／`notify()`，`synox-sdk check --exec -- <程式>` 會說你的程式做到 L0–L3 哪一級、哪裡不合。
+
 ## 0.3.0-alpha.7（2026-12-24）
 
 這版重點：主控頁多了「排程與自動化」與「AI 狀態與排著的事」；工具可以宣告每天幾點跑、做完某件事就跑，也可以放到 🔔 面板當分頁；AI 額度用完時更準時接著做、錯過的排程會告訴你；AI 要你選的時候變成按鈕；本地模型更省記憶體與時間；Setup.bat 不再裝出第二份 SYNOX。

@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.7`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.8`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`notify()`（見下面「跨程序」；只加不改）。
 0.2.7 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
 0.2.5 加了：kind=python 工具的回覆可以帶圖：`kit.send_image`／`kit.edit_image`／`kit.can_show_images`（見下面「回覆帶圖」；只加不改）。
@@ -59,6 +60,30 @@ SYNOX 安裝時（第 1、2 關）、載入時、doctor 都會對這台的 `SDK_
 只**加**新 API、舊的照舊能用（例如 0.2.1 的 `fail()`）：0.x 升最後一段（PATCH），`requires.sdk` 的範圍不變（`>=0.2,<0.3` 的工具照樣裝得上）；
 1.x 以後升 MINOR。用了新 API 的工具帶著自己那一份 `synox_sdk.py`（單檔版），所以不用另外要求這台的 SDK 版本。
 工具庫（SYNOX_Libs）打包前也檢查每個工具都寫了、而且跟打包用的 SYNOX 相容（設計見 SYNOX_Libs 的 `docs/adr/0001-tool-library-and-sdk-dependency.md`）。
+
+## 跨程序：進度、取消、結果、紙條（0.2.8 起；任何腳本都能用）
+
+協定本身在 [tool-protocol.md](tool-protocol.md)（不用 SDK 也能照格式印）；這幾個函式只是省打字，不需要 `@tool`／`serve()`：
+
+```python
+import sys
+from synox_sdk import progress, heartbeat, result, failure, notify, Cancelled
+
+for i in range(1, 11):
+    do_part(i)
+    progress(i, 10, f"第 {i} 段")      # 一行 {"synox": "progress", …}，印完就 flush
+sys.exit(result({"parts": 10}, "做好了"))   # 最後一行的結果信封，回結束碼 0（failure(code, reason) 回 1）
+```
+
+| 函式 | 做什麼 |
+|---|---|
+| `progress(n, total=None, message="")` | 印一行進度事件（欄位照 MCP；`n` 要一次比一次大）；pack.json 那個指令要寫 `"events": true` SYNOX 才看 |
+| `heartbeat()` | 印 `{"synox": "heartbeat"}`＝還活著（沒有進度可說時） |
+| `cancelled()`／`Cancelled` | SYNOX 要你停了嗎（`SYNOX_CANCEL_FILE` 指的檔出現）；`progress()`／`heartbeat()` 看到就丟 `Cancelled`（`ToolError` 的子類別，在 `@tool` 裡沒接＝失敗信封 `cancelled`） |
+| `result(data, message, ai=…)`／`failure(code, reason, …)` | 印最後一行結果信封、回結束碼（不用 `@tool` 的腳本） |
+| `notify(text, to=…, level="info")` | 丟一張紙條到這台電腦的 SYNOX 收件夾（先寫 tmp/ 再改名進 new/）；回 False＝擁有者還沒開這個名字（`python -m synox inbox allow <名字>`） |
+
+`--mcp` 模式下 `progress()`／`heartbeat()` 什麼都不印（stdout 是 JSON-RPC）。看自己的程式做到哪一級：`synox-sdk check --exec -- python tool.py note --json`。
 
 ## 額度查詢（kind=python，0.2.7 起）
 
@@ -610,6 +635,9 @@ synox-sdk init --from tool.py --name x --title "…" [資料夾]   從 @tool 函
 synox-sdk run <指令> [參數…] [--pack 資料夾] [--data 資料夾]   本機試跑：跟在 Telegram 打的一樣（照位置填、key=value）
 synox-sdk check <資料夾>                                       SYNOX 安裝時的宣告檢查（第 1 關）＋靜態掃描（第 2 關）
 synox-sdk check <資料夾> --run-glance                          再跑一次摘要卡（kind=cli）照 glance: 1 檢查（平常 check 不執行程式）
+synox-sdk check --exec -- <程式…>                              跑一次你的程式，說它做到工具協定 L0–L3 哪一級、哪裡不合（tool-protocol.md）
+synox-sdk check --output <檔> [--exit-code N]                  同上，檢查錄好的輸出（stdout＋stderr）
+synox-sdk notify --to <名字> "文字" [--level warn]             丟一張紙條到這台電腦的 SYNOX 收件夾
 synox-sdk zip <資料夾>                                         → dist/<name>-<version>.synoxpack（算好 integrity.sha256）
 synox-sdk init <資料夾> --kind cli|python --name x [--panel]   不用 @tool 的範本（任何語言的命令列工具、python pack）；--panel 才多一個面板
                                                                --glance 多一個摘要卡（🔔 面板的分頁＋一顆帶輸入格的按鈕）
