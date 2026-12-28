@@ -35,7 +35,9 @@ synox.sdk：給 pack 作者（寫工具的人）的小工具。工具是什麼�
 命令列：`synox-sdk init <資料夾> --kind cli --name x --title "…" [--panel]`｜`synox-sdk init --from tool.py --name x --title "…"`｜
 `synox-sdk check <資料夾>`｜`synox-sdk zip <資料夾>`｜`synox-sdk run <指令> [參數…] [--pack 資料夾]`｜
 `synox-sdk keygen --out <repo 以外的路徑>.pem [--no-passphrase]`｜`synox-sdk sign <檔>.synoxpack --key <私鑰> [--out <檔>]`｜
-`synox-sdk verify <檔>.synoxpack`（結束碼 0＝有效簽章、1＝沒有簽章、2＝被改過或檔不對）
+`synox-sdk verify <檔>.synoxpack`（結束碼 0＝有效簽章、1＝沒有簽章、2＝被改過或檔不對）｜
+`synox-sdk check --output <錄好的輸出> [--exit-code N]`／`synox-sdk check --exec -- <程式…>`（工具協定 L0–L3，synox.sdk.protocol）｜
+`synox-sdk notify --to <名字> "文字"`（丟紙條到收件夾；ADR 0068）
 （沒有 synox-sdk 指令時：`python -m synox.sdk …`）。
 """
 
@@ -54,7 +56,9 @@ from synox.packs import glance as pack_glance
 from synox.sdk import author
 from synox.sdk.author import (Confirm, Context, Ok, SpecError, ToolError, ToolFailure, confirm_envelope,  # noqa: F401
                               confirmed, context, error_envelope, fail, ok_envelope, peer_status, report_status, secret,
-                              serve, tool, schedule, on_event)
+                              serve, tool, schedule, on_event, progress, heartbeat, cancelled, Cancelled, result, failure,
+                              inbox_root)
+from synox.sdk.notes import notify  # noqa: F401
 
 EXIT_OK, EXIT_ERROR = 0, 1
 
@@ -1044,10 +1048,20 @@ def main(argv=None) -> int:
     p.add_argument("--data", default="", help="當作 SYNOX data/ 的資料夾（預設：暫存資料夾）")
     p.add_argument("--typed", action="store_true", help="當作人自己打字（不跑 AI 呼叫才有的第 4 關檢查）")
     p.add_argument("--confirmed", action="store_true", help="工具要確認時當作按了 ✅（同一組參數帶 SYNOX_CONFIRMED=1 重跑）")
-    p = sub.add_parser("check", help="跑 SYNOX 安裝時的宣告檢查與靜態掃描，印信任層級 T0／T1／T2；安裝一定會被擋時結束碼 2")
-    p.add_argument("folder")
+    p = sub.add_parser("check", help="跑 SYNOX 安裝時的宣告檢查與靜態掃描，印信任層級 T0／T1／T2；安裝一定會被擋時結束碼 2。"
+                                     "--output／--exec：改成檢查一支程式的輸出合不合工具協定（L0–L3；docs/tool-protocol.md）")
+    p.add_argument("folder", nargs="?", default="")
     p.add_argument("--run-glance", action="store_true",
                    help="另外執行一次摘要卡的指令（只給 kind=cli；會跑你的程式）並檢查輸出格式；格式不對結束碼 1")
+    p.add_argument("--output", default="", metavar="檔", help="錄好的輸出（stdout＋stderr）：檢查合不合工具協定")
+    p.add_argument("--exit-code", type=int, default=None, help="--output 那一次的結束碼")
+    p.add_argument("--timeout", type=float, default=60.0, help="--exec 最多跑幾秒（預設 60）")
+    p.add_argument("--exec", dest="exec_flag", action="store_true",
+                   help="跑一次這支程式並檢查輸出；放最後，後面全部是要跑的程式：--exec -- python tool.py note --json")
+    p = sub.add_parser("notify", help="丟一張紙條到這台電腦的 SYNOX 收件夾（純文字通知；SYNOX 那邊要先 inbox allow 這個名字）")
+    p.add_argument("text")
+    p.add_argument("--to", required=True, help="收件夾的名字（小寫英數字與 _ -）")
+    p.add_argument("--level", choices=list(author.NOTE_LEVELS), default="info")
     p = sub.add_parser("zip", help="打成 dist/<name>-<version>.synoxpack")
     p.add_argument("folder")
     p.add_argument("--out", default="", help="輸出資料夾（預設 ./dist）")
@@ -1060,7 +1074,14 @@ def main(argv=None) -> int:
     p.add_argument("--out", default="", help="另存成這個檔（預設：覆寫原檔）")
     p = sub.add_parser("verify", help="看一個 .synoxpack 安裝時會顯示什麼標章（0＝有簽章、1＝沒有、2＝被改過）")
     p.add_argument("file")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    exec_argv = None
+    if argv[:1] == ["check"] and "--exec" in argv:        # --exec 後面整串是別的程式的參數，不給 argparse 看
+        cut = argv.index("--exec")
+        exec_argv, argv = argv[cut + 1:], argv[:cut + 1]
     args = parser.parse_args(argv)
+    if args.cmd == "check":
+        args.exec_argv = exec_argv
     try:
         if args.cmd == "init" and args.source:
             result = init_from(args.source, args.name, args.title, args.folder or None)
@@ -1076,6 +1097,18 @@ def main(argv=None) -> int:
                                 panel=args.panel, glance=args.glance, schedule=args.schedule)
             print(f"✅ 寫了 {len(written)} 個檔：{'、'.join(written) or '（都已經存在，沒動）'}")
             return 0
+        if args.cmd == "check" and (args.output or args.exec_argv is not None):
+            from synox.sdk import protocol
+            return protocol.main_check(args)
+        if args.cmd == "check" and not args.folder:
+            print("❌ 要給 pack 資料夾，或 --output 檔／--exec -- <程式…>")
+            return 2
+        if args.cmd == "notify":
+            if notify(args.text, to=args.to, level=args.level):
+                print(f"📮 放進 {args.to} 的收件夾了（SYNOX 每 15 秒看一次；沒開著就等它開）")
+                return 0
+            print(f"❌ {args.to} 的收件夾還沒開：在 SYNOX 那台電腦跑 python -m synox inbox allow {args.to}")
+            return 1
         if args.cmd == "check":
             check = Pack.load(args.folder)
             print(check.format())

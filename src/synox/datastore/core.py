@@ -66,9 +66,20 @@ def _pack_data_0_to_1(data: dict) -> dict:
     return data
 
 
+# data/inbox.json（新檔，ADR 0068）：收件夾開給哪些名字（notify/inbox.py）。頂層 "schema_version"；0→1 補上 senders 物件
+INBOX = Chain("inbox.json", current=1, title="收件夾開給誰 inbox.json")
+
+
+@INBOX.step(0)
+def _inbox_0_to_1(data: dict) -> dict:
+    if not isinstance(data.get("senders"), dict):
+        data["senders"] = {}
+    return data
+
+
 # 每個檔用原本寫它的程式的縮排（config.json：wizard.write_config；packs.lock：SDK 的 jsonstore）
 CONFIG_CODEC = JsonCodec(indent=2)
-DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON))
+DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON))
 
 
 def upgrade_config(path: str, *, dry_run: bool = False) -> Outcome:
