@@ -1513,6 +1513,8 @@ def main(argv=None) -> int:
     sub.add_parser("sentinel", help="提醒哨兵：SYNOX 沒開時照樣跳提醒（登入 Windows 時自動啟動；開著時讓位）")
     p = sub.add_parser("remind-window", help="打開電腦提醒視窗（平常由 SYNOX／哨兵自己開）")
     p.add_argument("--demo", action="store_true", help="跳一張試看看的卡（不碰 SYNOX 的資料）")
+    from synox.hub import cli as hub_cli
+    hub_cli.add_parsers(sub)                     # 外部入口：call、do、task、mcp、hub（ADR 0071；synox/hub/cli.py）
     from synox import brand
     brand.add_quiet_flags(sub, [c for c in brand.BANNER_COMMANDS if c])
     args = parser.parse_args(argv)
@@ -1524,6 +1526,7 @@ def main(argv=None) -> int:
                 "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
+    handlers.update(hub_cli.HANDLERS)
     if args.cmd in brand.BANNER_COMMANDS:
         brand.show_banner(args.cmd, quiet=args.quiet)
     if args.cmd not in handlers:

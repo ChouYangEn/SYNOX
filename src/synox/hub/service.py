@@ -128,8 +128,14 @@ class HubService:
     # ── runtime 任務 ─────────────────────────────────────────────────
     def tick(self, ctx=None) -> str:
         active, data = self.settings.active()
-        if not active:
+        if not active:                             # 終端機 `synox hub off`、到期：收掉、不再每秒排
             self._shut()
+            rt = self._runtime()
+            if rt is not None and ctx is not None:
+                try:
+                    rt.loop.reschedule(TASK_ID, None)
+                except Exception:
+                    pass
             return "關著"
         if self.elevated():
             self._shut()
