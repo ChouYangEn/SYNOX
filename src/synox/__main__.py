@@ -30,6 +30,7 @@ python -m synox <指令>
             自動補，失敗照常啟動。docs/adr/0047）
   sentinel  提醒哨兵（登入 Windows 時自動啟動；SYNOX 沒開時照樣跳提醒視窗、送 Telegram；開著時讓位。docs/notifications.md）
   remind-window  打開電腦提醒視窗（--demo 跳一張試看看的卡；平常由 SYNOX／哨兵自己開）
+  inbox     inbox [list]｜allow <名字>｜deny <名字>：收件夾開給哪些名字（別的程式丟的紙條＝網頁 🔔 的純文字通知；ADR 0068）
 
 `synox`（沒參數）、run、open、wizard、doctor、about 開頭會印歡迎畫面（src/synox/brand.py）；只在互動終端機印，
 --quiet／SYNOX_NO_BANNER／管線就不印。
@@ -1352,6 +1353,12 @@ def cmd_sentinel(args) -> int:
     return sentinel.main(args.config or "")
 
 
+def cmd_inbox(args) -> int:
+    """收件夾開給哪些名字（ADR 0068；notify/inbox.py）。只在這台電腦的終端機做。"""
+    from synox.notify import inbox
+    return inbox.cli(args.inbox_cmd, args.name, _data_dir(_config_quiet(args.config or CONFIG_PATH)))
+
+
 def cmd_remind_window(args) -> int:
     """打開電腦提醒視窗。--demo：在暫存資料夾放一張試跳的卡（不碰 SYNOX 的資料、不用提醒引擎）。"""
     from synox.notify import desk
@@ -1513,6 +1520,9 @@ def main(argv=None) -> int:
     sub.add_parser("sentinel", help="提醒哨兵：SYNOX 沒開時照樣跳提醒（登入 Windows 時自動啟動；開著時讓位）")
     p = sub.add_parser("remind-window", help="打開電腦提醒視窗（平常由 SYNOX／哨兵自己開）")
     p.add_argument("--demo", action="store_true", help="跳一張試看看的卡（不碰 SYNOX 的資料）")
+    p = sub.add_parser("inbox", help="收件夾：list（開給誰）｜allow <名字>（開）｜deny <名字>（關、清掉沒讀的）")
+    p.add_argument("inbox_cmd", nargs="?", default="list", choices=["list", "allow", "deny"])
+    p.add_argument("name", nargs="?", default=None)
     from synox import brand
     brand.add_quiet_flags(sub, [c for c in brand.BANNER_COMMANDS if c])
     args = parser.parse_args(argv)
@@ -1524,6 +1534,7 @@ def main(argv=None) -> int:
                 "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
+    handlers["inbox"] = cmd_inbox
     if args.cmd in brand.BANNER_COMMANDS:
         brand.show_banner(args.cmd, quiet=args.quiet)
     if args.cmd not in handlers:

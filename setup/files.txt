@@ -388,6 +388,7 @@ src/synox/notify/delivery.py
 src/synox/notify/desk.py
 src/synox/notify/deskapp.py
 src/synox/notify/hub.py
+src/synox/notify/inbox.py
 src/synox/notify/outbox.py
 src/synox/notify/store.py
 src/synox/notify/web_api.py
