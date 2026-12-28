@@ -358,7 +358,7 @@ class _FakeIdentApi:
     ({"broken": ("elevated",)}, "unknown"),                     # 讀不到權杖＝當作提權
     ({"broken": ("user_sid",)}, "unknown"),
     ({"broken": ("session",)}, "unknown"),
-    ({"broken": ("is_admin",)}, ""),                            # 只有 IsUserAnAdmin 讀不到：TokenElevation 照算
+    ({"broken": ("is_admin",)}, "unknown"),                     # IsUserAnAdmin 問不到也算不知道
 ])
 def test_elevated_reason_is_strictest(monkeypatch, kw, code):
     monkeypatch.setattr(osident.os, "name", "nt")
@@ -377,6 +377,10 @@ def test_link_and_inbox_share_the_one_probe(monkeypatch):
     monkeypatch.setattr(osident, "elevated_reason", lambda api=None: "admin")
     assert link._probe_elevated() == "admin" and inboxmod._probe_elevated() == "admin"
     assert inboxmod.elevated() == "admin"
+    from synox.hub import paths as hub_paths
+    assert hub_paths.is_elevated() is True
+    monkeypatch.setattr(osident, "elevated_reason", lambda api=None: "")
+    assert hub_paths.is_elevated() is False
 
 
 def test_enable_refuses_elevated_and_non_interactive(tmp_path, monkeypatch):

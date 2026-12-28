@@ -101,23 +101,11 @@ def ensure(root: str) -> str:
     return ""
 
 
-# ── 提權（ADR 0071 決定 10；同 0067 決定 5）──────────────────────────────
-
-def _windows_admin() -> bool:
-    import ctypes
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())       # type: ignore[attr-defined]
-    except Exception:
-        return True                                               # 問不到＝當作是（外部入口不收；治安優先）
-
+# ── 提權（ADR 0071 決定 10；同 0067 決定 5；判斷只有一份：osident.elevated_reason）────────────────
 
 def is_elevated(probe: Optional[Callable[[], bool]] = None) -> bool:
-    """SYNOX 這個程序是不是拿著系統管理員權杖（Windows）／root（其他）。問不到＝當作是（外部入口整個不收）。"""
+    """SYNOX 這個程序是不是提權在跑（系統管理員權杖、系統帳號或背景工作階段、root）。問不到＝當作是（外部入口整個不收）。"""
     if probe is not None:
         return bool(probe())
-    if sys.platform == "win32":
-        return _windows_admin()
-    try:
-        return hasattr(os, "geteuid") and os.geteuid() == 0
-    except Exception:
-        return True
+    from synox import osident
+    return osident.elevated_reason() != ""

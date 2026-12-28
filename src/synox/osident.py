@@ -6,8 +6,8 @@ SYNOX 這個程序是用什麼身分在跑、SYNOX 資料夾別人寫不寫得�
     blocked(ident)              → 這個身分不准開「登入時常駐」的原因代碼（None＝可以）：
                                   elevated（拿著系統管理員權杖；UAC 關掉的電腦上管理員帳號也是）、
                                   system（LocalSystem／LocalService／NetworkService）、session0（背景工作階段，不是坐在電腦前的人）。
-    elevated_reason()           → "" 或 admin｜service｜root｜unknown：SYNOX 是不是提權在跑。連接的本機服務（packs/link.py）與收件夾
-                                  （notify/inbox.py）共用這一份；查不出來＝unknown（當作提權）。
+    elevated_reason()           → "" 或 admin｜service｜root｜unknown：SYNOX 是不是提權在跑。連接的本機服務（packs/link.py）、收件夾
+                                  （notify/inbox.py）、外部入口（hub/paths.py）共用這一份；查不出來＝unknown（當作提權）。
     foreign_writers(path, me)   → 這個資料夾／檔案上「不是我、不是 SYSTEM／Administrators／TrustedInstaller」而且有寫入權的 SID。
     folder_problems(root, data) → 開常駐前要看的那幾個位置（程式、.venv、data/、config.json）誰寫得進去；有別人＝拒絕。
 
@@ -207,7 +207,7 @@ def blocked(ident: Ident) -> Optional[str]:
 
 def elevated_reason(api=None) -> str:
     """SYNOX 這個程序是不是提權在跑——連接的本機服務（packs/link.py，ADR 0067 決定 5）與收件夾（notify/inbox.py，ADR 0068）
-    共用這一份判斷。""＝一般權限；否則原因代碼：
+    與外部入口（hub/paths.py，ADR 0071）共用這一份判斷。""＝一般權限；否則原因代碼：
         admin   拿著系統管理員權杖（TokenElevation，或 shell32.IsUserAnAdmin；UAC 關掉時管理員帳號也是）
         service 系統帳號（LocalSystem／LocalService／NetworkService）或第 0 個工作階段（服務、沒有人登入的背景）
         root    非 Windows 的 euid 0
@@ -224,8 +224,8 @@ def elevated_reason(api=None) -> str:
         admin_check = getattr(api, "is_admin", None)
         try:
             admin = bool(admin_check()) if callable(admin_check) else False
-        except Exception:                                   # noqa: BLE001 — 這一項讀不到不影響 TokenElevation 那一項
-            admin = False
+        except Exception:                                   # noqa: BLE001 — IsUserAnAdmin 問不到＝不知道
+            return "unknown"
         if ident.sid in SERVICE_SIDS or ident.session == 0:
             return "service"
         if ident.elevated or admin:
