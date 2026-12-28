@@ -7,6 +7,7 @@
 暫存資料夾、假的宣告；不執行任何外部程式、不開埠、不連網。"""
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -80,7 +81,8 @@ class FakeRunner(JobRunner):
             self._jobs[job_id] = job
             self._handles[job_id] = (proc, None)
         self.procs[job_id] = proc
-        self.started.append({"argv": list(argv), "timeout": timeout, "deadline": deadline, "stdin": input_text})
+        self.started.append({"argv": list(argv), "timeout": timeout, "deadline": deadline, "stdin": input_text,
+                             "env": dict(env or {})})
         threading.Thread(target=self._watch, args=(job, on_done), daemon=True).start()
         if deadline is not None:
             self._track(job, None)
@@ -145,12 +147,12 @@ class Run:
         self.over.set()
 
 
-def start(jobs, runner, spec=None, *, pack="svc", lock=None, stdin=None, api=None, run=None):
+def start(jobs, runner, spec=None, *, pack="svc", lock=None, stdin=None, api=None, run=None, cancel_file=""):
     run = run or Run()
     api = api or Api()
     job, text = jobs.start(pack=pack, group=pack, command="note", cli=FakeCli(runner), args=["note"], stdin=stdin,
                            spec={"events": True, **(spec or {})}, api=api, chat_id=1, user=None,
-                           finish=run.finish, cleanup=run.cleanup, write_lock=lock)
+                           finish=run.finish, cleanup=run.cleanup, write_lock=lock, cancel_file=cancel_file)
     return job, text, run, api
 
 
@@ -179,6 +181,10 @@ def test_result_is_the_last_non_event_json():
     assert last_json(out) == {"synox": "heartbeat"}               # 舊的 last_json 會把事件當結果
     assert cli_events.result_of(out) == {"ok": True, "n": 1}
     assert cli_events.result_of(json.dumps(PROGRESS)) is None
+    tail = '{"synox": "log", "message": "x"}\n{"jsonrpc": "2.0", "method": "notifications/message", "params": {}}'
+    assert cli_events.result_of('{"ok": true}\n' + tail) == {"ok": True}      # 不認得的事件種類也不是結果
+    assert cli_events.result_of('{"jsonrpc": "2.0", "id": 1, "result": {}}') == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert cli_events.is_event_line('{"synox": "whatever"}') and not cli_events.is_event_line('{"ok": true}')
 
 
 def test_progress_must_increase_heartbeat_always_counts():
@@ -208,6 +214,13 @@ def test_field_shapes():
     assert link_jobs.field_problems({"events": True, "max_runtime": True}, "c")
     assert any("events" in p for p in link_jobs.field_problems({"max_runtime": 600}, "c"))
     assert not link_jobs.is_long({"events": False}) and not link_jobs.is_long({})
+    assert link_jobs.field_problems({"events": True, "cancel": "file", "grace": 5}, "c") == []
+    assert link_jobs.field_problems({"events": True, "cancel": "stdin"}, "c")      # stdin 不當取消管道
+    assert link_jobs.field_problems({"events": True, "grace": 5}, "c")             # grace 要配 cancel: "file"
+    assert link_jobs.field_problems({"cancel": "file"}, "c")                       # 要配 events
+    assert link_jobs.grace_of({"events": True}) == 0
+    assert link_jobs.grace_of({"events": True, "cancel": "file"}) == link_jobs.GRACE_DEFAULT_S
+    assert link_jobs.grace_of({"events": True, "cancel": "file", "grace": 999}) == link_jobs.GRACE_MAX_S
 
 
 def _service(tmp_path, *commands, **cli_over):
@@ -226,9 +239,7 @@ def test_link_tightening_for_long_jobs(tmp_path):
     assert link.tighten_problems(_service(tmp_path, NOTE)) == []
     m = _service(tmp_path, {**NOTE, "effect": "READ"})
     assert any("寫入類" in p for p in link.tighten_problems(m))
-    for key, value in (("cancel", "stdin"), ("grace", 5)):
-        m = _service(tmp_path, {**NOTE, key: value})
-        assert any("還不支援" in p for p in link.tighten_problems(m)), key
+    assert link.tighten_problems(_service(tmp_path, {**NOTE, "cancel": "file", "grace": 5})) == []
     m = _service(tmp_path, NOTE, {"name": "jobs", "argv": ["jobs"], "effect": "READ", "summary": "x"})
     assert any("jobs" in p for p in link.tighten_problems(m))
 
@@ -253,7 +264,7 @@ def test_manifest_rejects_bad_long_fields(tmp_path):
 # ── 計時（真的 JobRunner 的 deadline／extend／timeout） ─────────────────────
 
 def test_progress_resets_the_idle_timer(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, text, run, _api = start(jobs, runner)
     assert job is not None and "#1" in text
     rj = job.runner_job
@@ -273,7 +284,7 @@ def test_progress_resets_the_idle_timer(tmp_path):
 
 
 def test_no_progress_kills_the_tree_at_the_idle_timeout(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, run, api = start(jobs, runner, {"idle_timeout": 120})
     rj = job.runner_job
     runner.write(rj.id, PROGRESS)
@@ -291,7 +302,7 @@ def test_no_progress_kills_the_tree_at_the_idle_timeout(tmp_path):
 
 
 def test_heartbeat_counts_as_alive(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 60})
     runner.advance(50)
     runner.write(job.runner_job.id, '{"synox": "heartbeat"}')
@@ -304,7 +315,7 @@ def test_heartbeat_counts_as_alive(tmp_path):
 def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
     monkeypatch.setattr(link_jobs, "IDLE_MIN_S", 0)
     monkeypatch.setattr(link_jobs, "HARD_MIN_S", 0)
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=0.02)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, run, _api = start(jobs, runner, {"idle_timeout": 0.1, "max_runtime": 0.4})
     rj = job.runner_job
     assert runner.started[0]["timeout"] == 0.4             # 硬上限＝JobRunner 的 timeout（沒有延長的方法）
@@ -313,6 +324,7 @@ def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
         n = 1
         while not rj.done.is_set():
             runner.write(rj.id, {**PROGRESS, "progress": n})
+            jobs.tick()                                    # runtime 任務 link.jobs 做的事
             n += 1
             rj.done.wait(0.02)
     threading.Thread(target=chatty, daemon=True).start()
@@ -323,7 +335,7 @@ def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
 
 
 def test_declared_values_above_the_caps_are_clamped_when_started(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 86400, "max_runtime": 864000})
     assert runner.started[0]["timeout"] == 14400
     assert runner.started[0]["deadline"] == runner.now + timedelta(seconds=600)
@@ -332,7 +344,7 @@ def test_declared_values_above_the_caps_are_clamped_when_started(tmp_path):
 
 
 def test_cancel_stops_the_tree_and_does_not_call_finish(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     lock = threading.Lock()
     job, _text, run, api = start(jobs, runner, lock=lock)
     assert lock.locked()
@@ -346,8 +358,52 @@ def test_cancel_stops_the_tree_and_does_not_call_finish(tmp_path):
     assert jobs.cancel(job.id) is None
 
 
+def test_polite_cancel_writes_the_cancel_file_then_kills_after_grace(tmp_path, monkeypatch):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
+    cancel_file = link_jobs.new_cancel_file(str(tmp_path / "data"))
+    job, _text, run, api = start(jobs, runner, {"cancel": "file", "grace": 20}, cancel_file=cancel_file)
+    rj = job.runner_job
+    assert job.grace == 20
+    clock = [1000.0]
+    monkeypatch.setattr(link_jobs.time, "monotonic", lambda: clock[0])
+    assert jobs.cancel(job.id) is job
+    assert os.path.isfile(cancel_file)                       # 先建取消檔（程式看 SYNOX_CANCEL_FILE）
+    assert not runner.procs[rj.id].killed and job.state == link_jobs.WORKING
+    assert jobs.cancel(job.id) is None                       # 已經在停了
+    jobs.tick()
+    clock[0] += 19
+    jobs.tick()
+    assert not runner.procs[rj.id].killed                    # 寬限還沒到
+    clock[0] += 2
+    jobs.tick()
+    assert run.over.wait(5) and runner.procs[rj.id].killed   # 寬限到了還在跑：整棵收
+    assert job.state == link_jobs.CANCELLED and run.cleaned == 1 and run.replies == []
+    assert not os.path.exists(os.path.dirname(cancel_file))  # 取消檔與它的資料夾收掉了
+
+
+def test_program_that_stops_by_itself_after_the_cancel_file_counts_as_cancelled(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
+    cancel_file = link_jobs.new_cancel_file(str(tmp_path / "data"))
+    job, _text, run, api = start(jobs, runner, {"cancel": "file", "grace": 30}, cancel_file=cancel_file)
+    jobs.cancel(job.id)
+    runner.write(job.runner_job.id, {"ok": True, "message": "收尾了"})
+    runner.procs[job.runner_job.id].exit(0)
+    assert run.over.wait(5)
+    assert not runner.procs[job.runner_job.id].killed
+    assert job.state == link_jobs.CANCELLED and run.replies == [] and any("已取消" in t for t in api.sent)
+
+
+def test_without_cancel_file_declared_cancel_is_immediate(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
+    cancel_file = link_jobs.new_cancel_file(str(tmp_path / "data"))
+    job, _text, run, _api = start(jobs, runner, cancel_file=cancel_file)
+    assert job.grace == 0
+    jobs.cancel(job.id)
+    assert run.over.wait(5) and runner.procs[job.runner_job.id].killed
+
+
 def test_synox_shutdown_kills_long_jobs(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, run, api = start(jobs, runner)
     assert [c["kind"] for c in procs.snapshot()] == ["link_job"]
     assert procs.kill_all("shutdown") == 1               # app.on_stop／atexit 叫的那一個
@@ -359,7 +415,7 @@ def test_synox_shutdown_kills_long_jobs(tmp_path):
 
 
 def test_one_long_job_per_service_and_it_holds_the_write_slot(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     lock = threading.Lock()
     job, _text, _run, _api = start(jobs, runner, lock=lock)
     second, text, run2, _api2 = start(jobs, runner, lock=lock)
@@ -372,7 +428,7 @@ def test_one_long_job_per_service_and_it_holds_the_write_slot(tmp_path):
 
 
 def test_a_short_write_holding_the_slot_refuses_the_long_job(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     lock = threading.Lock()
     lock.acquire()
     job, text, run, _api = start(jobs, runner, lock=lock)
@@ -381,7 +437,7 @@ def test_a_short_write_holding_the_slot_refuses_the_long_job(tmp_path):
 
 
 def test_program_that_cannot_start_reports_and_frees_everything(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     lock = threading.Lock()
     run = Run()
     job, text = jobs.start(pack="svc", group="svc", command="note", cli=FakeCli(runner, problem="找不到 svc。"),
@@ -391,8 +447,24 @@ def test_program_that_cannot_start_reports_and_frees_everything(tmp_path):
     assert jobs.running("svc") is None and procs.snapshot() == []
 
 
+def test_sandbox_runtime_limit_is_the_hard_cap_and_never_above_the_ceiling(tmp_path):
+    from types import SimpleNamespace
+    from synox import sandbox
+    config = SimpleNamespace(data_dir=str(tmp_path / "data"), raw={})
+    m = SimpleNamespace(name="svc", folder=str(tmp_path), kind="cli", cli={"timeout": 60}, capabilities=[], data="none")
+    cancel_file = str(tmp_path / "data" / "link_jobs" / "ab" / "cancel")
+    g = sandbox.grants_for(m, config, {"cancel_file": cancel_file}, runtime_max=14400)
+    assert g.timeout == 14400                                 # RuntimeMaxSec＝硬上限，不是閒置秒數
+    assert any(p.endswith("ab") for p in g.read)              # 沙盒只放行這一次的取消檔資料夾
+    assert sandbox.grants_for(m, config, {}).timeout == 60
+    m.cli = {"timeout": 999999}
+    assert sandbox.grants_for(m, config, {}).timeout == link_jobs.HARD_MAX_S     # 天花板
+    out, _env = sandbox.SystemdSandbox(which=lambda n: "/usr/bin/" + n).wrap(["x"], {}, str(tmp_path), g)
+    assert "RuntimeMaxSec=14400" in out
+
+
 def test_flood_without_newlines_is_dropped(tmp_path):
-    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs(tick=3600)
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, _run, _api = start(jobs, runner)
     with open(runner.dir / f"{job.runner_job.id}.log", "ab") as f:
         f.write(b"x" * (cli_events.MAX_LINE * 3))
@@ -424,6 +496,9 @@ def test_long_command_through_chat_reports_and_sends_the_result_back(tmp_path, m
     bot.app.tasks.wait(5)
     assert any("長工作 #1" in t for t in bot.texts(OWNER_ID))
     assert len(runner.started) == 1 and runner.started[0]["timeout"] == 14400 and calls == []
+    cancel_file = runner.started[0]["env"].get("SYNOX_CANCEL_FILE", "")
+    assert cancel_file.endswith("cancel") and os.path.isdir(os.path.dirname(cancel_file))
+    assert not os.path.exists(cancel_file) and runner.started[0]["stdin"] is None
     rj = runner.get("1")
 
     bot.say(OWNER_ID, "/ledger_add 5")                     # 同一個服務的一般寫入：不排隊，直接說
@@ -450,6 +525,7 @@ def test_long_command_through_chat_reports_and_sends_the_result_back(tmp_path, m
     texts = bot.texts(OWNER_ID)
     assert item.state == link_jobs.COMPLETED
     assert any("結束" in t for t in texts) and any("筆記好了" in t for t in texts)
+    assert not os.path.exists(os.path.dirname(cancel_file))
 
 
 def test_cancel_from_chat_needs_the_writer_and_stops_the_job(tmp_path, make_bot):

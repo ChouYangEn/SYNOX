@@ -832,8 +832,11 @@ def isolation_line(note: Optional[dict]) -> str:
     return f"ℹ️ {ISOLATION_LABEL}：{note['text']}"
 
 
-def grants_for(m, config, ph: Dict[str, str], *, pass_env: Sequence[str] = ()) -> Grants:
-    """pack.json 的宣告＋這一次的人（ph＝loader.placeholders）→ Grants。"""
+def grants_for(m, config, ph: Dict[str, str], *, pass_env: Sequence[str] = (),
+               runtime_max: Optional[float] = None) -> Grants:
+    """pack.json 的宣告＋這一次的人（ph＝loader.placeholders）→ Grants。
+    runtime_max：這一次的硬上限（連接服務的長工作，packs/link_jobs.py）；給了就是 RuntimeMaxSec（不是閒置秒數，
+    不然 Linux 上會被提前收掉）。逾時一律不超過 SYNOX 的天花板 link_jobs.HARD_MAX_S。"""
     from synox.packs import envs
     settings = settings_of(config)
     data_dir = getattr(config, "data_dir", "") or ph.get("data_dir", "")
@@ -848,6 +851,9 @@ def grants_for(m, config, ph: Dict[str, str], *, pass_env: Sequence[str] = ()) -
         # {prefs_file}（runtime/habits.py）：只准讀這一次呼叫自己的那個資料夾 data/prefs/<工具>/<亂數>/
         # （裡面只有 prefs.json）；不是 data/prefs/<工具>/ 整個——同時在跑的別人那一次讀不到
         read.append(os.path.dirname(ph["prefs_file"]))
+    if ph.get("cancel_file"):
+        # 長工作的取消檔（packs/link_jobs.py，SYNOX_CANCEL_FILE）：只放行這一次的 data/link_jobs/<亂數>/
+        read.append(os.path.dirname(ph["cancel_file"]))
     for p in (sys.prefix, getattr(sys, "base_prefix", sys.prefix)):
         if p and p not in read:
             read.append(p)
@@ -856,6 +862,10 @@ def grants_for(m, config, ph: Dict[str, str], *, pass_env: Sequence[str] = ()) -
         timeout = float(timeout)
     except (TypeError, ValueError):
         timeout = 120.0
+    if runtime_max:
+        timeout = float(runtime_max)
+    from synox.packs.link_jobs import HARD_MAX_S
+    timeout = min(timeout, HARD_MAX_S)
     if getattr(m, "kind", "") == "mcp":
         timeout = None            # MCP 伺服器是長駐的：壽命由 packs/mcp.py 管（閒置回收），每次呼叫的逾時也在那裡
     return Grants(read=tuple(os.path.normpath(p) for p in read), write=tuple(os.path.normpath(p) for p in write),

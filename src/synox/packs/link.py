@@ -349,17 +349,14 @@ def tighten_problems(m) -> List[str]:
 
 
 def long_problems(m) -> List[str]:
-    """長工作（packs/link_jobs.py；ADR 0067「長工作」）多守的：只放在寫入類指令；這一版不收 cancel／grace；
-    有長工作的服務不能有叫 jobs／cancel_job 的指令（那兩個名字留給看狀態與取消）。"""
+    """長工作（packs/link_jobs.py；ADR 0067「長工作」）多守的：只放在寫入類指令；
+    有長工作的服務不能有叫 jobs／cancel_job 的指令（那兩個名字留給看狀態與取消）。欄位形狀在 manifest 第 1 關查。"""
     from synox.packs import link_jobs
     from synox.packs.manifest import norm_effect
     out: List[str] = []
     commands = [c for c in getattr(m, "commands", []) or [] if isinstance(c, dict)]
     for c in commands:
         name = c.get("name")
-        for key in link_jobs.NOT_YET:
-            if key in c:
-                out.append(f"commands.{name}.{key}：這一版還不支援「先請程式自己停」，停的時候一律連同子程序收掉；請拿掉 {key}")
         if link_jobs.is_long(c) and norm_effect(c.get("effect")) not in ("WRITE", "DANGER"):
             out.append(f"commands.{name}：長工作（events: true）只能放在寫入類的指令（effect WRITE 或 DANGER）")
     if any(link_jobs.is_long(c) for c in commands):

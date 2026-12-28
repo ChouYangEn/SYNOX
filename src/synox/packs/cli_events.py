@@ -12,7 +12,8 @@
      "params": {"progress": 3, "total": 10, "message": "轉第 3 段"}}            MCP 的寫法也收（同一個意思）
 
 - 只有宣告成長工作（commands[].long）的指令才解析事件；其他指令一行都不看（舊工具剛好印出長得像的行也不受影響）。
-- 最後一行照舊是結果信封（結束碼 0＋JSON；失敗信封 v1）。事件行**不會**被當成結果：result_of 跳過它們。
+- 結果＝最後一個「不是事件」的 JSON 行（結束碼 0＋JSON；失敗信封 v1）。帶 "synox" 鍵或 JSON-RPC 通知的行一律是事件行，
+  不會被當成結果（result_of 跳過它們，認不認得那個種類都一樣）。
 - 進度的 progress 要比上一次大才算「有進度」（MCP：MUST increase）；倒退或一樣的不算（避免卡住的程式一直印同一行拖時間）。
   心跳一律算。不管怎樣，硬上限不會因為事件延長（link_jobs 負責）。
 - message 是給人看的資料，不是指令：截長、拿掉控制字元；不進 AI。太長的行（> MAX_LINE）直接忽略。
@@ -86,13 +87,30 @@ def parse(line: str) -> Optional[Event]:
     return _from_obj(data) if data is not None else None
 
 
-def is_event(line: str) -> bool:
-    return parse(line) is not None
+def _marked(data: dict) -> bool:
+    """帶事件標記的物件：有 "synox" 鍵（不管認不認得那個種類），或 JSON-RPC 通知（有 method、沒有 id）。
+    這種行永遠不是結果信封。"""
+    if "synox" in data:
+        return True
+    return data.get("jsonrpc") == "2.0" and isinstance(data.get("method"), str) and "id" not in data
+
+
+def is_event_line(line: str) -> bool:
+    """這一行是事件行（認得或不認得的種類都算）＝不是結果、也不是給人看的雜訊。"""
+    line = (line or "").strip()
+    if not line.startswith("{"):
+        return False
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and _marked(data)
 
 
 def result_of(text: str) -> Optional[dict]:
-    """輸出裡最後一個「不是事件」的 JSON 物件（一整行的 {…}）＝結果信封；沒有就 None。
-    跟 JsonCli 的 last_json 一樣取最後一個，只是跳過事件行（被收掉的長工作最後一行常常是進度，不能當結果）。"""
+    """輸出裡**最後一個不是事件的 JSON 行**＝結果信封；沒有就 None。
+    跟 JsonCli 的 last_json 一樣取最後一個，只是跳過帶事件標記的行（"synox" 鍵、JSON-RPC 通知；認不認得都跳）——
+    被收掉的長工作最後一行常常是進度，不能當結果。結果信封本身不要有 "synox" 這個鍵。"""
     for line in reversed([ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]):
         if not line.startswith("{"):
             continue
@@ -100,7 +118,7 @@ def result_of(text: str) -> Optional[dict]:
             data = json.loads(line)
         except ValueError:
             continue
-        if isinstance(data, dict) and _from_obj(data) is None:
+        if isinstance(data, dict) and not _marked(data):
             return data
     return None
 

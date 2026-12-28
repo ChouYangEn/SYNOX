@@ -737,7 +737,9 @@ def _install_cli(app, pack: Pack) -> None:
         box = sandbox.box_for(config, m)
         return box, sandbox.view_for(box, ph)
 
-    def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None) -> "JsonCli":
+    def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None,
+                 runtime_max: Optional[float] = None) -> "JsonCli":
+        # runtime_max：長工作的硬上限（packs/link_jobs.py）——沙盒的 RuntimeMaxSec 要等於它，不是閒置秒數
         # 運行空間（synox/sandbox.py，PERM-7；選了容器＝ContainerSandbox，S1）：照宣告算範圍，交給後端包一層（none＝原樣）
         box, view = box_view or boxed(ph)
         cwd = os.path.normpath(os.path.join(m.folder, substitute(m.cli.get("cwd") or ".", ph)))   # 本機的（引擎用戶端也在這裡跑）
@@ -745,16 +747,21 @@ def _install_cli(app, pack: Pack) -> None:
         env.update(context_env(m, config, view, pack.secret_fields))
         env.update(tool_confirm.env_for(confirmed))      # 「已確認」只有這裡給（蓋過 cli.env）
         env.update(runtime.peer_env(app))                # SYNOX_PEER_STATUS：別人的狀態（只有 state 與時間）
+        if view.get("cancel_file"):                      # 長工作：程式看這個檔出現就該收尾（link_jobs.CANCEL_ENV）
+            env[link_jobs.CANCEL_ENV] = view["cancel_file"]
         if pack.secret_fields and pack.secrets is not None:
             # auth.fields 有寫 env 的 secret：只走子程序環境（keep_env 放行這個名字），永遠不進 argv
             env.update(pack.secrets.env_for(m.name, pack.secret_fields, user))
-        grants = sandbox.grants_for(m, config, ph, pass_env=keep_env)          # 本機的路徑（要掛哪些資料夾）
+        grants = sandbox.grants_for(m, config, ph, pass_env=keep_env,          # 本機的路徑（要掛哪些資料夾）
+                                    runtime_max=runtime_max)
         if box.name != "none":
             for folder in grants.write:            # 要掛進去的可寫資料夾得先存在
                 os.makedirs(folder, exist_ok=True)
         prefix, env = box.wrap(cli_prefix(m, view), env, cwd, grants)
         return JsonCli(app.jobs, prefix, cwd=cwd, name=m.name,
-                       timeout=float(m.cli.get("timeout", 120)), json_flag=m.cli.get("json_flag", "--json"),
+                       # 逾時一律不超過 SYNOX 的天花板（4 小時；ADR 0067「長工作」）
+                       timeout=min(float(m.cli.get("timeout", 120)), link_jobs.HARD_MAX_S),
+                       json_flag=m.cli.get("json_flag", "--json"),
                        env_extra=env or None, keep_env=keep_env)
 
     def not_connected(user) -> str:
@@ -863,16 +870,26 @@ def _install_cli(app, pack: Pack) -> None:
                 if uses_prefs else ""
             if prefs_path:
                 ph = dict(ph, prefs_file=prefs_path)
+            # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
+            # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
+            long_spec = (by_name.get(cmd.name) or {}) if pack.link is not None else {}
+            long_job = link_jobs.is_long(long_spec)
+            cancel_file = ""
             try:
+                if long_job:
+                    cancel_file = link_jobs.new_cancel_file(config.data_dir)
+                    ph = dict(ph, cancel_file=cancel_file)
                 box_view = boxed(ph)
-                cli = make_cli(ph, user, confirmed, box_view)
+                cli = make_cli(ph, user, confirmed, box_view,
+                               runtime_max=link_jobs.limits_of(long_spec)[1] if long_job else None)
                 view = box_view[1]                      # 容器裡跑：{user_data_dir} 這些是容器裡的路徑
                 argv = build_argv(cmd.argv, {**values, **view})
-                timeout = {"timeout": cmd.timeout} if cmd.timeout else {}
+                timeout = {"timeout": min(float(cmd.timeout), link_jobs.HARD_MAX_S)} if cmd.timeout else {}
                 if stdin_template:
                     timeout["stdin"] = substitute(stdin_template, {**values, **view})
             except Exception:
                 habits.remove_prefs_file(prefs_path)
+                link_jobs.drop_cancel_file(cancel_file)
                 raise
             done = bridge._started()
 
@@ -907,9 +924,6 @@ def _install_cli(app, pack: Pack) -> None:
 
             # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
             serial = pack.link is not None and cmd.effect in (WRITE, DANGER)
-            # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
-            # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
-            long_job = pack.link is not None and link_jobs.is_long(by_name.get(cmd.name) or {})
 
             def call_and_finish():
                 try:
@@ -939,8 +953,8 @@ def _install_cli(app, pack: Pack) -> None:
                         done.set()
                     _job, text = link_jobs.manager(app).start(
                         pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
-                        spec=by_name.get(cmd.name) or {}, api=api, chat_id=chat_id, user=user, finish=finish,
-                        cleanup=cleanup, write_lock=pack_link.lock_for(pack) if serial else None)
+                        spec=long_spec, api=api, chat_id=chat_id, user=user, finish=finish, cleanup=cleanup,
+                        write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file)
                     say(api, chat_id, text)
                     return
                 if cmd.background and serial:
