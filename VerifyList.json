@@ -329,6 +329,14 @@
       "cwd": ".", "env": {"PYTHONDONTWRITEBYTECODE": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-18",
       "status": "pass", "last_run": "2026-12-18", "last_result": "全過（假的程序、假模型，不連網、不開埠）"
+    },
+    {
+      "id": "hub-external-entry",
+      "what": "外部入口（ADR 0071）：收發資料夾、開關、直接執行、交辦、命令列、MCP、網頁、從外部 AI 角度的影片下載端到端",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_hub_spool.py", "tests/test_hub_call.py", "tests/test_hub_tasks.py", "tests/test_hub_cli.py", "tests/test_hub_web.py", "tests/test_hub_e2e_video.py"],
+      "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（暫存資料夾的收發資料夾、假工具、假 AI；不開埠、不連網）"
     }
   ]
 }

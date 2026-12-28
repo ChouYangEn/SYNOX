@@ -155,6 +155,9 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/agent_index.json`、`D/mcp/<pack>.tools.json`、`D/envs/<pack>/env.json` | JSON | 有／無 | 物件 | 每次重建 | 快取 | 不需要（重建） |
 | `D/install_files.json`（2026-12-08，[adr/0062](adr/0062-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
 | 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
+| `D/hub/settings.json`（2026-12-29，[adr/0071](adr/0071-cli-hub-external-callers.md)） | JSON | `schema_version: 1`（`hub/settings.HUB_SETTINGS`，0→1 有步驟；讀不懂＝當作關；比較新的：當作關、不覆蓋） | 物件 | hub/settings.HubSettings（網頁打開、終端機與到期關掉） | 設定（外部入口開著沒、到期、直接寫入） | ✅ |
+| `D/hub/tasks.json.enc`（同上） | 保管箱（擁有者的金鑰；沒有保管箱＝只在記憶體） | `schema_version: 1`（`hub/tasks.HUB_TASKS`，0→1 有步驟；壞檔改名 `.corrupt-<時間>`；太新＝只在記憶體、不寫回） | 物件 | hub/tasks.TaskStore | 使用者資料（外部交辦的事、答案、用過的工具名） | ✅（讀時升級；不進 `DATA_FILES`） |
+| 使用者資料夾的 `SYNOX/hub/<代號>/`（`state.json`、`in/`、`work/`、`out/`；同 0071） | JSON（線上格式 `synox_hub: 1`） | 請求與回覆自帶 `synox_hub`（不對＝回 `bad_request`，不遷移） | 物件 | 命令列寫請求、SYNOX 回覆 | 暫存（2 分鐘沒拿走的請求作廢、15 分鐘的回覆刪掉） | 不需要（短命） |
 | `D/web_alive.json`、`D/web_tokens.json`、`D/web_sessions.json`、`D/restart.json`、`R/keepawake_state.json`、`D/host.lock`、各種 `.lock`、`D/prefs/…`、`D/web_uploads/…`、`D/update/…`、`D/remind/desk/to_win|from_win` | JSON | 無 | 物件 | 各自 | 暫存／鎖 | 不需要（短命；格式改了丟掉重建即可，改的時候再決定） |
 
 沒有 SQLite、沒有 YAML。日誌（`security_audit.jsonl`、`apps_audit.jsonl`、`agent_trace/<日期>.jsonl`、`remind/sentinel.log`、`logs/`、`job_logs/`）不在範圍內

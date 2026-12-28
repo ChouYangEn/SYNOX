@@ -1,5 +1,16 @@
 # Changelog
 
+## 未發佈
+
+- **（提案 [ADR 0071](docs/adr/0071-cli-hub-external-callers.md)）不開網頁也能用 SYNOX：命令列與其他 AI**（說明：[docs/cli-and-other-ais.md](docs/cli-and-other-ais.md)）：
+  - `synox call <工具> <動作> 欄位=值`：直接執行裝好的工具（不經 AI），在工具自己的環境裡跑；`synox call` 看有哪些。
+  - `synox do "要做的事"`：交給 SYNOX 的 AI 在背景做，網頁上多一段這件事的對話；`synox task <編號> --wait` 等它做完、拿答案。
+  - `synox mcp`：讓 Claude Code、Codex、Claude Desktop、Grok CLI、OpenClaw 用 MCP 接上 SYNOX（只走 stdio，不開任何埠；新舊兩代都收）；
+    `synox hub skill` 印出給它們的 SKILL.md。
+  - 每個指令都有 `--json`（同一個形狀）與固定的 exit code。
+  - 預設關：在這台電腦的網頁「⚙ 設定 → 🔐 安全 →📨 命令列與外部 AI」打開（選 1／7／30／90 天，到了自動關）；終端機只能關（`synox hub off`）。
+    外部送來的一律當成「AI 發起」：寫入與危險的動作出核准卡給你在網頁上按，私人工具看不到，驗證碼不經過它們；SYNOX 以系統管理員身分在跑時不收。
+
 ## 0.3.0-alpha.7（2026-12-24）
 
 這版重點：主控頁多了「排程與自動化」與「AI 狀態與排著的事」；工具可以宣告每天幾點跑、做完某件事就跑，也可以放到 🔔 面板當分頁；AI 額度用完時更準時接著做、錯過的排程會告訴你；AI 要你選的時候變成按鈕；本地模型更省記憶體與時間；Setup.bat 不再裝出第二份 SYNOX。
