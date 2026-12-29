@@ -43,6 +43,10 @@ synox_sdk：寫一個 Python 函式，就是一個 SYNOX 工具（也是一個 M
   （progress／heartbeat 看到就丟 `Cancelled`）；`result(data, message)`／`failure(code, reason)`＝印最後一行結果信封、回結束碼；
   丟紙條到收件夾的 `notify()` 不在這個檔（它會寫檔，放進 pack 會讓第 2 關要求 filesystem 能力）：
   用 SYNOX 的 `synox.sdk.notify`、`synox-sdk notify --to <名字> "…"`，或照 docs/tool-protocol.md 自己寫兩步。
+- 回傳檔案與圖片（ADR 0074；SDK 0.2.9 起）：pack.json 那個指令寫 `"files": true`（`@tool(..., files=True)`），
+  `out_file("chart.png")` 回 SYNOX 這一次給的輸出資料夾裡可以寫的路徑；結果帶 `files=["chart.png"]`
+  （`Ok(..., files=[...])`、`result(..., files=[...])`）。只收那個資料夾正下方、白名單類型（圖、PDF、文字、Office）的檔，
+  SYNOX 檢查過才送給叫的人；檔案不交給 AI。
 
 這個檔有兩份：`src/synox/sdk/author.py`（正本，`from synox.sdk import tool, serve`）與 `sdk/synox_sdk.py`
 （`scripts/build_synox_sdk.py` 從正本產生，可以直接複製進你的 repo）。
@@ -67,9 +71,9 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
            "peer_status", "glance", "glance_item", "glance_action", "glance_input", "schedule", "on_event",
-           "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "inbox_root"]
+           "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "inbox_root", "out_dir", "out_file"]
 
-SDK_VERSION = "0.2.8"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
+SDK_VERSION = "0.2.9"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
 
 
@@ -219,15 +223,16 @@ class Ok:
     ai＝只給 AI 的那一份（SDK 0.2.4 起）：`Ok("共 3 筆", rows, ai={"count": 3, "ids": [...]})`。SYNOX 經 AI 呼叫時
     交回 AI 的是 message＋這份 JSON（沒給就用 data；太長 SYNOX 會結構化地截，結果仍是合法 JSON）；人看到的照舊。"""
 
-    def __init__(self, message: str = "", data: Any = None, ai: Any = None):
+    def __init__(self, message: str = "", data: Any = None, ai: Any = None, files: Optional[Sequence[Any]] = None):
         self.message, self.data, self.ai = str(message or ""), data, ai
+        self.files = list(files) if files else None      # 要回傳的檔（out_file 寫的；SDK 0.2.9 起）
 
 
 class SpecError(ValueError):
     """@tool 的宣告不合（沒寫 effect、不支援的型別、名字不對…）。"""
 
 
-def ok_envelope(data: Any = None, message: str = "", ai: Any = None) -> dict:
+def ok_envelope(data: Any = None, message: str = "", ai: Any = None, files: Optional[Sequence[Any]] = None) -> dict:
     out: Dict[str, Any] = {"ok": True}
     if message:
         out["message"] = str(message)
@@ -235,6 +240,8 @@ def ok_envelope(data: Any = None, message: str = "", ai: Any = None) -> dict:
         out["data"] = data
     if ai is not None:
         out["ai"] = ai                                  # 只給 AI 的結構化結果（舊版 SYNOX 不認得，直接忽略）
+    if files:
+        out["files"] = [_file_entry(f) for f in files]  # 要回傳的檔（ADR 0074；舊版 SYNOX 不認得，直接忽略）
     return out
 
 
@@ -387,18 +394,19 @@ def glance(items: Sequence[dict] = (), *, title: str = "", badge: str = "", acti
 # ── @tool ──────────────────────────────────────────────────────────────
 
 def tool(effect: Any = None, summary: str = "", *, default: bool = False, ai: bool = True, confirm: bool = False,
-         name: str = "", scenario: str = ""):
+         name: str = "", scenario: str = "", files: bool = False):
     """把函式登記成工具。`@tool("READ")`、`@tool("WRITE", "記一筆")`；也可以 `@tool`（但 init 會因為沒寫 effect 拒絕）。
     default＝打 /<群組> 就是它；ai=False＝不給 AI（也不在 MCP 列出）；confirm=True＝AI 要呼叫時先送確認卡給人按。
     scenario＝給 AI 看的使用情境（一句話，例如「使用者說『記一下…』時」）：寫進 pack.json 的 commands[].ai.scenario，
-    SYNOX 給 AI 的工具說明就變成「用途。情境：…」（EasyTool 式的精簡說明）；沒寫＝照舊。"""
+    SYNOX 給 AI 的工具說明就變成「用途。情境：…」（EasyTool 式的精簡說明）；沒寫＝照舊。
+    files=True＝這個指令會回傳檔案（pack.json 的 commands[].files；SYNOX 才給輸出資料夾，見 out_file；SDK 0.2.9 起）。"""
     if callable(effect) and not isinstance(effect, str):
         register = tool()
         return register(effect)
 
     def wrap(fn: Callable) -> Callable:
         spec = {"name": name or fn.__name__, "effect": effect, "summary": summary, "default": bool(default),
-                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario}
+                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario, "files": bool(files)}
         fn.synox_tool_spec = spec
         if fn not in _REGISTRY:
             _REGISTRY.append(fn)
@@ -601,7 +609,8 @@ def tool_spec(fn: Callable) -> dict:
         field["_type"] = annotation
         fields.append(field)
     return {"name": name, "effect": effect, "summary": summary, "default": raw["default"], "ai": raw["ai"],
-            "confirm": raw["confirm"], "scenario": _scenario_of(raw, name), "fields": fields, "fn": fn}
+            "confirm": raw["confirm"], "scenario": _scenario_of(raw, name), "files": bool(raw.get("files")),
+            "fields": fields, "fn": fn}
 
 
 SCENARIO_MAX = 120
@@ -675,6 +684,8 @@ def commands_for(tools: Optional[Sequence[Callable]] = None) -> List[dict]:
             cmd["ai"] = {"scenario": spec["scenario"]}
         if spec["confirm"]:
             cmd["confirm"] = True
+        if spec.get("files"):
+            cmd["files"] = True
         if fields:
             cmd["fields"] = fields
         out.append(cmd)
@@ -766,7 +777,7 @@ def _call_inner(spec: dict, values: Dict[str, Any]):
     if isinstance(result, Confirm):
         return confirm_envelope(result.summary, result.token), EXIT_OK
     if isinstance(result, Ok):
-        return ok_envelope(result.data, result.message, result.ai), EXIT_OK
+        return ok_envelope(result.data, result.message, result.ai, getattr(result, "files", None)), EXIT_OK
     if isinstance(result, str):
         return ok_envelope(None, result), EXIT_OK
     return ok_envelope(result), EXIT_OK
@@ -1252,10 +1263,12 @@ def heartbeat(*, out=None) -> None:
         raise Cancelled()
 
 
-def result(data: Any = None, message: str = "", *, ai: Any = None, out=None) -> int:
-    """印最後一行成功的結果信封、回結束碼 0：`sys.exit(result({"n": 3}, "做好了"))`。不用 @tool 的腳本用這個。"""
+def result(data: Any = None, message: str = "", *, ai: Any = None, files: Optional[Sequence[Any]] = None,
+           out=None) -> int:
+    """印最後一行成功的結果信封、回結束碼 0：`sys.exit(result({"n": 3}, "做好了"))`。不用 @tool 的腳本用這個。
+    files＝要回傳的檔（out_file 寫好的檔名或路徑；SDK 0.2.9 起）。"""
     out = out or sys.stdout
-    out.write(_dumps(ok_envelope(data, message, ai)) + "\n")
+    out.write(_dumps(ok_envelope(data, message, ai, files)) + "\n")
     out.flush()
     return EXIT_OK
 
@@ -1284,3 +1297,57 @@ def inbox_root() -> str:
         return os.path.join(home, "Library", "Application Support", "SYNOX", "inbox")
     base = _env("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
     return os.path.join(base, "synox", "inbox")
+
+
+# ── 回傳檔案與圖片（ADR 0074；SYNOX 的 docs/sdk.md「回傳檔案」；SDK 0.2.9 起）────────────────────────────
+
+OUT_ENV = "SYNOX_OUT_DIR"               # SYNOX 這一次給的輸出資料夾（指令沒宣告 "files": true＝空）
+OUT_NAME_MAX = 100
+OUT_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".md", ".csv", ".json", ".xlsx", ".docx",
+             ".pptx")                   # 跟 SYNOX 的 packs/outfiles.TYPES 同一份（SYNOX 還會看內容對不對得上）
+OUT_CAPTION_MAX = 200
+
+
+def out_dir() -> str:
+    """SYNOX 這一次給的輸出資料夾（環境變數 SYNOX_OUT_DIR）；沒給＝""（指令沒宣告 files，或不是從 SYNOX 叫的）。"""
+    return _env(OUT_ENV)
+
+
+def _out_name_problem(name: Any) -> str:
+    if not isinstance(name, str) or not name or len(name) > OUT_NAME_MAX:
+        return f"檔名要是 1–{OUT_NAME_MAX} 字的字串"
+    if name != name.strip() or name.startswith(".") or name.endswith(".") or ".." in name:
+        return "檔名不能用 . 開頭或結尾、不能有 ..、前後不能有空白"
+    if any(ch in '\\/:*?"<>|' or ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return "檔名不能有路徑或控制字元（給一個檔名就好，不是路徑）"
+    if os.path.splitext(name)[1].lower() not in OUT_TYPES:
+        return f"只收 {'、'.join(OUT_TYPES)} 的檔"
+    return ""
+
+
+def out_file(name: str) -> str:
+    """要回傳的檔該寫在哪：`path = out_file("chart.png")`，寫好之後結果帶 `files=["chart.png"]`。
+    名字只能是一段檔名、副檔名在白名單（OUT_TYPES）。沒有輸出資料夾（pack.json 那個指令沒寫 "files": true、
+    或不是從 SYNOX 叫的）丟 ToolError("no_out_dir")。這裡只算路徑、不寫檔。"""
+    problem = _out_name_problem(name)
+    if problem:
+        raise ToolError("bad_value", f"out_file({name!r})：{problem}")
+    folder = out_dir()
+    if not folder:
+        raise ToolError("no_out_dir", "SYNOX 沒有給輸出資料夾：pack.json 那個指令要寫 \"files\": true（@tool(..., files=True)），"
+                                      "而且要從 SYNOX 叫")
+    return os.path.join(folder, name)
+
+
+def _file_entry(item: Any) -> Any:
+    """files 的一項：檔名、out_file 回的路徑，或 {"name": …, "caption": …}。路徑只留檔名（結果裡不放本機路徑）。"""
+    if isinstance(item, dict):
+        out = dict(item)
+        if isinstance(out.get("name"), str):
+            out["name"] = os.path.basename(out["name"])
+        if "caption" in out:
+            out["caption"] = _clip(" ".join(str(out["caption"] or "").split()), OUT_CAPTION_MAX)
+        return out
+    if isinstance(item, PurePath):
+        item = str(item)
+    return os.path.basename(item) if isinstance(item, str) else item
