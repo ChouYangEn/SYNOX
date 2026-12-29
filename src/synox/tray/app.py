@@ -13,10 +13,13 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import time
 import webbrowser
 from typing import Optional
 
 from synox.tray import logic
+
+SERVICE_TTL = 10.0               # 秒：開機服務的狀態（sc query）多久重看一次
 
 
 def _image(state: str):
@@ -74,8 +77,25 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
     jobs: "queue.Queue[str]" = queue.Queue()
     current = {"snap": logic.Snapshot("unsure", "看狀態中…", False, False)}
 
-    def look() -> logic.Snapshot:
-        return logic.snapshot(supervise.status(data_dir), lambda: instances.port_state(data_dir, port))
+    from synox import service
+
+    svc_cache = {"at": -1e9, "state": None}
+
+    def service_state(force: bool = False):
+        """開機服務的狀態（sc.exe 不要每 3 秒叫一次：記 SERVICE_TTL 秒；按了按鈕就重看）。"""
+        now = time.monotonic()
+        if force or now - svc_cache["at"] >= SERVICE_TTL:
+            svc_cache["state"] = service.service_state(root)
+            svc_cache["at"] = now
+        return svc_cache["state"]
+
+    def look(force: bool = False) -> logic.Snapshot:
+        return logic.snapshot(supervise.status(data_dir), lambda: instances.port_state(data_dir, port),
+                              service_state(force))
+
+    def svc_stop() -> None:
+        service.stop(root)
+        service.wait_stopped(root, timeout=30)
 
     def ctx() -> logic.Ctx:
         return logic.Ctx(
@@ -87,7 +107,9 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
             write_restart=lambda: supervise.write_mark(data_dir, supervise.RESTART_MARK, "tray"),
             open_path=_open_path,
             logs_dir=os.path.join(data_dir, "logs"),
-            help_path=os.path.join(root, "docs", "autostart.md"))
+            help_path=os.path.join(root, "docs", "service.md" if current["snap"].service else "autostart.md"),
+            service_start=lambda: service.start(root),
+            service_stop=svc_stop)
 
     def item(model_id: str) -> pystray.MenuItem:
         def text(_item):
@@ -121,7 +143,7 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
             if supervise.updating(data_dir):      # 更新中：讓位（放掉 .venv 的檔案鎖）
                 ic.stop()
                 return
-            snap = look()
+            snap = look(force=bool(job))
             current["snap"] = snap
             if snap != shown:
                 ic.icon = _image(snap.state)

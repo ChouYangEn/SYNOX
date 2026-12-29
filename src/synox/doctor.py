@@ -22,7 +22,7 @@ def _autostart_line(root: str, data_dir: str) -> str:
     try:
         from synox import autostart, osident, supervise
         ident = osident.probe()
-        who = osident.describe(ident)
+        who = osident.describe(ident, service=osident.service_identity())
         if not autostart._is_windows():
             return f"不支援（不是 Windows）　身分：{who}"
         st = autostart.status(root)
@@ -34,6 +34,28 @@ def _autostart_line(root: str, data_dir: str) -> str:
         warn = "　⚠️ 以系統管理員權限在跑" if ident.elevated else ""
         return f"{on}{extra}　身分：{who}{warn}"
     except Exception as e:                                  # noqa: BLE001 — 健康檢查不能因為這一行掛掉
+        return f"看不出來（{type(e).__name__}）"
+
+
+def _service_line(root: str, data_dir: str) -> str:
+    """開機服務（NSSM，docs/adr/0073）：裝了沒、服務管理員說它怎樣；跟登入時常駐同時開著＝警告。只讀。"""
+    try:
+        from synox import autostart, service
+        if not service._is_windows():
+            return "不支援（不是 Windows）"
+        st = service.status(root, data_dir)
+        if st["error"]:
+            return f"⚠️ 讀不到 Windows 的服務清單（{st['error'][:80]}）"
+        if not st["installed"]:
+            return "沒有裝（synox service install；跟登入時常駐二選一）"
+        line = f"裝了：{st['name']}（{st['account']}）{st['state']}"
+        a = autostart.status(root)
+        if a["registered"] and a["here"]:
+            line += "　⚠️ 登入時常駐也開著：兩個只能開一個（synox autostart off）"
+        if st["handoff_pending"]:
+            line += "　⚠️ 保管箱金鑰的交棒檔還沒被服務收下"
+        return line
+    except Exception as e:                                  # noqa: BLE001
         return f"看不出來（{type(e).__name__}）"
 
 
@@ -508,6 +530,7 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• SDK：{_sdk_line()}")
     out(f"• 資料夾：{ROOT}" + ROOT_NOTES.get(ROOT_SOURCE, ""))
     out(f"• 登入時自動啟動：{_autostart_line(ROOT, os.path.join(ROOT, 'data'))}")
+    out(f"• 開機服務（NSSM）：{_service_line(ROOT, os.path.join(ROOT, 'data'))}")
 
     path = config_path or CONFIG_PATH
     config = None
