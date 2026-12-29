@@ -118,4 +118,6 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     hub.install(app, config, vault)            # 外部入口（命令列與其他 AI，ADR 0071）：預設關，關著不建資料夾、不讀
     notify.install_buttons(app)              # Telegram／Discord 上通知的按鈕（提醒的「5 分鐘後再提醒」、工具畫面的「現在關掉」）
     app.on_start.append(lambda a: notify.owner(a, GREETING, kind="greeting"))
+    from synox import autostart as _autostart
+    app.on_start.append(lambda a: _autostart.announce_migrated(a, config.data_dir))   # 更新時換了舊捷徑：說一次（ADR 0070）
     return app

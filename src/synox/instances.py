@@ -15,7 +15,8 @@ r"""
    也讀），加上桌面、下載、文件資料夾往下兩層。
 4. `install_here`（`synox install-here`；Setup.bat、Update.bat 換好檔之後叫）：登記「這一份是現在用的」；桌面捷徑、
    開機自動啟動、.synoxpack 的點兩下如果指著**別的** SYNOX 資料夾，改指這一份（沒有的不新增：那是使用者在精靈裡選的）；
-   `tidy` 清掉舊版留下、新版已經沒有的程式檔。
+   `tidy` 清掉舊版留下、新版已經沒有的程式檔。「啟動」資料夾有 SYNOX 自己指著這一份的舊捷徑＝換成登入時常駐
+   （`autostart.migrate_legacy`；同一套身分與權限檢查，換不成就留舊的）。
 5. `tidy`：新版的檔案清單在 `setup/files.txt`（`scripts/make_manifest.py` 產生，tests/test_install_manifest.py 對 git）。
    上次裝好時的清單記在 `data/install_files.json`。只刪「上次清單有、這次清單沒有」的檔：使用者自己放的檔、
    `config.json`、`data/`、`packs/`… 永遠不在任何清單裡，所以永遠不會被刪。git clone 的不動（git 自己管）。
@@ -441,6 +442,12 @@ def install_here(root: str, data_dir: Optional[str] = None) -> List[str]:
         lines.append(f"清掉舊版留下的 {len(removed)} 個檔（新版已經沒有它們）。")
     for line in relink(root):
         lines.append("改指這一份：" + line)
+    if data_dir and os.name == "nt":
+        try:                   # 舊的「啟動」資料夾捷徑 → 登入時常駐（擁有者 2026-12-29 決定；換不成就留舊的，ADR 0070）
+            from synox import autostart
+            lines.extend(autostart.migrate_legacy(root, data_dir))
+        except Exception:      # noqa: BLE001 — 換不成不擋 install-here（舊捷徑照舊在）
+            pass
     remember(root)
     others = [p for p in find_installs(root) if is_set_up(p)]
     for p in others:

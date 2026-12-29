@@ -87,6 +87,7 @@ SYNOX 的安裝承諾「0 次系統管理員」；[0067](0067-local-service-brid
 | # | 改了什麼 | 原本 | 為什麼可以 |
 |---|---|---|---|
 | A1 | 托盤「打開網頁介面」的一次性連結 **15 分鐘**（`tray/logic.LINK_TTL`＝`web.tokens.TRAY_TOKEN_TTL`；只有 `issue_owner_link(…, tray=True)` 拿得到這個上限，其他呼叫照舊最多 10 分鐘） | 120 秒 | 擁有者明確選的放寬。連結仍然一次性、只寫進這個資料夾的 `data/web_tokens.json`、按「登入」那一刻檢查、綁發的那個瀏覽器的確認流程不變。這是規則 44「只能更短」唯一的例外，再加例外要先問擁有者 |
+| A2 | **更新時自動把舊的「啟動」資料夾捷徑換成登入時常駐**（`autostart.migrate_legacy`，`synox install-here` 叫；Setup.bat、Update.bat 換好檔之後都會跑 install-here）。條件：「啟動」資料夾有 **SYNOX 自己的**捷徑（`SYNOX.cmd` 有精靈寫的那一行、或 `SYNOX.lnk` 的目標在這一份）**而且指著這一份**；開機服務模式（0073）一律不動。檢查＝`check_can_enable`（決定 2 的身分、資料夾權限、二選一全部照舊），只有「打 yes」不用；工作＝同一個 `task_xml`（本人 SID、InteractiveToken、LeastPrivilege）。建好讀回來確認指著這一份、LeastPrivilege、InteractiveToken，才收舊捷徑；**任何一步不行＝舊捷徑留著**（剛建的工作刪掉，不會兩個一起開、也不會變成沒有自動啟動）。結果寫 `data/autostart_migrated.json`，SYNOX 下次開起來通知擁有者一次（讀了就刪） | 只在網頁卡提醒 | 擁有者明確選「更新時自動換（不打 yes）」。只少了「打 yes」這一步：更新是本人做的、舊捷徑本來就會在登入時開 SYNOX，換成的新工作權限一樣低、還多了當掉重開；身分與資料夾權限檢查一條都沒放寬。測試只用假的排程器（`tests/test_autostart.py`） |
 
 ## 待實測（真機或沙盒，不在開發機上做）
 

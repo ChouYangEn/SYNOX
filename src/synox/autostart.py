@@ -8,6 +8,8 @@ r"""
                                   資料夾 → 拒絕（osident.py）。開好之後收掉舊的「啟動」資料夾 SYNOX.cmd／.lnk（不要兩個都開）
     synox autostart off           刪掉這一份的工作（不需要確認：只會變少）
     enable_from_setup / disable_from_setup   安裝精靈與 Setup.bat 的「開機自動啟動」勾選（同一套檢查；舊的「啟動」資料夾收掉）
+    migrate_legacy                （install-here 用）「啟動」資料夾有 SYNOX 自己指著這一份的舊捷徑＝換成登入時常駐（同一套檢查、
+                                  不打 yes；擁有者 2026-12-29 決定）；換不成就留舊的。開機服務模式不動
     synox autostart resume        （Update.bat 用）清掉更新記號；裝成開機服務就請 Windows 開服務（回 0）；有登記工作就請
                                   排程器開它（回 0），都沒有回 3（照舊 Start.bat）
 跟「開機服務」（service.py，ADR 0073）二選一：這一份裝成服務時 `on` 拒絕。
@@ -461,6 +463,181 @@ def legacy_present(folder: Optional[str] = None) -> bool:
     return any(os.path.exists(os.path.join(folder, shortcuts.STARTUP_NAME + ext)) for ext in (".cmd", ".lnk"))
 
 
+# ── 更新時把舊的「啟動」資料夾捷徑換成登入時常駐（擁有者 2026-12-29 在看板決定；ADR 0070「擁有者的調整」A2）──
+
+LEGACY_MARK = "rem SYNOX autostart"          # 精靈寫的 SYNOX.cmd 第二行（wizard/shortcuts.startup_cmd_text）
+MIGRATED_NOTE = "autostart_migrated.json"    # data/：install-here 換過（或試過）之後留給 SYNOX 下次開時說一次
+MIGRATED_VERSION = 1
+MIGRATE_TEXT = {
+    "done": "🔁 更新時把舊的「開機自動啟動」（「啟動」資料夾的捷徑）換成了新的「登入時常駐」：一樣是一般權限（不是系統管理員），"
+            "當掉會自己重開。要關：在 SYNOX 資料夾開命令列執行 " + r".venv\Scripts\python.exe -m synox autostart off" + "。",
+    "retired": "🔁 這台已經有新的「登入時常駐」，舊的「開機自動啟動」（「啟動」資料夾的捷徑）收掉了，不會兩個一起開。",
+    "kept": "⚠️ 更新時想把舊的「開機自動啟動」換成新的「登入時常駐」，但沒有換成：{why} 舊的捷徑留著，登入時照舊會開 SYNOX。",
+}
+
+
+def legacy_here(root: str, folder: Optional[str] = None, *,
+                lnk_folder: Optional[Callable[[str], str]] = None) -> bool:
+    """「啟動」資料夾裡有 **SYNOX 自己的**舊捷徑、而且指著這一份（root）嗎。
+    .cmd：要有精靈寫的那一行（LEGACY_MARK）＋`cd /d "<root>"`；.lnk：目標（Start.bat）在 root。別人的同名檔＝不算。"""
+    from synox import instances
+    from synox.wizard import shortcuts
+    folder = folder or shortcuts.startup_dir()
+    cmd = os.path.join(folder, shortcuts.STARTUP_NAME + ".cmd")
+    if os.path.isfile(cmd) and not os.path.islink(cmd):
+        try:
+            with open(cmd, "r", encoding="ascii", errors="replace") as f:
+                text = f.read(4096)
+        except OSError:
+            text = ""
+        if LEGACY_MARK in text and instances.same_folder(instances.startup_cmd_folder(cmd), os.path.abspath(root)):
+            return True
+    lnk = os.path.join(folder, shortcuts.STARTUP_NAME + ".lnk")
+    if os.path.isfile(lnk) and not os.path.islink(lnk):
+        target = (lnk_folder or instances._lnk_folder)(lnk)
+        if instances.same_folder(target, os.path.abspath(root)):
+            return True
+    return False
+
+
+def migrate_legacy(root: str, data_dir: str, *, scheduler: Optional[Scheduler] = None, ident=None, acl_api=None,
+                   folder: Optional[str] = None, lnk_folder: Optional[Callable[[str], str]] = None,
+                   legacy_off: Optional[Callable[[], None]] = None, now: Optional[str] = None) -> List[str]:
+    """`synox install-here`（Setup.bat／Update.bat 換好檔之後）叫：**只有**「啟動」資料夾裡有 SYNOX 自己指著這一份的舊捷徑時，
+    換成登入時常駐（擁有者決定：更新時自動換、不打 yes）。回給人看的每一行（沒事＝[]）。
+
+    - 開機服務模式（ADR 0073）＝一律不動（服務模式自己的 SYNOX-tray.cmd 名字不同，本來就不算）。
+    - 檢查跟 `enable` 同一套（`check_can_enable`：Windows、pythonw、`osident.blocked`、二選一、資料夾權限）；只有「在命令列打 yes」
+      換成「這是更新時、本人已經用過舊的自動啟動」。工作一樣是 `task_xml`（本人 SID、InteractiveToken、LeastPrivilege）。
+    - 建好之後讀回來確認（指著這一份、LeastPrivilege、InteractiveToken）才收舊捷徑；舊捷徑收不掉＝把剛建的工作刪掉、留舊的。
+      任何一步不行＝**舊捷徑留著**（使用者不會變成沒有自動啟動），說原因。
+    - 結果寫 data/autostart_migrated.json，SYNOX 下次開時通知一次就刪（announce_migrated）。"""
+    if not _is_windows() and ident is None:
+        return []
+    try:
+        if not legacy_here(root, folder, lnk_folder=lnk_folder):
+            return []
+    except OSError:
+        return []
+    from synox import service
+    if service.service_state(root) is not None:          # 開機服務模式的人不動
+        return []
+    off = legacy_off or (lambda: _legacy_off_in(folder))
+
+    def retire_legacy() -> bool:
+        try:
+            off()
+        except OSError:
+            pass
+        try:
+            return not legacy_here(root, folder, lnk_folder=lnk_folder)
+        except OSError:
+            return False
+
+    sch = scheduler or default_scheduler()
+    try:
+        existing = sch.query_xml(task_name(root))
+    except SchedulerError as e:
+        return _migrated(data_dir, "kept", f"讀不到工作排程器（{e}）。", now)
+    if existing is not None and _task_ok(existing, root):
+        if retire_legacy():
+            return _migrated(data_dir, "retired", "", now)
+        return _migrated(data_dir, "kept", "舊捷徑刪不掉。", now)
+    if existing is not None:
+        return _migrated(data_dir, "kept", f"工作排程器裡已經有一個「{task_name(root)}」但設定不對，先不動它。", now)
+    from synox import osident
+    try:
+        ident = ident if ident is not None else osident.probe()
+        check_can_enable(root, data_dir, ident=ident, acl_api=acl_api, interactive=True)
+    except Refused as e:
+        return _migrated(data_dir, "kept", str(e).strip() + "\n", now)
+    try:
+        sch.create(task_name(root), task_xml(root, ident.sid))
+        made = sch.query_xml(task_name(root))
+    except (SchedulerError, ValueError) as e:
+        return _migrated(data_dir, "kept", f"工作排程器沒有建好（{e}）。", now)
+    if made is None or not _task_ok(made, root):
+        _drop_task(sch, root)
+        return _migrated(data_dir, "kept", "工作排程器建出來的工作跟要的不一樣，已經刪掉。", now)
+    if not retire_legacy():
+        _drop_task(sch, root)                            # 不要兩個一起開：留舊的、拿掉新的
+        return _migrated(data_dir, "kept", "舊捷徑刪不掉。", now)
+    return _migrated(data_dir, "done", "", now) + remove_foreign(root, sch)
+
+
+def _task_ok(xml_text: str, root: str) -> bool:
+    try:
+        info = parse_task(xml_text)
+    except ET.ParseError:
+        return False
+    return points_here(info, root) and info.get("runlevel") == "LeastPrivilege" and info.get("logon") == "InteractiveToken"
+
+
+def _drop_task(sch: Scheduler, root: str) -> None:
+    try:
+        sch.delete(task_name(root))
+    except SchedulerError:
+        pass
+
+
+def _legacy_off_in(folder: Optional[str]) -> None:
+    from synox.wizard import shortcuts
+    shortcuts.disable_autostart(folder)
+
+
+def _migrated(data_dir: str, outcome: str, why: str, now: Optional[str]) -> List[str]:
+    """寫 data/autostart_migrated.json（給下次開 SYNOX 時通知一次），回給終端機看的一行。"""
+    text = MIGRATE_TEXT[outcome].format(why=why)
+    if data_dir:
+        from datetime import datetime
+        note = {"v": MIGRATED_VERSION, "outcome": outcome, "text": text,
+                "at": now or datetime.now().isoformat(timespec="seconds")}
+        try:
+            os.makedirs(data_dir, exist_ok=True)
+            tmp = os.path.join(data_dir, "." + MIGRATED_NOTE + ".tmp")
+            import json
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(note, f, ensure_ascii=False)
+            os.replace(tmp, os.path.join(data_dir, MIGRATED_NOTE))
+        except OSError:
+            pass
+    return [text]
+
+
+def take_migrated_note(data_dir: str) -> str:
+    """讀走 data/autostart_migrated.json（讀了就刪：只說一次）。沒有、壞了、版本不認得＝""（壞的也刪）。"""
+    import json
+    path = os.path.join(data_dir, MIGRATED_NOTE)
+    if not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        note = None
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if not isinstance(note, dict) or note.get("v") != MIGRATED_VERSION or note.get("outcome") not in MIGRATE_TEXT:
+        return ""
+    text = note.get("text")
+    return text[:600] if isinstance(text, str) else ""
+
+
+def announce_migrated(app, data_dir: str) -> None:
+    """SYNOX 開起來時：install-here 留了換捷徑的結果就通知擁有者一次（通知中心；有接手機就照通知設定送）。"""
+    text = take_migrated_note(data_dir)
+    if not text:
+        return
+    from synox import notify
+    try:
+        notify.owner(app, text, kind="general")
+    except Exception:                                    # noqa: BLE001 — 通知失敗不擋啟動
+        import logging
+        logging.exception("[AUTOSTART] could not announce the legacy shortcut migration")
+
+
 _HERE_CACHE: Dict[str, Tuple[float, Optional[bool]]] = {}
 HERE_TTL = 60.0
 
@@ -496,6 +673,7 @@ def _legacy_off() -> None:
 
 
 __all__ = ["MANUAL_HINT", "OFF_COMMAND", "ON_COMMAND", "Refused", "Scheduler", "SchedulerError", "SchtasksScheduler",
-           "check_can_enable", "default_scheduler", "disable", "disable_from_setup", "enable", "enable_from_setup",
-           "foreign_tasks", "legacy_present", "parse_task", "points_here", "registered_here", "remove_foreign", "resume",
-           "status", "task_name", "task_xml"]
+           "announce_migrated", "check_can_enable", "default_scheduler", "disable", "disable_from_setup", "enable",
+           "enable_from_setup", "foreign_tasks", "legacy_here", "legacy_present", "migrate_legacy", "parse_task",
+           "points_here", "registered_here", "remove_foreign", "resume", "status", "take_migrated_note", "task_name",
+           "task_xml"]
