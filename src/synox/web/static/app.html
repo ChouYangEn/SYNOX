@@ -4096,6 +4096,10 @@
       var tl = el("ul");
       mcp.tools.forEach(function (t) { tl.appendChild(el("li", "", t.name + "：" + t.effect + "（" + t.effect_text + "）")); });
       box.appendChild(tl);
+      if (mcp.host) {   // 外部來源：擁有者 2026-12-29「用外部來源的時候要給警告」
+        box.appendChild(el("p", "alert", "⚠️ 外部來源：這些工具在「" + mcp.host + "」那台伺服器上跑，你叫它時送出去的內容對方看得到；" +
+          "SYNOX 管不到那邊做什麼。不是官方的就由你自己負責。"));
+      }
     }
     box.appendChild(el("p", "", "🧭 在哪裡用：" + (s.surfaces_text || "") + "　資料：" + (s.data_text || s.data || "") +
       (s.data_declared ? "" : "（工具沒寫，先照一般的算）")));

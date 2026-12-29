@@ -463,7 +463,8 @@ def output_alive_on(data_dir: str, name: str) -> bool:
 def _no_signature():
     from synox.packs import signing
     return signing.SignatureResult(status=signing.NONE, reason="連接的本機服務沒有簽章", label=signing.LABELS[signing.NONE],
-                                   text="連接的本機服務：沒有簽章，永遠不是官方")
+                                   text="連接的本機服務：沒有簽章，永遠不是官方。它是這台電腦上的程式，做什麼由你自己負責；"
+                                        "SYNOX 只管得到它宣告的指令與寫入權。")
 
 
 def taken_names(dirs: Iterable[str], exclude: str = "") -> Dict[str, str]:
