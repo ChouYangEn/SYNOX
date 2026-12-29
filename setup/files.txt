@@ -328,6 +328,7 @@ src/synox/assets/synoxpack.ico
 src/synox/autostart.py
 src/synox/backup.py
 src/synox/brand.py
+src/synox/cards.py
 src/synox/config.py
 src/synox/connect.py
 src/synox/datastore/__init__.py
@@ -422,10 +423,12 @@ src/synox/notify/store.py
 src/synox/notify/web_api.py
 src/synox/osident.py
 src/synox/packs/__init__.py
+src/synox/packs/actions.py
 src/synox/packs/admin.py
 src/synox/packs/adopt.py
 src/synox/packs/appscan.py
 src/synox/packs/automation.py
+src/synox/packs/cards.py
 src/synox/packs/catalog.py
 src/synox/packs/cli_events.py
 src/synox/packs/confirm.py

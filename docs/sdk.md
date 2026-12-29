@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.8`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.10`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.10 加了：聊天裡的摘要卡 `card()`／`card_button()`、`Ok(..., card=)`／`result(..., card=)`、`@tool(..., card=True)`（見下面「摘要卡（聊天）」；只加不改）。
 0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」）；還有 `caller().local`：是不是這台電腦送來的（見下面「誰叫的」）。都只加不改。
 0.2.7 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
@@ -562,6 +563,75 @@ SYNOX 會畫成（…）：
 ```
 
 - kind=python 的 `today` 在 SYNOX 裡跑：裝起來、〔放到面板〕、打開 🔔 看那一頁；格式可以先用 `synox.packs.glance.problems(物件, 指令名, actions)` 檢查。
+
+## 摘要卡（聊天）：一件事一張卡，狀態變了就改那張（SDK 0.2.10 起；[ADR 0077](adr/0077-summary-cards.md)）
+
+🔔 面板的摘要卡（上一節）是網頁打開才讀；這一節是**工具回一張卡到聊天裡**（網頁對話、Telegram、Discord），
+例如「午餐記了嗎？〔記 100〕〔沒吃〕」。同一件事用同一個 `key`，之後再回就**改那一張**，不會一直發新訊息。只給命令列工具（`kind: cli`，含連接的本機服務）。
+
+### 1. 在 pack.json 宣告
+
+```json
+"cards": {"actions": ["lunch_log", "lunch_skip"]},
+"cli": {"commands": [
+  {"name": "lunch", "effect": "read", "card": true, "argv": ["lunch"]},
+  {"name": "lunch_log", "effect": "write", "card": true, "argv": ["log", "--amount={amount}"],
+   "fields": [{"name": "amount", "ask": "金額", "required": true}]},
+  {"name": "lunch_skip", "effect": "write", "card": true, "argv": ["skip"]}]}
+```
+
+- `commands[].card: true`：這個指令的結果可以帶一張卡。**沒寫的指令，結果裡的 `card` 照舊當一般資料**（SYNOX 不畫）。
+- `cards.actions`：卡上**可以按的指令的白名單**（這個工具自己的指令名，最多 8 個）。沒列的，工具回再多按鈕也不畫。
+
+### 2. 工具回的東西：結果信封最上層的 `card`
+
+```json
+{"ok": true, "message": "（選填）", "card": {"card": 1, "key": "lunch-2026-12-29", "title": "午餐記了嗎？",
+  "lines": ["今天還沒記"], "buttons": [{"label": "記 100", "command": "lunch_log", "args": {"amount": "100"}},
+                                    {"label": "沒吃", "command": "lunch_skip"}], "done": false}}
+```
+
+| 欄位 | 上限（SYNOX 截斷，pack 放寬不了） | 說明 |
+|---|---|---|
+| `card` | 整數 `1` | 格式版本；比 1 大＝SYNOX 說「要較新的 SYNOX」 |
+| `key` | 1–64 字的英數字與 `. _ : -` | **這是哪一件事**：同一個人、同一個工具、同一個 key＝同一張卡 |
+| `title` | 40 字 | 卡的第一行（`title` 與 `lines` 至少要有一個） |
+| `lines` | 6 行、每行 80 字 | 狀態；換行、看不見的字元會拿掉 |
+| `buttons` | 4 顆；`label` 16 字；`args` 4 個欄位、值 100 字 | 按了＝使用者自己下 `command`（要在 `cards.actions`），`args` 是固定的值；那個指令的**必填欄位都要在 args 裡**，不然那一顆不畫。沒有要人填的格子 |
+| `done` | true／false | true＝這件事結束了：卡標「✔」、按鈕拿掉 |
+
+- SYNOX 自己畫（純文字、沒有連結）；最下面一行「— 「工具名」的摘要卡」是 SYNOX 的。
+- 只畫在**私訊**；群組、頻道不畫。外部入口、只記 log 的地方不畫。
+- **卡的內容不交給 AI**：經 AI 呼叫時，AI 只知道「已經給使用者一張摘要卡」。SYNOX 不存卡的內容，只記這張卡放在哪一則訊息。
+
+### 3. 按下去發生什麼
+
+1. 通道上的按鈕只是一個隨機代號（固定的值留在 SYNOX）；12 小時、卡換新、或 SYNOX 重開就失效（按了說「過期，重新叫出那張卡」）。
+2. SYNOX 用**現在的** pack.json 再驗一次（白名單、指令、欄位、權限）＋第 4 關；檔案被改過就不做。
+3. DANGER 或要確認的指令：先出 SYNOX 自己的確認（寫出真正會送出的那一行），按 ✅ 才送。
+4. 送出＝**跟使用者自己打 `/<群組>_lunch_log amount=100` 一模一樣**：寫入權開關、驗證器、危險動作要解鎖照樣生效；
+   工具自己回 `needs_confirm` 照樣出確認卡。
+5. 那個指令回同一個 `key` 的卡＝原本那張被改掉（不另發）。
+
+### 4. Python 小幫手
+
+```python
+from synox_sdk import Ok, card, card_button, tool
+
+@tool("READ", "午餐記了沒", card=True)
+def lunch() -> Ok:
+    return Ok("", card=card("lunch-2026-12-29", "午餐記了嗎？", lines=["今天還沒記"],
+                            buttons=[card_button("記 100", "lunch_log", amount=100), card_button("沒吃", "lunch_skip")]))
+```
+
+不用 `@tool` 的腳本：`sys.exit(result(message="", card=card(...)))`。`card()`／`card_button()` 照同一份上限先擋（超過直接 `ValueError`）；
+`cards.actions` 要自己寫進 pack.json。
+
+### 5. 試
+
+- `synox-sdk check <資料夾>`：列出哪些指令可以回卡、卡上可以按哪些。
+- `synox-sdk run lunch --pack <資料夾>`：真的跑一次，照 SYNOX 的規則列問題、印卡長怎樣（只畫白名單裡的按鈕）。
+- `synox-sdk check --output '<一行結果>'` 或 `--exec`：看信封裡的 `card` 形狀。
 
 ## 排程與自動化：`schedule` 與 `on`（SDK 0.2.6 起）
 
