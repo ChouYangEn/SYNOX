@@ -1,7 +1,7 @@
 # ADR 0070：登入時常駐（工作排程器＋監工＋托盤）；SYNOX 的程序不以系統管理員跑；不用 NSSM
 
 - 日期：2026-12-29
-- 狀態：**提案**（有程式：分支 `feat/autostart`；真機行為**待實測**，見「待實測」）
+- 狀態：**已採用（2026-12-29），0.3.0-alpha.8 起**（真機行為**待實測**，見「待實測」）。
 - 修訂：[0067](0067-local-service-bridge.md) 決定 5 的措辭（見決定 4）；[AGENT.md](../AGENT.md) invariant 5（見決定 5）
 - 相關：[0062](0062-one-synox-per-computer.md)（一台一份、登入連結只送給這個資料夾）、[0064](0064-child-process-lifecycle.md)（子程序整棵樹開與收）、
   [0047](0047-web-update-and-deps-sync.md)／[0023](0023-updates-and-hotfixes.md)（換檔交給 Update.bat）、[0044](0044-data-versions-and-migrations.md)（資料版本）、

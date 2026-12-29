@@ -1,7 +1,7 @@
 # ADR 0072：MCP 用戶端新舊兩代都能連（2026-07-28 與 2025-11-25 以前）
 
 - 日期：2026-12-29
-- 狀態：已實作（分支 `feat/mcp-compat`）；對真的新版伺服器待實測。
+- 狀態：**已採用（2026-12-29），0.3.0-alpha.8 起**（對真的新版伺服器待實測）。
 - 範圍：只有 SYNOX **去連別人的 MCP 伺服器**那一側（`packs/mcp.py`、`packs/mcp_http.py`）。SYNOX 自己當 MCP 伺服器
   （`synox_sdk --mcp`、`mcp serve`）另案處理；兩邊可以共用 `packs/mcp_version.py`。
 - 相關：[0064](0064-child-process-lifecycle.md)（子程序）、[0044](0044-data-versions-and-migrations.md)（資料格式；這次沒有新的持久化資料）。
