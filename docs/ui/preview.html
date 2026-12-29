@@ -9195,8 +9195,15 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       "在 Discord 的頻道裡，要 @bot 才收得到不是 / 開頭的訊息；在頻道裡大家看到的說明一律是原本的 /。"
     ],
     conflict: "「{n}」現在跟一個新裝的指令同名，暫時沒有作用，請換一個名字。",
-    empty: "還沒有取任何名字。"
+    empty: "還沒有取任何名字。",
+    // 觸發詞撞到時（docs/adr/0079）
+    tpTitle: "🔀 觸發詞撞到時",
+    tpSub: "兩個以上的工具對同一句話有反應時，SYNOX 會先問你要用哪一個（可以按「📌 以後都用它」記住）。記住的選擇在這裡改或忘掉。",
+    tpConflicts: "現在會撞到的：", tpNone: "現在沒有撞到的觸發字。", tpPicks: "你記住的選擇：", tpNoPicks: "還沒有記住任何選擇。",
+    tpForget: "忘掉", tpReset: "全部忘掉", tpResetAgain: "再按一次：全部忘掉", tpSaved: "改好了。", tpUse: "用"
   };
+  var tp = null;               // GET /api/trigger_picks 的結果
+  var tpBox = null;
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -9394,6 +9401,68 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     msg.className = "muted alias-msg";
     actions.appendChild(msg);
     box.appendChild(actions);
+    if (tpBox) { box.appendChild(tpBox); }      // 觸發詞撞到時那一段（renderPicks）跟著留著
+  }
+
+  function renderPicks(note) {
+    if (!tpBox || !tp) { return; }
+    clear(tpBox);
+    tpBox.appendChild(el("h3", "", TEXT.tpTitle));
+    tpBox.appendChild(el("p", "sub", TEXT.tpSub));
+    if (tp.error) { tpBox.appendChild(el("p", "note-line", "⚠️ " + tp.error)); }
+    var c = tp.conflicts || [];
+    tpBox.appendChild(el("p", "muted", c.length ? TEXT.tpConflicts : TEXT.tpNone));
+    if (c.length) {
+      var ul = el("ul", "");
+      c.forEach(function (x) { ul.appendChild(el("li", "", x.a_title + " ↔ " + x.b_title + "：" + (x.words || []).join("、"))); });
+      tpBox.appendChild(ul);
+    }
+    var picks = tp.picks || [];
+    tpBox.appendChild(el("p", "muted", picks.length ? TEXT.tpPicks : TEXT.tpNoPicks));
+    var msg = el("p", "muted alias-msg", note || "");
+    picks.forEach(function (p) {
+      var line = el("div", "alias-row");
+      line.appendChild(el("span", "", p.tools.join("、") + " → "));
+      var sel = el("select", "");
+      (p.options || []).concat([{ value: tp.ai, title: (tp.text || {}).ai || "AI" }]).forEach(function (o) {
+        var opt = el("option", "", o.title);
+        opt.value = o.value;
+        if (o.value === p.pick) { opt.selected = true; }
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", function () { savePick({ key: p.key, pick: sel.value }); });
+      line.appendChild(sel);
+      line.appendChild(button("ghost sm", TEXT.tpForget, function () { savePick({ forget: p.key }); }));
+      tpBox.appendChild(line);
+    });
+    if (picks.length) {
+      var armed = null;
+      var resetBtn = button("", TEXT.tpReset, function () {
+        if (!armed) {
+          resetBtn.textContent = TEXT.tpResetAgain;
+          armed = setTimeout(function () { armed = null; resetBtn.textContent = TEXT.tpReset; }, 4000);
+          return;
+        }
+        clearTimeout(armed); armed = null;
+        savePick({ reset: true });
+      });
+      tpBox.appendChild(resetBtn);
+    }
+    tpBox.appendChild(msg);
+  }
+
+  function savePick(body) {
+    ctx.api("POST", "/api/trigger_picks", body).then(function () { loadPicks(TEXT.tpSaved); })
+      .catch(function (e) { loadPicks("⚠️ " + e.message); });
+  }
+
+  function loadPicks(note) {
+    if (!box || !ctx) { return; }
+    ctx.api("GET", "/api/trigger_picks").then(function (d) {
+      tp = d;
+      if (!tpBox || !box.contains(tpBox)) { tpBox = el("div", "trigger-picks"); box.appendChild(tpBox); }
+      renderPicks(note);
+    }).catch(function () { /* 沒有這個 API（舊版）就不顯示這一段 */ });
   }
 
   function open(node) {
@@ -9403,6 +9472,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       state = d;
       rows = rowsFrom(d.names);
       render([]);
+      tpBox = null;
+      loadPicks("");
     }).catch(function (e) { clear(box); box.appendChild(el("p", "note-line", "⚠️ " + e.message)); });
   }
 
