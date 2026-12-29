@@ -210,7 +210,8 @@ AGENT_DEFERRED_RANGES = {"deferred_hours": (1, 168), "deferred_ask_after_min": (
 AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": True, "answer_rules": True,
                        "note_expired": True,
                        "ask_buttons": True,       # AI 問使用者：選項畫成按鈕＋我自己輸入（docs/adr/0059）
-                       "stable_prefix": True}     # 穩定開頭：會變的層接在這一輪使用者那一則後面（docs/adr/0063）
+                       "stable_prefix": True,     # 穩定開頭：會變的層接在這一輪使用者那一則後面（docs/adr/0063）
+                       "trigger_pick": True}      # 觸發詞撞到好幾個工具：先讓使用者選（docs/adr/0079）
 # 子 agent 派工（docs/adr/0052 §7）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/delegate.py 套這些值（預設關）。
 AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                            "subagent_seconds": 180}

@@ -324,6 +324,7 @@ src/synox/agent/structured.py
 src/synox/agent/toolpick.py
 src/synox/agent/tools.py
 src/synox/agent/trace.py
+src/synox/agent/trigger_pick.py
 src/synox/agent/turnout.py
 src/synox/agent/usage_report.py
 src/synox/agent/validate.py

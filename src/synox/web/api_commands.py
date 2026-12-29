@@ -5,6 +5,8 @@
     GET  /api/aliases           設定 →「⌨️ 我的指令」（static/aliases.js）：他的符號、名字、可以取名字的指令、工具附的建議名字
     POST /api/aliases           存：{"prefix": "@", "names": {路徑: [名字…]}}｜{"reset": true}；錯了回 400＋每一格的白話原因
     POST /api/aliases/preview   試打：{"prefix", "names", "text"} → 照**還沒存**的表，這句話會變成什麼（不執行、不存）
+    GET  /api/trigger_picks     同一頁「觸發詞撞到時」（docs/adr/0079）：他看得到的工具裡哪些觸發字撞到、他記住了哪些選擇
+    POST /api/trigger_picks     {"forget": 鍵}｜{"reset": true}｜{"key": 鍵, "pick": 工具名或 "*"}：只改他自己的那一份
 
 只動這個人自己的那一份（session 的人；沒有「改別人的」參數）。POST 都經 server.route 的 CSRF 檢查。
 規則都在 synox/aliases.py（這裡只是轉接）。
@@ -104,3 +106,69 @@ def preview(app, user, data: dict) -> Tuple[int, dict]:
     result = text.strip() if new is None else new
     command = result.startswith("/") and app.registry.resolve(result)[0] is not None
     return 200, {"text": text, "result": result, "command": bool(command)}
+
+
+# ── 觸發詞撞到時的選擇（docs/adr/0079；規則在 synox/agent/trigger_pick.py）──────────────────
+
+def _visible_entries(app, user) -> list:
+    from synox.agent import index
+    loop = (getattr(app, "extras", None) or {}).get("synox_agent")
+    packs = loop.visible_packs(user) if loop is not None else None
+    return index.visible_entries(app, user, packs)
+
+
+def trigger_picks(app, user) -> Tuple[int, dict]:
+    from synox.agent import trigger_pick
+    entries = _visible_entries(app, user)
+    titles = {e.name: trigger_pick._title(e) for e in entries}
+    out = {"conflicts": trigger_pick.all_conflicts(entries), "picks": [], "ai": trigger_pick.AI,
+           "text": {"ai": trigger_pick.TEXT["ai"]}}
+    store = trigger_pick.picks_of(app)
+    if store is None:
+        out["unavailable"] = True
+        return 200, out
+    try:
+        picks = store.all(user.tg_id)
+    except Exception as e:
+        logging.warning("[WEB] trigger picks of %s unreadable: %s", user.tg_id, type(e).__name__)
+        return 200, {**out, "error": "讀不到你記住的選擇（保管箱解不開或版本較新），這裡先不顯示。"}
+    for key, value in picks.items():
+        names = key.split("|")
+        out["picks"].append({"key": key, "tools": [titles.get(n, n) for n in names],
+                             "pick": value, "pick_title": trigger_pick.TEXT["ai"] if value == trigger_pick.AI
+                             else titles.get(value, value), "options": [{"value": n, "title": titles.get(n, n)}
+                                                                        for n in names]})
+    return 200, out
+
+
+def trigger_picks_save(app, user, data: dict) -> Tuple[int, dict]:
+    from synox.agent import trigger_pick
+    store = trigger_pick.picks_of(app)
+    if store is None:
+        return 404, {"error": "這一版記不住選擇。"}
+    try:
+        current = store.all(user.tg_id)           # 讀不到就不准存（絕不當成空的再蓋過去）
+    except Exception:
+        return 409, {"error": "你記住的選擇讀不到（保管箱解不開或版本較新），為了不蓋掉原本的設定，這次沒有存。"}
+    if data.get("reset") is True:
+        store.forget(user.tg_id)
+        logging.info("[WEB] %s forgot all trigger picks", user.tg_id)
+        return 200, {"ok": True}
+    key = data.get("forget")
+    if isinstance(key, str):
+        if key not in current:
+            return 404, {"error": "沒有這一筆（可能已經忘掉了）。"}
+        store.forget(user.tg_id, key)
+        logging.info("[WEB] %s forgot a trigger pick", user.tg_id)
+        return 200, {"ok": True}
+    key, pick = data.get("key"), data.get("pick")
+    if not isinstance(key, str) or not isinstance(pick, str):
+        return 400, {"error": "要給 forget，或 key 和 pick。"}
+    if key not in current:
+        return 404, {"error": "只能改已經記住的那幾筆（新的在聊天裡碰到時選）。"}
+    if pick != trigger_pick.AI and pick not in key.split("|"):
+        return 400, {"error": "只能選撞到的那幾個工具，或讓 AI 判斷。"}
+    store.remember(user.tg_id, key, pick)
+    logging.info("[WEB] %s changed a trigger pick", user.tg_id)
+    return 200, {"ok": True}
+
