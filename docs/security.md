@@ -435,7 +435,7 @@ python pack 沙盒管不到，伺服器版改用信任決定給不給成員（PE
 
 | 關 | 連接的服務 | 說明 |
 |---|---|---|
-| 1 宣告 | ✅ 完整＋收緊表 | 只收 kind=cli、`access` owner、`surfaces` `["dm"]`、`publisher` 必填、不准 runtime auto／容器／`web.app`、逾時 ≤ 600 秒（宣告成長工作的寫入指令：閒置 ≤ 600 秒、硬上限 ≤ 4 小時） |
+| 1 宣告 | ✅ 完整＋收緊表 | 只收 kind=cli、`access` owner、`surfaces` `["dm"]`、`publisher` 必填、不准 runtime auto／容器／`web.app`、逾時 ≤ 600 秒（宣告成長工作的寫入指令：閒置 ≤ 600 秒、硬上限 ≤ 6 小時） |
 | 2 靜態掃描 | ⚠ 只掃宣告資料夾 | 服務本體不掃；報告寫「服務本體不在鎖裡」 |
 | 3 鎖 | ⚠ 宣告資料夾＋綁定 | 宣告資料夾每個檔的 sha256＋**綁定**（解析後的 `{python}`、外部程式、宣告資料夾與來源資料夾的真實路徑）；每次呼叫前再對；不一樣＝`changed`（不載入、不執行、通知一次） |
 | 4 呼叫前驗參數 | ✅ 完整 | 跟裝進來的工具一樣 |
@@ -460,12 +460,12 @@ python pack 沙盒管不到，伺服器版改用信任決定給不給成員（PE
   子程序會繼承那個權杖，沒掃、沒鎖的程式的任何一個洞就變成整台電腦。查不出來當作提權。`doctor` 與安全紀錄說原因。
 - 同一個服務的 `WRITE`／`DANGER` 一次一個（排隊）；`READ` 不限。
 - **長工作**（`events: true`，只能放在寫入類指令；`packs/link_jobs.py`）：只有宣告了的指令才解析事件行；進度事件只能把**閒置**計時歸零（最多 600 秒）；
-  **硬上限**（最多 4 小時）是 JobRunner 的 `timeout`，程式的任何輸出都延不了（比 systemd 嚴：systemd 的 `EXTEND_TIMEOUT_USEC` 可以延過
+  **硬上限**（最多 6 小時；擁有者 2026-12-29 從 4 小時放寬）是 JobRunner 的 `timeout`，程式的任何輸出都延不了（比 systemd 嚴：systemd 的 `EXTEND_TIMEOUT_USEC` 可以延過
   `RuntimeMaxSec`，SYNOX 沒有這條路）。沙盒的 `RuntimeMaxSec` 等於硬上限。同一個服務一次一個、占著寫入。
   每個長工作都登記在子程序帳本（ADR 0064）：SYNOX 關掉時整棵樹收掉，Windows 的 Job Object 是第二層；不活過重開、不接回。
   事件的 `message` 是資料（截長、拿掉控制字元），不給 AI；看狀態、取消的兩個指令不給 AI，取消要寫入權。
   取消先建**取消檔**（`SYNOX_CANCEL_FILE`，`data/link_jobs/<亂數>/cancel`；沙盒只放行這一個資料夾），宣告了 `cancel: "file"` 才等
-  `grace`（最多 60 秒）再整棵收；stdin 照舊 DEVNULL。逾時的天花板 14400 秒對所有工具都成立（執行時夾住）。
+  `grace`（最多 60 秒）再整棵收；stdin 照舊 DEVNULL。逾時的天花板 21600 秒對所有工具都成立（執行時夾住）。
 - **輸出不留紀錄**（`commands[].log: false`，只有連接的服務；`packs/quiet_jobs.py`）：輸出不進 `data/job_logs`（放 `data/job_quiet/`、
   備份不收、讀完結果就刪；刪不掉的下次載入時清，正在跑的不碰），`job_logs` 只留指令、時間、狀態、結束碼、位元組數；
   「沒有回 JSON」的錯誤不附輸出。給人看與給 AI 的結果照常。參數（argv）照舊在主程式 log 的那一行——私人內容走 stdin。

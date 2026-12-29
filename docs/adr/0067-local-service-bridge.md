@@ -80,10 +80,10 @@
 
 | # | 決定 |
 |---|---|
-| L1 | 寫入類（`WRITE`／`DANGER`）指令宣告 `"events": true`＝長工作；選填 `idle_timeout`（≤ 600 秒）、`max_runtime`（≤ 14400 秒＝4 小時），寫更大的夾到上限，沒寫的用上限。**沒宣告的指令完全照舊**（≤ 600 秒、不解析任何事件行） |
+| L1 | 寫入類（`WRITE`／`DANGER`）指令宣告 `"events": true`＝長工作；選填 `idle_timeout`（≤ 600 秒）、`max_runtime`（≤ 21600 秒＝6 小時；原本 14400＝4 小時，擁有者 2026-12-29 決定放寬到 6 小時），寫更大的夾到上限，沒寫的用上限。**沒宣告的指令完全照舊**（≤ 600 秒、不解析任何事件行） |
 | L2 | 長工作在 stdout 印進度事件（NDJSON；有 `"synox"` 鍵的行是事件行；欄位照 MCP `notifications/progress`：`progress` 遞增、`total`、`message`；`{"synox":"heartbeat"}`；MCP 的 JSON-RPC 通知也收；不認得的種類與欄位忽略）。**有新進度才**把閒置計時歸零；**結果＝最後一個不是事件行的 JSON 行** |
 | L3 | 計時用 vendor `JobRunner` 已有的機制，不改 vendor：硬上限＝`timeout`（沒有延長的方法）；閒置＝`deadline`，有進度就 `extend()`（它是在現有期限上累加，所以算差額推到「現在＋閒置上限」）。到時間＝整棵程序樹收掉。讀輸出與延期限是一個 runtime 任務（`link.jobs`，每 5 秒），不是每個工作一條執行緒 |
-| L4 | **SYNOX 的硬上限誰都延不了**：程式的任何輸出、心跳都只動閒置計時。這比 systemd 嚴（systemd 的 `EXTEND_TIMEOUT_USEC` 可以把期限延過 `RuntimeMaxSec`）。沙盒的 `RuntimeMaxSec` 等於硬上限（不是閒置秒數）；所有工具的逾時都夾在 14400 秒以內 |
+| L4 | **SYNOX 的硬上限誰都延不了**：程式的任何輸出、心跳都只動閒置計時。這比 systemd 嚴（systemd 的 `EXTEND_TIMEOUT_USEC` 可以把期限延過 `RuntimeMaxSec`）。沙盒的 `RuntimeMaxSec` 等於硬上限（不是閒置秒數）；所有工具的逾時都夾在 21600 秒以內 |
 | L5 | 一律背景跑：先回「開始了＋工作編號」，`/<群組>_jobs` 看進度、`/<群組>_cancel_job` 取消（`WRITE`、要寫入權；兩個都不給 AI），做完把結果送回原本的對話 |
 | L6 | 同一個服務一次一個長工作，跑的時候占著那個服務的寫入（決定 6）；其他寫入直接回「正在做長工作」，不排隊 |
 | L7 | 取消：每個長工作開始時用環境變數 `SYNOX_CANCEL_FILE` 給程式一個路徑；要停時 SYNOX 建立那個檔。宣告了 `"cancel": "file"` 的再等 `grace` 秒（預設 10、最多 60）讓它收尾，還在跑就整棵收；沒宣告＝馬上收。閒置、硬上限、SYNOX 關掉都不等。stdin 照舊 DEVNULL（JobRunner 寫完 stdin 就關，不當取消的管道） |

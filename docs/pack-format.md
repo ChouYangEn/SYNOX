@@ -652,7 +652,7 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 
 ```json
 {"name": "note", "argv": ["note", "--url={url}"], "effect": "WRITE", "summary": "做影片筆記",
- "events": true, "idle_timeout": 600, "max_runtime": 14400, "cancel": "file", "grace": 15,
+ "events": true, "idle_timeout": 600, "max_runtime": 21600, "cancel": "file", "grace": 15,
  "fields": [{"name": "url", "ask": "影片網址", "required": true}]}
 ```
 
@@ -660,7 +660,7 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 |---|---|
 | `events: true` | 這個指令會邊跑邊在 stdout 印**進度事件**＝長工作。沒寫的指令完全照舊（最多 600 秒、一行事件都不看） |
 | `idle_timeout`（選填） | 多久沒有新進度就停，秒；沒寫＝600，**最多 600**（寫更大的當 600） |
-| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝14400（4 小時），**最多 14400**（寫更大的當 14400）；程式印什麼都延不了 |
+| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝21600（6 小時），**最多 21600**（寫更大的當 21600）；程式印什麼都延不了（6 小時是擁有者 2026-12-29 決定的全 SYNOX 上限，原本 4 小時） |
 | `cancel: "file"`（選填） | 這個程式會看**取消檔**：要停時 SYNOX 建立環境變數 `SYNOX_CANCEL_FILE` 指的那個檔，程式看到就該收尾、結束。只收 `"file"`（不拿 stdin 當取消的管道） |
 | `grace`（選填，要配 `cancel: "file"`） | 建了取消檔之後等幾秒讓它收尾，秒；沒寫＝10，**最多 60**；到了還在跑就整棵收掉 |
 
@@ -692,7 +692,7 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 同一個服務一次一個長工作，它在跑時同一個服務的其他寫入直接回「正在做長工作」（不排隊）；`READ` 不受影響。
 停的時候一律連同它開的子程序整棵收掉：取消＝先建取消檔、等 `grace`（有宣告 `cancel: "file"` 才等）；閒置到、硬上限到、
 SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**（要做請重新叫）。
-`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 14400 秒（SYNOX 的天花板，寫更大的當 14400）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
+`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 21600 秒（SYNOX 的天花板，寫更大的當 21600）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
 程式在 `packs/link_jobs.py`（計時、收程序）與 `packs/cli_events.py`（事件格式）。
 
 **輸出不留紀錄**（[ADR 0067](adr/0067-local-service-bridge.md)「不留紀錄的指令」；會把私人內容整篇印出來的指令，例如讀一篇日記全文）：

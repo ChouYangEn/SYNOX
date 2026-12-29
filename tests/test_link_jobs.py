@@ -200,8 +200,9 @@ def test_progress_must_increase_heartbeat_always_counts():
 # ── 宣告 ─────────────────────────────────────────────────────────────
 
 def test_limits_are_clamped_and_default_to_the_maximum():
-    assert link_jobs.limits_of({"events": True}) == (600, 14400)
-    assert link_jobs.limits_of({"events": True, "idle_timeout": 99999, "max_runtime": 99999}) == (600, 14400)
+    assert link_jobs.limits_of({"events": True}) == (600, 21600)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 99999, "max_runtime": 99999}) == (600, 21600)
+    assert link_jobs.HARD_MAX_S == 6 * 3600                  # 擁有者 2026-12-29 決定 6 小時（原本 4）
     assert link_jobs.limits_of({"events": True, "idle_timeout": 120, "max_runtime": 1800}) == (120, 1800)
     assert link_jobs.limits_of({"events": True, "idle_timeout": 1, "max_runtime": 1}) == (30, 60)
     assert link_jobs.limits_of({"events": True, "idle_timeout": 300, "max_runtime": 100}) == (300, 300)
@@ -232,7 +233,7 @@ def _service(tmp_path, *commands, **cli_over):
 
 
 NOTE = {"name": "note", "argv": ["note"], "effect": "WRITE", "summary": "做影片筆記", "events": True,
-        "idle_timeout": 600, "max_runtime": 14400}
+        "idle_timeout": 600, "max_runtime": 21600}
 
 
 def test_link_tightening_for_long_jobs(tmp_path):
@@ -337,7 +338,7 @@ def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
 def test_declared_values_above_the_caps_are_clamped_when_started(tmp_path):
     runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 86400, "max_runtime": 864000})
-    assert runner.started[0]["timeout"] == 14400
+    assert runner.started[0]["timeout"] == 21600
     assert runner.started[0]["deadline"] == runner.now + timedelta(seconds=600)
     assert runner.started[0]["stdin"] is None              # 沒宣告 stdin：照舊 DEVNULL
     runner.procs[job.runner_job.id].exit(0)
@@ -453,14 +454,14 @@ def test_sandbox_runtime_limit_is_the_hard_cap_and_never_above_the_ceiling(tmp_p
     config = SimpleNamespace(data_dir=str(tmp_path / "data"), raw={})
     m = SimpleNamespace(name="svc", folder=str(tmp_path), kind="cli", cli={"timeout": 60}, capabilities=[], data="none")
     cancel_file = str(tmp_path / "data" / "link_jobs" / "ab" / "cancel")
-    g = sandbox.grants_for(m, config, {"cancel_file": cancel_file}, runtime_max=14400)
-    assert g.timeout == 14400                                 # RuntimeMaxSec＝硬上限，不是閒置秒數
+    g = sandbox.grants_for(m, config, {"cancel_file": cancel_file}, runtime_max=21600)
+    assert g.timeout == 21600                                 # RuntimeMaxSec＝硬上限，不是閒置秒數
     assert any(p.endswith("ab") for p in g.read)              # 沙盒只放行這一次的取消檔資料夾
     assert sandbox.grants_for(m, config, {}).timeout == 60
     m.cli = {"timeout": 999999}
     assert sandbox.grants_for(m, config, {}).timeout == link_jobs.HARD_MAX_S     # 天花板
     out, _env = sandbox.SystemdSandbox(which=lambda n: "/usr/bin/" + n).wrap(["x"], {}, str(tmp_path), g)
-    assert "RuntimeMaxSec=14400" in out
+    assert "RuntimeMaxSec=21600" in out
 
 
 def test_flood_without_newlines_is_dropped(tmp_path):
@@ -495,7 +496,7 @@ def test_long_command_through_chat_reports_and_sends_the_result_back(tmp_path, m
     bot.say(OWNER_ID, "/ledger_note")
     bot.app.tasks.wait(5)
     assert any("長工作 #1" in t for t in bot.texts(OWNER_ID))
-    assert len(runner.started) == 1 and runner.started[0]["timeout"] == 14400 and calls == []
+    assert len(runner.started) == 1 and runner.started[0]["timeout"] == 21600 and calls == []
     cancel_file = runner.started[0]["env"].get("SYNOX_CANCEL_FILE", "")
     assert cancel_file.endswith("cancel") and os.path.isdir(os.path.dirname(cancel_file))
     assert not os.path.exists(cancel_file) and runner.started[0]["stdin"] is None

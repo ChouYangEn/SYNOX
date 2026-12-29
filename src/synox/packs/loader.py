@@ -771,7 +771,7 @@ def _install_cli(app, pack: Pack) -> None:
                 os.makedirs(folder, exist_ok=True)
         prefix, env = box.wrap(cli_prefix(m, view), env, cwd, grants)
         options = dict(cwd=cwd, name=m.name,
-                       # 逾時一律不超過 SYNOX 的天花板（4 小時；ADR 0067「長工作」）
+                       # 逾時一律不超過 SYNOX 的天花板（6 小時；ADR 0067「長工作」）
                        timeout=min(float(m.cli.get("timeout", 120)), link_jobs.HARD_MAX_S),
                        json_flag=m.cli.get("json_flag", "--json"),
                        env_extra=env or None, keep_env=keep_env)

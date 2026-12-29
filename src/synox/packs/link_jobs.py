@@ -5,7 +5,7 @@
 
     "events": true                 這個指令會在 stdout 印進度事件（packs/cli_events.py）＝長工作
     "idle_timeout": 600            （選填）多久沒有新進度就停，秒；最多 IDLE_MAX_S（600）
-    "max_runtime": 14400           （選填）最長跑多久，秒；最多 HARD_MAX_S（14400＝4 小時）
+    "max_runtime": 21600           （選填）最長跑多久，秒；最多 HARD_MAX_S（21600＝6 小時）
 
 寫更大的一律夾到上限；沒寫 events 的指令完全照舊（600 秒、一行事件都不解析）。
 
@@ -44,7 +44,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from synox.packs import cli_events
 
 IDLE_MAX_S = 600            # 閒置上限最多幾秒（多久沒有新進度就收掉）
-HARD_MAX_S = 14400          # 硬上限最多幾秒（4 小時；不能被進度延長）
+HARD_MAX_S = 21600          # 硬上限最多幾秒（6 小時，擁有者 2026-12-29 決定；不能被進度延長；要再放寬先問擁有者）
 IDLE_MIN_S = 30
 HARD_MIN_S = 60
 TICK_S = 5.0                # runtime 任務多久讀一次輸出（閒置的精度；JobRunner 自己每 10 秒看一次 deadline）

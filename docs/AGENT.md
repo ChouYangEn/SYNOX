@@ -402,7 +402,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     **提權的判斷只有一份**：`osident.elevated_reason`（本條、39 的收件夾、41 的登入時常駐、42 的外部入口共用；任何一項看出提權或查不出來就算提權），不要在別處另寫一份。
     session 0 的唯一例外是 `osident.service_identity`（50）：不要加別的例外、不要從設定檔或環境變數讀「哪個 SID 可以放行」。
     **長工作**（`commands[].events: true`；`packs/link_jobs.py`＋`packs/cli_events.py`，ADR 0067「長工作」）：硬上限是 JobRunner 的 `timeout`，
-    **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`／`HARD_MAX_S` 只能往嚴改；
+    **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`（600 秒）／`HARD_MAX_S`（6 小時，擁有者 2026-12-29 決定）只能往嚴改，要再放寬先問擁有者；
     沙盒的 `RuntimeMaxSec` 要等於硬上限；每個長工作要在 `procs` 帳本（SYNOX 關掉一起收，不活過重開）；讀輸出是 runtime 任務 `link.jobs`；
     事件的文字不進 AI；只有宣告了 `events` 的指令才解析事件行。測試用假的 JobRunner（`tests/test_link_jobs.py`）。
     **不留紀錄**（`commands[].log: false`；`packs/quiet_jobs.py`，ADR 0067 P1–P5）：只對連接的服務生效（`loader.quiet_name` 看 `pack.link`），
