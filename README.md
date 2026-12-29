@@ -16,7 +16,10 @@
 > - 授權：見 [LICENSING.md](LICENSING.md)。發現安全問題：見 [SECURITY.md](SECURITY.md)（請不要開公開 issue）。
 
 在手機的 Telegram（或 Discord 私訊、這台電腦的網頁）跟它講話：記帳、隨手記、提醒；接了 AI 之後，直接說人話它就會替你按指令
-（刪東西這類危險的事，會先送一張確認卡給你按）。設定、金鑰和工具資料都存在**你自己的電腦**上，筆記和記帳是加密存的；接了雲端 AI 時，你說的話會送到那家 AI。
+（刪東西這類危險的事，會先送一張確認卡給你按）。設定、金鑰和工具資料都存在**你自己的電腦**上，筆記和記帳是加密存的。
+但不是什麼都不出門：接了雲端 AI 時，你說的話和附件、最近幾輪對話、AI 叫工具拿到的結果，會送到你選的那家 AI；
+走 Telegram／Discord 的訊息會經過那些平台；連外面服務的工具會把那件事要用的資料送給那個服務。不接 AI 或用本機模型，就不會送給外面的 AI
+（細節見 [docs/security.md](docs/security.md)「會離開這台電腦的」）。
 
 想先看看長什麼樣：**介紹頁** [docs/landing/index.html](docs/landing/index.html)（雙擊就能開；線上版 <https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW#synox>）。
 圖文教學：[Telegram](docs/tutorials/telegram/)、[Discord](docs/tutorials/discord/)（Discord 的名詞：[docs/discord-concepts.md](docs/discord-concepts.md)）。

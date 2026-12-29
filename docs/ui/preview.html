@@ -4482,7 +4482,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
 
     // 偏好（soul.md）
     var soul = card("📜", "你的偏好（soul.md）",
-      "常駐助理記你的喜好、習慣、要它注意的事的地方，它每次醒來都會先讀。這個檔只存在這台電腦，不會上傳。");
+      "常駐助理記你的喜好、習慣、要它注意的事的地方，它每次醒來都會先讀。這個檔加密存在這台電腦；但你跟 AI 對話、常駐助理醒來時，內容會跟著送到你設定的 AI 服務，不要寫密碼。");
     var soulLab = el("label", "f", "內容（純文字，可以用 Markdown）");
     soulLab.setAttribute("for", "ctl-soul");
     var soulText = el("textarea", "ctl-soul"); soulText.id = "ctl-soul"; soulText.rows = 10;

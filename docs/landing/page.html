@@ -9,7 +9,7 @@
      每次發版（alpha、beta 也算）重組、重新發佈同一個線上網址：docs/release-playbook.md 第 7 節。 -->
 <title>SYNOX 本機助理</title>
 <meta name="artifact-url"  content="https://claude.ai/artifact/SNsSkbcVQm7BU22BBZN3gW">
-<meta name="artifact-rev"  content="2026-12-29.2">
+<meta name="artifact-rev"  content="2026-12-29.4">
 <meta name="artifact-lock" content="">
 <!-- artifact-lock format when taken:  session=<session-id>; since=<ISO time>; note=<what is being changed> -->
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -871,12 +871,13 @@ footer a { color: var(--muted); }
     <h2>資料存在你的電腦，送出去的說清楚</h2>
   </div>
   <div class="trust">
-    <div><svg class="ico"><use href="#i-hdd"/></svg><b>存在你的硬碟</b><span>沒有雲端帳號。筆記、記帳、提醒都加密存，只有這台電腦解得開。</span></div>
-    <div style="--tone:var(--warn)"><svg class="ico"><use href="#i-out"/></svg><b>只有兩條路出門</b><span>訊息會經過 Telegram／Discord；接了 AI 時，送出你那句話和最近幾輪對話。</span></div>
+    <div><svg class="ico"><use href="#i-hdd"/></svg><b>存在你的硬碟</b><span>沒有雲端帳號。設定、金鑰、筆記、記帳都存在這台電腦；金鑰和筆記、記帳、提醒加密，只有這台電腦的這個 Windows 帳號解得開。</span></div>
+    <div style="--tone:var(--warn)"><svg class="ico"><use href="#i-out"/></svg><b>這些會送出去</b><span>接了 AI：你說的話和附件、最近幾輪對話、AI 叫工具拿到的結果，會送到你選的 AI 服務。用 Telegram／Discord：訊息會經過那些平台。</span></div>
     <div style="--tone:var(--bad)"><svg class="ico"><use href="#i-shield"/></svg><b>危險的事先問你</b><span>刪除、花錢、動到外面服務：AI 只能送確認卡，你按了才做。</span></div>
     <div style="--tone:var(--ok)"><svg class="ico"><use href="#i-box"/></svg><b>裝工具前先檢查</b><span>每個工具先掃描、給你看報告；裝好後被改過就不載入。</span></div>
   </div>
-  <p class="note">網頁只給這台電腦自己用（<code>127.0.0.1</code>）。完整說明在 repo 的 <code>docs/security.md</code>。</p>
+  <p class="note">不接 AI（只用指令和按鈕），或用這台電腦上的本機模型，就不會送給外面的 AI。會連外面服務的工具（例如日曆、待辦清單），會把那件事要用的資料送給那個服務。
+    網頁只給這台電腦自己用（<code>127.0.0.1</code>）。完整說明在 repo 的 <code>docs/security.md</code>。</p>
 </section>
 
 <!-- ============================================================ setup -->
