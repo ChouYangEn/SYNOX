@@ -22,7 +22,10 @@ from typing import Callable, Dict, Optional, Tuple
 
 from isdtelekit.core import jsonstore
 
-TOKEN_TTL = 10 * 60                   # 登入連結：從發出到在確認頁按「登入」（ADR 0074；托盤的更短，tray/logic.LINK_TTL）
+TOKEN_TTL = 10 * 60                   # 登入連結：從發出到在確認頁按「登入」（ADR 0074）
+# 托盤「打開網頁介面」的連結（tray/logic.LINK_TTL）：擁有者 2026-12-29 決定 15 分鐘——「只能更短」的唯一例外，
+# 只有 issue_owner_link(tray=True) 用得到；要再加例外或拉長先問擁有者（docs/AGENT.md 規則 44）
+TRAY_TOKEN_TTL = 15 * 60
 SESSION_TTL = 7 * 24 * 3600
 
 

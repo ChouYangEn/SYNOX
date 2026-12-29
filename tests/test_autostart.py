@@ -496,20 +496,34 @@ def test_install_here_relink_removes_foreign_task(tmp_path, monkeypatch):
 
 # ── 5. 托盤的短效連結（建構子 ttl；登入那一刻檢查）────────────────────
 
-def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
+def test_tray_link_lives_fifteen_minutes_and_only_the_tray_gets_the_exception(tmp_path):
+    """擁有者 2026-12-29 決定：托盤的連結 15 分鐘（原本 2 分鐘）。只有 tray=True 能到 15 分鐘，其他照舊最多 10 分鐘。"""
     import time
     from synox.web import issue_owner_link, tokens
     config = types.SimpleNamespace(data_dir=str(tmp_path), owner_id=7, web={"port": 8830})
     now = [time.time()]
-    link = issue_owner_link(config, ttl=tray.LINK_TTL)
+    assert tray.LINK_TTL == tokens.TRAY_TOKEN_TTL == 15 * 60
+    link = issue_owner_link(config, ttl=tray.LINK_TTL, tray=True)
     token = link.split("t=", 1)[1]
     with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
         stored = json.load(f)
-    assert [118 <= v["expires"] - now[0] <= 122 for v in stored.values()] == [True]
+    assert [898 <= v["expires"] - now[0] <= 902 for v in stored.values()] == [True]
     server_side = tokens.LoginTokens(os.path.join(str(tmp_path), "web_tokens.json"), clock=lambda: now[0])
     assert server_side.peek(token) == 7                        # SYNOX 的預設（10 分鐘）那一份也照逐筆的效期
-    now[0] += 121
-    assert server_side.redeem(token) is None                   # 按「登入」時已過期
+    now[0] += 14 * 60
+    assert server_side.peek(token) == 7                        # 14 分鐘：還能用（比聊天的 10 分鐘長，是擁有者給的例外）
+    now[0] += 60 + 2
+    assert server_side.redeem(token) is None                   # 過了 15 分鐘：按「登入」時已過期
+    tray_long = issue_owner_link(config, ttl=10 * tokens.TRAY_TOKEN_TTL, tray=True)   # 托盤也拉不過 15 分鐘
+    with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
+        stored = json.load(f)
+    life = stored[tokens.digest(tray_long.split("t=", 1)[1])]["expires"] - time.time()
+    assert tokens.TRAY_TOKEN_TTL - 5 <= life <= tokens.TRAY_TOKEN_TTL
+    not_tray = issue_owner_link(config, ttl=tray.LINK_TTL)                  # 不是托盤：15 分鐘也夾回 10 分鐘
+    with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
+        stored = json.load(f)
+    life = stored[tokens.digest(not_tray.split("t=", 1)[1])]["expires"] - time.time()
+    assert tokens.TOKEN_TTL - 5 <= life <= tokens.TOKEN_TTL
     long_link = issue_owner_link(config, ttl=10 * tokens.TOKEN_TTL)          # 更長的一律當預設
     with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
         stored = json.load(f)
@@ -522,7 +536,7 @@ def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
 def test_login_bad_text_states_both_lifetimes():
     from synox.web import server
     assert "7 天" not in server.LOGIN_BAD                       # ADR 0074：聊天與捷徑的連結 10 分鐘
-    assert "10 分鐘" in server.LOGIN_BAD and "2 分鐘" in server.LOGIN_BAD
+    assert "10 分鐘" in server.LOGIN_BAD and "15 分鐘" in server.LOGIN_BAD
 
 
 # ── 6. 托盤叫監工：記號檔，不開埠 ─────────────────────────────────────
@@ -562,7 +576,7 @@ def test_tray_actions(tmp_path):
     running = tray.snapshot({"supervisor": 22, "running": 11}, lambda: "ours")
     assert running.state == "running"
     tray.run_action("open_web", _ctx(running, calls, data))
-    assert calls[:2] == [("link", 120), ("open", "http://127.0.0.1:1/login?t=x")]
+    assert calls[:2] == [("link", 900), ("open", "http://127.0.0.1:1/login?t=x")]
     stopped = tray.snapshot({}, lambda: "free")
     assert stopped.state == "stopped"
     calls.clear()

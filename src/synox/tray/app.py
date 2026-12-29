@@ -100,7 +100,7 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
     def ctx() -> logic.Ctx:
         return logic.Ctx(
             snap=current["snap"],
-            issue_link=lambda ttl: issue_owner_link(config, ttl=ttl),
+            issue_link=lambda ttl: issue_owner_link(config, ttl=ttl, tray=True),
             open_url=webbrowser.open,
             request_stop=lambda: supervise.request_stop(data_dir, by="tray"),
             start_supervisor=lambda: supervise.start_supervisor_detached(root, config_arg),

@@ -67,12 +67,14 @@ def install(app, config, vault=None, *, pack_dirs=None, config_path: Optional[st
     return ui
 
 
-def issue_owner_link(config, ttl: Optional[float] = None) -> str:
+def issue_owner_link(config, ttl: Optional[float] = None, *, tray: bool = False) -> str:
     """精靈最後一頁、web-login、托盤用：bot 還沒開起來也能產生擁有者的登入連結（寫進 data/web_tokens.json）。
-    ttl：這一個連結的效期（秒）；**只能比預設（tokens.TOKEN_TTL）短**，給更長的一律當預設（托盤用 120 秒，ADR 0070）。
+    ttl：這一個連結的效期（秒）；**只能比預設（tokens.TOKEN_TTL）短**，給更長的一律夾到上限。
+    tray=True（只有托盤的「打開網頁介面」）：上限是 tokens.TRAY_TOKEN_TTL（15 分鐘，擁有者 2026-12-29 決定的例外，ADR 0070）。
     效期逐筆存在檔裡，在確認頁按「登入」那一刻檢查。"""
-    from synox.web.tokens import TOKEN_TTL, LoginTokens
-    life = TOKEN_TTL if ttl is None else min(float(ttl), TOKEN_TTL)
+    from synox.web.tokens import TOKEN_TTL, TRAY_TOKEN_TTL, LoginTokens
+    cap = TRAY_TOKEN_TTL if tray else TOKEN_TTL
+    life = TOKEN_TTL if ttl is None else min(float(ttl), cap)
     if life <= 0:
         raise ValueError("ttl must be positive")
     tokens = LoginTokens(os.path.join(config.data_dir, "web_tokens.json"), ttl=life)

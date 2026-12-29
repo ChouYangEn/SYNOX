@@ -162,10 +162,10 @@ def test_login_page_warns_when_switching_account(make_bot, owner):
 
 
 def test_login_token_expires_after_ten_minutes(tmp_path):
-    """ADR 0074：/web、捷徑、精靈的登入連結 10 分鐘（原本 7 天）；登入後的 session 照舊 7 天；托盤的 2 分鐘不變。"""
+    """ADR 0074：/web、捷徑、精靈的登入連結 10 分鐘（原本 7 天）；登入後的 session 照舊 7 天；托盤的 15 分鐘（擁有者 2026-12-29 決定，原本 2 分鐘）。"""
     from synox.tray import logic as tray
     from synox.web import tokens as web_tokens
-    assert web_tokens.TOKEN_TTL == 600 and web_tokens.SESSION_TTL == 7 * 24 * 3600 and tray.LINK_TTL == 120
+    assert web_tokens.TOKEN_TTL == 600 and web_tokens.SESSION_TTL == 7 * 24 * 3600 and tray.LINK_TTL == 15 * 60 == web_tokens.TRAY_TOKEN_TTL
     now = [1000.0]
     tokens = LoginTokens(str(tmp_path / "t.json"), clock=lambda: now[0])
     token = tokens.issue(5)

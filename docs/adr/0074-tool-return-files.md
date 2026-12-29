@@ -38,7 +38,7 @@
 | 10 | 網頁 | 圖照舊畫在泡泡裡（`chatmedia` 的檢查）；其他檔存在對話的媒體資料夾（有保管箱＝那個人的金鑰加密），訊息帶 `files`，網頁畫成下載連結。下載一律 `application/octet-stream`＋`Content-Disposition: attachment`、`nosniff`、CSP 什麼都不准＋`sandbox`；只給本人、這段對話裡真的有這個檔的訊息。訊息被擠掉、刪掉時檔一起刪 |
 | 11 | 舊的照舊 | Python 工具的 `send_photo`／`send_document`／`kit.send_image` 不變；網頁通道的 `send_document` 原本只記一行字，現在白名單內的檔給下載，其他照舊一行字 |
 | 12 | SDK | 0.2.9（只加不改）：`out_file(name)` 回可以寫的路徑（只算路徑、不寫檔，所以單檔版放進 pack 不用多宣告能力）、`out_dir()`、`Ok(..., files=)`、`result(..., files=)`、`@tool(..., files=True)`；結果裡的路徑只留檔名。`synox-sdk check --output` 看形狀與檔名；`--exec` 給一個暫時的輸出資料夾，照 SYNOX 同一份規則檢查檔，看完刪掉 |
-| 13 | 登入連結 | `/web`、桌面捷徑、安裝精靈發的一次性登入連結從 7 天縮成 **10 分鐘**（從發出到在確認頁按「登入」）。托盤的 2 分鐘不變；登入後的網頁 session 照舊 7 天 |
+| 13 | 登入連結 | `/web`、桌面捷徑、安裝精靈發的一次性登入連結從 7 天縮成 **10 分鐘**（從發出到在確認頁按「登入」）。托盤的連結另計（原本 2 分鐘；2026-12-29 擁有者改成 15 分鐘，見 [0070](0070-autostart-supervisor-tray.md)「擁有者的調整」）；登入後的網頁 session 照舊 7 天 |
 
 ## 為什麼
 

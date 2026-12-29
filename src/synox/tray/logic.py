@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-LINK_TTL = 120                   # 秒：托盤發的登入連結（從按下去到在確認頁按「登入」）
+LINK_TTL = 15 * 60               # 秒：托盤發的登入連結（從按下去到在確認頁按「登入」；擁有者 2026-12-29 決定 15 分鐘＝web.tokens.TRAY_TOKEN_TTL）
 POLL_S = 3.0
 
 COLORS = {"running": (46, 160, 67), "stopped": (140, 140, 140), "unsure": (219, 171, 9)}
@@ -121,7 +121,7 @@ def run_action(action: str, ctx: Ctx) -> str:
         if snap.state != "running":
             return "SYNOX 還沒好，等圖示變綠色再按。"
         ctx.open_url(ctx.issue_link(LINK_TTL))
-        return "已經打開網頁（登入連結 2 分鐘內有效、只能用一次）。"
+        return f"已經打開網頁（登入連結 {LINK_TTL // 60} 分鐘內有效、只能用一次）。"
     if snap.service and action in ("start", "stop", "restart"):
         return _service_action(action, ctx)
     if action == "start":
