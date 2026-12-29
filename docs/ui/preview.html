@@ -2789,8 +2789,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
            （手機、經過中繼的只能看）；開啟只給終端機的指令：網頁、聊天都開不了（故意的） -->
       <div id="set-autostart" class="card hidden">
         <div class="card-head"><span class="tile" aria-hidden="true">🔁</span>
-          <div class="txt"><h2>登入時常駐</h2>
-            <p class="sub">登入 Windows 就自己開 SYNOX、當掉會自己重開；裝了托盤的話右下角有小圖示。用 Windows 內建的工作排程器，以你的一般權限執行，不存密碼、不開任何網路埠。</p></div></div>
+          <div class="txt"><h2>登入時常駐／開機服務</h2>
+            <p class="sub">登入 Windows 就自己開 SYNOX、當掉會自己重開；裝了托盤的話右下角有小圖示。用 Windows 內建的工作排程器，以你的一般權限執行，不存密碼、不開任何網路埠。
+              要「開機就跑、不用登入」可以改裝成開機服務（NSSM，用 Windows 自己管的低權限專用帳號）；兩個只能開一個。</p></div></div>
         <ul id="as-lines" class="plain-list"></ul>
         <div id="as-folder" class="note-line hidden" role="status"></div>
         <div id="as-how" class="note-line hidden"></div>
@@ -11501,7 +11502,11 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     if (d.last_text) { asLine(list, "上次：" + d.last_text); }
     asLine(list, "上次當掉、被自動重開：" + (d.last_crash_at ? asWhen(d.last_crash_at) : "沒有紀錄")
       + (d.crashes_last_hour ? "（最近一小時 " + d.crashes_last_hour + " 次）" : ""));
-    asLine(list, "這個 SYNOX 的權限：" + d.identity + (d.identity_ok ? "" : "　⚠️ " + d.identity_problem));
+    var sv = d.service || {};
+    asLine(list, "開機服務（NSSM，跟登入時常駐二選一）：" + (sv.installed ? "✅ 裝了（" + sv.name + "，" + sv.account + "）：" + (sv.state || "?")
+      : sv.error ? "⚠️ 讀不到 Windows 的服務清單" : "沒有裝"));
+    if (sv.handoff_pending) { asLine(list, "⚠️ 保管箱金鑰的交棒檔還在：服務啟動一次就會自己收下並刪掉。"); }
+    asLine(list, "這個 SYNOX 的權限：" + d.identity + (d.identity_ok || d.service_mode ? "" : "　⚠️ " + d.identity_problem));
     asLine(list, "SYNOX 資料夾的權限：" + (!d.folder_checked ? "讀不到（看不出來）" : d.folder_ok ? "✅ 只有你寫得進去" : "⚠️ 別的帳號也寫得進去（看下面）"));
     var folder = $("as-folder");
     clear(folder);
@@ -11514,11 +11519,16 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     clear(how);
     if (d.registered) {
       how.appendChild(el("p", "", d.off_text));
+    } else if (sv.installed) {
+      how.appendChild(el("p", "", "這一份裝成開機服務了，所以登入時常駐不用開（兩個只能開一個）。"));
     } else {
       how.appendChild(el("p", "", d.can_enable_here ? "要開：在這台電腦的 SYNOX 資料夾開一般的命令列視窗（不要用「以系統管理員身分執行」），執行下面這一行，看完說明輸入 yes："
         : "現在還不能開：先照上面的說明修好，再在這台電腦的命令列視窗執行："));
       how.appendChild(el("code", "", d.on_command));
       how.appendChild(el("p", "muted", "只能由你本人在這台電腦前、在命令列打字確認；網頁、手機、聊天都開不了（這是故意的）。"));
+    }
+    if (d.service_text && !d.registered) {
+      how.appendChild(el("p", "muted", d.service_text));
     }
     if (!d.tray_installed) {
       how.appendChild(el("p", "muted", "托盤小圖示是選裝的，要的話執行："));
