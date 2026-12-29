@@ -165,8 +165,8 @@ LOGIN_FORMS_MAX = 200
 LOGIN_HOW = ("在跑 SYNOX 的這台電腦上雙擊桌面的「SYNOX」捷徑（或 SYNOX 資料夾裡的 Open-SYNOX.bat）會打開新的登入連結；"
              "有接 Telegram／Discord 的話，也可以跟 bot 打 /web。")
 # 效期依發連結的地方不同（聊天、捷徑：TOKEN_TTL；托盤：tray/logic.LINK_TTL，ADR 0070）：兌換時已經看不出是哪一種，兩種都說
-LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {days} 天內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
-             .format(days=int(TOKEN_TTL // 86400), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
+LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {chat} 分鐘內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
+             .format(chat=max(1, int(TOKEN_TTL // 60)), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
 CSRF_HEADER = "x-synox-csrf"
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 MAX_BODY = 256 * 1024

@@ -507,7 +507,7 @@ def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
         stored = json.load(f)
     assert [118 <= v["expires"] - now[0] <= 122 for v in stored.values()] == [True]
     server_side = tokens.LoginTokens(os.path.join(str(tmp_path), "web_tokens.json"), clock=lambda: now[0])
-    assert server_side.peek(token) == 7                        # SYNOX 的預設（7 天）那一份也照逐筆的效期
+    assert server_side.peek(token) == 7                        # SYNOX 的預設（10 分鐘）那一份也照逐筆的效期
     now[0] += 121
     assert server_side.redeem(token) is None                   # 按「登入」時已過期
     long_link = issue_owner_link(config, ttl=10 * tokens.TOKEN_TTL)          # 更長的一律當預設
@@ -521,8 +521,8 @@ def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
 
 def test_login_bad_text_states_both_lifetimes():
     from synox.web import server
-    assert "（7 天）" not in server.LOGIN_BAD
-    assert "7 天" in server.LOGIN_BAD and "2 分鐘" in server.LOGIN_BAD
+    assert "7 天" not in server.LOGIN_BAD                       # ADR 0074：聊天與捷徑的連結 10 分鐘
+    assert "10 分鐘" in server.LOGIN_BAD and "2 分鐘" in server.LOGIN_BAD
 
 
 # ── 6. 托盤叫監工：記號檔，不開埠 ─────────────────────────────────────
