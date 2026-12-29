@@ -150,6 +150,20 @@ def test_pending_lists_and_recalls_the_same_card(make_bot):
     assert "沒有第 1 件" in bot.last(OWNER_ID)
 
 
+def test_paused_schedule_number_follows_schedule_list(make_bot):
+    """總表照時間排；說的編號要是 /schedule_list 的編號。"""
+    from synox.schedule.commands import store_for
+    bot = make_bot()
+    store = store_for(bot.app).of(OWNER_ID)
+    store.add("command", "23:00", OWNER_ID, command="/money_month")             # 第 1 個（比較晚、排在後面）
+    store.add("command", "08:00", OWNER_ID, command="/gone_away")               # 第 2 個（會失敗）
+    runner = bot.app.extras["synox_schedule_runner"]
+    for d in range(3):
+        runner.tick(MON + timedelta(days=d))
+    [it] = [i for i in _collect(bot)["items"] if i["kind"] == "schedule"]
+    assert it["title"] == "/gone_away" and "/schedule_resume 2" in it["where"]
+
+
 def test_pending_for_other_kinds_says_where_to_go(make_bot):
     bot = make_bot()
     _paused_schedule(bot)

@@ -448,6 +448,24 @@ MOCK = r"""
         : reply({ ok: true, boot: "preview", message: "（預覽：不會真的重新啟動）" }, 202);
     }
     if (p === "/alive") { return reply({ ok: true, boot: "preview" }); }
+    // 📥 在等你的、🧩 外部程式（ADR 0075）：假資料；?remote=1＝經中繼只有名字與狀態、不能停
+    if (p === "/api/waiting") {
+      var wItems = [
+        { id: "approval:0a1b2c3d4e", kind: "approval", title: "/note_clear", state: "waiting", since: null, expires: at(0),
+          where: "按對話裡那張卡的 ✅／❌（/pending 的編號可以叫回那張卡）", detail: "AI 想執行，等你確認", recall: true },
+        { id: "inbox", kind: "inbox", title: "收件夾 2 張沒讀的紙條（來源未驗證）", state: "waiting", since: at(0), expires: null,
+          where: "這台電腦的網頁 🔔 通知（內文只在那裡看）", detail: "自稱是：「demo」", recall: false },
+        { id: "command:2", kind: "schedule", title: "/demo_report", state: "paused", since: null, expires: null,
+          where: "/schedule_resume 2（或網頁「排程與自動化」的「恢復」）", detail: "連續 3 次跑不成，自動暫停了", recall: false }];
+      if (q.get("remote") === "1") { wItems = wItems.map(function (i) { return { id: i.id, kind: i.kind, title: i.title, state: i.state }; }); }
+      return reply({ waiting: 1, generated_at: at(0), full: q.get("remote") !== "1", count: wItems.length, items: wItems });
+    }
+    if (p === "/api/settings/procs") {
+      return reply(q.get("remote") === "1" ? { here: false, why_not: "停掉外部程式只能在跑 SYNOX 的這台電腦上的瀏覽器做（手機或經中繼打開的只能看）。",
+        items: [{ kind_text: "MCP 工具伺服器", label: "demo-server", state: "在跑" }] }
+        : { here: true, items: [{ id: 3, kind: "mcp", kind_text: "MCP 工具伺服器", label: "demo-server", pid: 4242, age_s: 1325 }] });
+    }
+    if (/^\/api\/settings\/procs\/\d+\/stop$/.test(p)) { return reply({ ok: true, message: "（預覽：沒有真的停）" }); }
     // 封存：假的，只在這個頁面的記憶體裡動（預覽不存任何東西）
     D.archived = D.archived || [{ id: "c90", title: "上週的旅遊規劃", last: "好，行程排好了。", count: 12, archived: Date.now() / 1000 - 86400 * 3 },
                                 { id: "c91", title: "寫給房東的信", last: "已經幫你改好語氣。", count: 6, archived: Date.now() / 1000 - 86400 * 9 }];

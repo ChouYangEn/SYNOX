@@ -106,7 +106,10 @@ def _agenda(app, user, uid: int, owner: bool) -> List[dict]:
     data = agenda.collect(app, user, is_owner=owner, can_alarm=_allowed(app, user, "remind.add"),
                           can_command=_allowed(app, user, "schedule.list"))
     out = []
-    commands = [it for it in data["items"] if it["id"].startswith("command:")]
+    order = []                                        # /schedule_list 的編號（總表照時間排，不是這個順序）
+    if any(it["id"].startswith("command:") for it in data["items"]):
+        from synox.schedule.commands import store_for
+        order = [f"command:{c.get('id')}" for c in store_for(app).of(uid).items("command")]
     for it in data["items"]:
         aid, kind, state = it["id"], it["kind"], it["state"]
         if kind == "retry":
@@ -114,7 +117,7 @@ def _agenda(app, user, uid: int, owner: bool) -> List[dict]:
             out.append(item(aid, "retry", it["title"], state="waiting" if waiting else "queued", since=it.get("last_at"),
                             where="/ai_retry_list（或網頁「排程與自動化」）", detail=it.get("detail") or ""))
         elif aid.startswith("command:") and state == "paused":
-            n = commands.index(it) + 1
+            n = order.index(aid) + 1 if aid in order else 0
             out.append(item(aid, "schedule", it["title"], state="paused",
                             where=f"/schedule_resume {n}（或網頁「排程與自動化」的「恢復」）", detail=it.get("detail") or ""))
         elif state == "waiting" and kind in ("alarm", "pending"):
