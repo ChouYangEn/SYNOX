@@ -309,6 +309,11 @@
   .msg .msg-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; white-space: normal; }
   .msg .msg-images img { display: block; max-width: 100%; max-height: 360px; height: auto; border-radius: 8px;
     background: var(--img-bg); border: 1px solid var(--line); cursor: zoom-in; }
+  /* 工具回傳的檔案（m.files；appendFiles，ADR 0074）：同源下載連結，一律當附件 */
+  .msg .msg-files { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; white-space: normal; }
+  .msg .msg-files a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--r);
+    border: 1px solid var(--line-strong); background: var(--surface); text-decoration: none; font-size: 14px;
+    overflow-wrap: anywhere; }
   .img-zoom { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
     background: var(--img-scrim); padding: 16px; cursor: zoom-out; }
   .img-zoom img { max-width: 100%; max-height: 100%; background: var(--img-bg); border-radius: 10px; }
@@ -1665,6 +1670,25 @@
     });
     if (wrap.childNodes.length) { box.appendChild(wrap); }
   }
+  // 工具回傳的檔案（ADR 0074）：<a download href＝同源網址>，名字一律 textContent；伺服器回 attachment，瀏覽器不在頁面裡打開
+  function appendFiles(box, m, chat) {
+    var files = Array.isArray(m.files) ? m.files : [];
+    var cid = chat || current;
+    if (!files.length || !cid) { return; }
+    var wrap = el("div", "msg-files");
+    files.forEach(function (f) {
+      if (!f || !/^[A-Za-z0-9_-]{8,40}$/.test(String(f.id || ""))) { return; }
+      var a = document.createElement("a");
+      a.href = "/api/chat/" + encodeURIComponent(cid) + "/file/" + f.id;
+      a.setAttribute("download", String(f.name || "file"));
+      a.rel = "noopener";
+      var size = Number(f.size) || 0;
+      var shown = size >= 1048576 ? (size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(size / 1024)) + " KB";
+      a.textContent = "📎 " + String(f.name || "檔案") + "（" + shown + "）";
+      wrap.appendChild(a);
+    });
+    if (wrap.childNodes.length) { box.appendChild(wrap); }
+  }
   function renderMessage(m, chat, after) {
     var who = m.from === "me" ? "me" : (m.from === "note" ? "note" : "bot");
     var box = el("div", "msg " + who);
@@ -1684,6 +1708,7 @@
     box.appendChild(blocks.length ? window.SynoxBlocks.render(document, blocks)
                                   : window.SynoxBlocks.linkText(document, m.text));
     appendImages(box, m, chat);
+    appendFiles(box, m, chat);
     if (tourBlock && window.SynoxTour && !chat) {
       box.appendChild(window.SynoxTour.chatButton(tourBlock, primed && !nodes[m.id], m.id));
     }

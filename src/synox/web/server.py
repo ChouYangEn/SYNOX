@@ -970,6 +970,9 @@ class WebUI:
             m = re.match(r"^/api/chat/([a-z0-9]+)/events$", path)
             if m:
                 return self.events(user, m.group(1), (query.get("since") or ["0"])[0])
+            m = re.match(r"^/api/chat/([a-z0-9]+)/file/([A-Za-z0-9_-]{8,40})$", path)
+            if m:
+                return self.chat_file(user, m.group(1), m.group(2))
             m = re.match(r"^/api/chat/([a-z0-9]+)/image/([A-Za-z0-9_-]{8,40})$", path)
             if m:
                 return self.chat_image(user, m.group(1), m.group(2))
@@ -1206,6 +1209,29 @@ class WebUI:
                      ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
                      ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
                      ("Content-Disposition", "inline")], data
+
+    def chat_file(self, user, chat_id: str, file_id: str) -> Resp:
+        """工具回傳的檔案（ADR 0074）：只給這個人、這段對話裡真的有這個檔的訊息。一律當附件下載
+        （application/octet-stream＋attachment、nosniff、CSP 什麼都不准＋sandbox），瀏覽器不會在頁面裡打開它。"""
+        chat = self._chat(user, chat_id)
+        media = self.chats.media
+        if chat is None or media is None:
+            return _err(404, "沒有這個檔。")
+        if not any(i.get("id") == file_id for m in chat.get("messages") or [] for i in (m.get("files") or [])
+                   if isinstance(i, dict)):
+            return _err(404, "沒有這個檔。")
+        got = media.get_file(user.tg_id, file_id)
+        if got is None:
+            return _err(404, "沒有這個檔。")
+        name, _mime, data = got
+        from urllib.parse import quote
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:100] or "file"
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+        return 200, [("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Cache-Control", "private, no-store"), ("Content-Type", "application/octet-stream"),
+                     ("Content-Security-Policy", "default-src 'none'; sandbox"),
+                     ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
+                     ("Content-Disposition", disposition)], data
 
     def channel(self, user, chat_id: str) -> WebChannel:
         return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home)
