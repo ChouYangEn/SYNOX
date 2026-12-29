@@ -106,6 +106,7 @@ docs/adr/0074-tool-return-files.md
 docs/adr/0075-waiting-board-and-process-list.md
 docs/adr/0076-schedule-days-and-auto-pause.md
 docs/adr/0077-summary-cards.md
+docs/adr/0079-ask-rules-and-trigger-conflicts.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
