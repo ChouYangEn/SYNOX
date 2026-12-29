@@ -110,6 +110,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     notify.install_delivery(app, config, vault, config_path=config_path or "")   # 送達確認＋重試、電腦提醒視窗、提醒哨兵（ADR 0029）
     from synox.notify import inbox as _inbox
     _inbox.install(app, config)              # 收件夾（ADR 0068）：別的程式丟的紙條＝網頁 🔔 的純文字通知；任務 system.notify.inbox
+    from synox.runtime import waiting as _waiting
+    _waiting.install(app, config)            # 「在等你的」總表 /pending（ADR 0075）：只讀，叫回＝同一張卡再送一次
     update.install(app, config, config_path or "")   # 每週檢查新版（預設關；打開才連網）：任務 system.update_check
     web.install(app, config, vault, pack_dirs=pack_dirs, config_path=config_path)
     from synox import hub

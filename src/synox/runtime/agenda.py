@@ -91,17 +91,23 @@ def _alarms(app, uid: int, now: datetime) -> List[dict]:
 
 
 def _commands(app, uid: int, now: datetime, can_delete: bool) -> List[dict]:
-    from synox.notify import alarms
+    from synox.schedule import days as days_mod
     from synox.schedule.commands import store_for
     out = []
     for it in store_for(app).of(uid).items("command"):
-        at = alarms.next_at(it, now)
+        at = days_mod.next_at(it, now)
+        paused = days_mod.is_paused(it)
+        fails = int(it.get("fails") or 0)
+        if paused:
+            state, detail = "paused", f"連續 {fails} 次跑不成，自動暫停了（按「恢復」或 /schedule_resume）"
+        else:
+            state, detail = ("active" if at is not None else "done"), "排程指令（/schedule_add）"
+        actions = (["resume"] if paused else []) + ["delete"] if can_delete else []
         out.append(item(f"command:{it.get('id')}", "task", it.get("command") or "排程指令",
                         next_at=at.astimezone().isoformat(timespec="seconds") if at is not None else None,
-                        every=None if it.get("date") else f"每天 {it.get('time')}", trigger="time",
-                        state="active" if at is not None else "done",
-                        last_result=None, owner=uid, actions=["delete"] if can_delete else [],
-                        detail="排程指令（/schedule_add）"))
+                        every=None if it.get("date") else days_mod.when_text(it), trigger="time",
+                        state=state, last_result="failed" if fails else None, owner=uid, actions=actions,
+                        detail=detail))
     return out
 
 

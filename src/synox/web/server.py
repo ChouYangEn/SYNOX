@@ -56,6 +56,8 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/usage?period=hour|day|week|month   擁有者：AI 用量與花費（依期間分組；agent/usage_report.py）
     GET  /api/settings/channels     擁有者：Telegram／Discord 的狀態（存了沒、bot 名字、要不要重開；token 永遠不回）
     /api/agenda, /api/agenda/<id>/<action>   排程與自動化的總表與按鈕（ADR 0061；runtime/agenda_api.py、docs/runtime-api.md）
+    /api/waiting                             「在等你的」總表（ADR 0075；runtime/waiting.py）：只讀
+    /api/settings/procs, …/procs/<n>/stop    SYNOX 開的外部程式（ADR 0075；web/procs_api.py）：停只收這台電腦＋確認
     /api/runtime/...                擁有者：主控面板（心跳、常駐助理、soul.md、任務狀態；合約 docs/runtime-api.md，
                                     `PUT /api/runtime/soul` 是唯一收 PUT 的）
     POST /api/settings/channels/telegram|discord   {"token"}：跟精靈一樣先驗（getMe）再存；重開 SYNOX 才生效
@@ -945,6 +947,14 @@ class WebUI:
             return autostart_api.route(self, user, method, path, headers, body)
         if path == "/api/settings/restart":            # 🔄 重新啟動 SYNOX（只有擁有者；web/restart.py）
             return restart_api.route(self, user, method, path, body)
+        from synox.web import procs_api
+        if procs_api.handles(method, path):            # 外部程式清單（ADR 0075）：擁有者；停只收這台電腦＋確認（解鎖在上面）
+            return procs_api.route(self, user, method, path, headers, body)
+        if path == "/api/waiting":                     # 「在等你的」總表（ADR 0075）：只有 GET、沒有任何動作；不是這台電腦只給名字與狀態
+            if method != "GET":
+                return _err(405, "只收 GET。")
+            from synox.runtime import waiting
+            return _json(200, waiting.collect(self.app, user, full=_local_request(self, headers)))
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）
             from synox.runtime import web_api as runtime_api
             return runtime_api.route(self, user, method, path, body)

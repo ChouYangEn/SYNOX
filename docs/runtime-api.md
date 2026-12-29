@@ -488,7 +488,7 @@ body `{}`。一律轉交那個來源本來的 API／函式；回的就是那個 
 | `<id>` | `<action>` | 等於 |
 |---|---|---|
 | `alarm:<n>` | `delete`、`dismiss`（正在響的那一次「我知道了」） | `POST /api/alarms/<n>/delete`；提醒引擎的 ack（要能用提醒） |
-| `command:<n>` | `delete` | `/schedule_rm`（要能用它） |
+| `command:<n>` | `delete`、`resume`（連續失敗被自動暫停的，[ADR 0076](adr/0076-schedule-days-and-auto-pause.md)） | `/schedule_rm`、`/schedule_resume`（要能用它）；暫停中的那一列 `state: "paused"`、`actions: ["resume", "delete"]`、`every` 寫「平日 08:00」這種 |
 | `retry:<id>` | `delete` | `/ai_retry_list` 的取消 |
 | `heartbeat` | `run_now`、`pause`、`resume` | `POST /api/runtime/heartbeat/run-now`、`POST /api/runtime/heartbeat {"enabled": false｜true}` |
 | `rule:<規則 id>` | `reset` | `POST /api/runtime/activator/rules/<id>/reset` |
@@ -500,6 +500,35 @@ body `{}`。一律轉交那個來源本來的 API／函式；回的就是那個 
 - 擁有者才有的項目，別人叫 → `403`；這一項沒有這個動作 → `400`；認不得的 id、已經不在了 → `404`。
 - 開了「敏感動作要先解鎖」（手機驗證器）：轉交到 `/api/runtime/` 的、以及 `sched:`／`auto:`（當作 `/api/runtime/automation/…`），
   跟直接打那個 API 一樣要先在這個入口解鎖 → 沒解鎖＝`403 {"code": "stepup", …}`。提醒、排程指令、重跑跟原本一樣不用。
+
+## 在等你的（`GET /api/waiting`；[ADR 0075](adr/0075-waiting-board-and-process-list.md)）
+
+後端：`src/synox/runtime/waiting.py`；畫面 `static/waiting.js`；說明 [waiting.md](waiting.md)。**只有 GET**：這張表沒有任何動作（POST 一律 405）。
+
+```json
+{"waiting": 1, "generated_at": "2026-12-29T14:05:00+08:00", "full": true, "count": 2,
+ "items": [{"id": "approval:3fa9c01b2e", "kind": "approval", "title": "/note_clear", "state": "waiting",
+            "since": null, "expires": "2026-12-29T14:15:00+08:00", "where": "按對話裡那張卡的 ✅／❌…",
+            "detail": "AI 想執行，等你確認", "recall": true},
+           {"id": "command:3", "kind": "schedule", "title": "/wx", "state": "paused", "since": null, "expires": null,
+            "where": "/schedule_resume 1（或網頁「排程與自動化」的「恢復」）", "detail": "連續 3 次跑不成…", "recall": false}]}
+```
+
+- `kind`：`approval`｜`question`｜`schedule`｜`retry`｜`job`｜`inbox`；`state`：`waiting`｜`paused`｜`queued`｜`running`（等你處理的在前）。
+- `full: false`（不是這台電腦的請求：中繼、對外網址、代理）：每一項只有 `id`、`kind`、`title`、`state`。
+- 不給 token、指令參數、AI 提問的選項、收件夾紙條的內文（`inbox` 只有一項：張數＋自稱的名字）。
+- `waiting` 是版本：只加欄位不改意思。一個來源讀壞了只少那一個來源。
+
+## 外部程式（`/api/settings/procs`；[ADR 0075](adr/0075-waiting-board-and-process-list.md)）
+
+後端：`src/synox/web/procs_api.py`、`src/synox/procs.py`（子程序帳本，ADR 0064）。只有擁有者（別人 `403`）。
+
+| 方法與路徑 | 回 |
+|---|---|
+| `GET /api/settings/procs` | 這台電腦：`{"here": true, "items": [{"id": 3, "kind": "mcp", "kind_text": "MCP 工具伺服器", "label": "…", "pid": 4242, "age_s": 125}]}`；不是：`{"here": false, "why_not": "…", "items": [{"kind_text", "label", "state": "在跑"}]}` |
+| `POST /api/settings/procs/<id>/stop` | body `{"confirm": true}` → `{"ok": true, "message": "停掉了：…"}`。不是這台電腦 `403 {"code": "not_here"}`；沒有確認 `400 {"code": "confirm"}`；帳本上沒有 `404 {"code": "gone"}`；開了解鎖開關又沒解鎖 `403 {"code": "stepup"}` |
+
+只列、只停帳本上的（SYNOX 自己開的）；每一次停（含被拒的）寫安全紀錄 `proc_stop`。
 
 ## 不在這個合約裡（之後要加先改這份）
 
