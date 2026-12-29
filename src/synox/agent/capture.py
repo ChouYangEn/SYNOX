@@ -196,6 +196,66 @@ def announce_card(api) -> None:
         api.announce_card()
 
 
+class PrivateCaptureApi(CaptureApi):
+    """私人輸出的指令經 AI 叫（ADR 0078，commands[].private）：送給這個聊天的每一則**直接給使用者**（真的通道），
+    AI 那一份只記一行「已經直接給使用者看了」——內容、按鈕的字、結構化結果（信封的 ai／data）一律不給 AI。
+    送給別的聊天的照 CaptureApi（不會發生：私人指令只在本人的私訊跑）。"""
+
+    def __init__(self, real, chat_id: int, waker=None, command: str = ""):
+        super().__init__(real, chat_id, waker=waker)
+        self.command = command
+        self.shown = 0
+
+    def _shown(self, chat_id) -> bool:
+        with self._lock:
+            if self._open and chat_id == self._chat:
+                self.shown += 1
+                return True
+            return False
+
+    def send_message(self, chat_id, text, reply_markup=None, quiet=False, **kw):
+        if self._shown(chat_id):
+            if reply_markup is not None:
+                return self._real.send_message(chat_id, text, reply_markup=reply_markup, quiet=quiet, **kw)
+            return self._real.send_message(chat_id, text, quiet=quiet, **kw) if (quiet or kw) else \
+                self._real.send_message(chat_id, text)
+        return super().send_message(chat_id, text, reply_markup=reply_markup, quiet=quiet, **kw)
+
+    def send_photo(self, chat_id, photo, caption=""):
+        self._shown(chat_id)
+        return self._real.send_photo(chat_id, photo, caption=caption)
+
+    def send_image(self, chat_id, images, caption="", reply_markup=None, **kw):
+        fn = getattr(self._real, "send_image", None)
+        if not callable(fn):
+            return {"ok": False, "error": "unsupported"}
+        self._shown(chat_id)
+        return fn(chat_id, images, caption=caption, reply_markup=reply_markup, **kw)
+
+    def send_document(self, chat_id, document, caption=""):
+        self._shown(chat_id)
+        return self._real.send_document(chat_id, document, caption=caption)
+
+    def send_media_group(self, chat_id, photo_paths, caption="", kind="photo"):
+        self._shown(chat_id)
+        return self._real.send_media_group(chat_id, photo_paths, caption, kind)
+
+    def note_structured(self, shown: str, message: str, payload: Any) -> None:
+        return None                          # 信封的 ai／data 也是工具的輸出：不給 AI
+
+    def receipt_lines(self) -> List[str]:
+        return []
+
+    def for_ai(self, limit: int, secrets: Sequence[str] = ()) -> str:
+        return self.close()
+
+    def close(self) -> str:
+        with self._lock:
+            self._open = False
+            from synox import privacy
+            return privacy.AI_SHOWN.format(command=self.command or "這個指令")
+
+
 class CardRunApi(CaptureApi):
     """核准卡按 ✅ 之後執行用（規劃 11.10）：記下結果給 AI，但每一則都照常送給使用者。"""
     via_ai = False

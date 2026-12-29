@@ -19,6 +19,9 @@ WebChannel：SDK 的 Channel 介面（照 host/console.py 的 ConsoleChannel）�
 - 檔案（ADR 0074）：send_document(path) 讀那個檔（≤ outfiles.MAX_FILE_BYTES），名字與內容過 outfiles 的白名單
   （packs/outfiles.check_bytes）才存進 store.media，訊息帶 "files"，網頁畫成下載連結（一律當附件下載）；
   不收的（類型不在白名單、太大、讀不到）＝退回以前的一行「〔檔案〕說明」。圖太大畫不出來（send_photo）也改走這條。
+- 隱私瀏覽（ADR 0078）：private_tag＝這個通道屬於哪一段隱私瀏覽（伺服器在建通道的那一刻決定；`/private on` 用 use_private 換上）。
+  有＝thread 就是那個代號（AI 的記憶鍵跟著換，永遠不存檔）、每一則都標那一段（ChatStore 只放在記憶體；那一段結束了就不收）、
+  圖與檔不收（chatmedia 會寫進 data/），退回一行說明。private_note：不存的一句（隱私瀏覽結束的通知）。
 """
 
 from __future__ import annotations
@@ -60,16 +63,27 @@ class WebChannel:
 
     channel_name = WEB
 
-    def __init__(self, store: ChatStore, tg_id: int, chat: str, home=None):
+    def __init__(self, store: ChatStore, tg_id: int, chat: str, home=None, private_tag: Optional[str] = None):
         self.store = store
         self.tg_id = int(tg_id)
         self.chat = chat
         self.home = home
+        self.private_tag = private_tag or None
 
     @property
     def thread(self) -> str:
-        """這是網頁的哪一段對話（AI 的記憶每一段各自一份：agent/loop.py memory_key）。"""
-        return self.chat
+        """這是網頁的哪一段對話（AI 的記憶每一段各自一份：agent/loop.py memory_key）。隱私瀏覽中＝那一段的代號（ADR 0078）。"""
+        return self.private_tag or self.chat
+
+    def use_private(self, tag: Optional[str]) -> None:
+        """`/private on`（privacy/commands.py）：這個通道之後送的都屬於這一段隱私瀏覽。"""
+        self.private_tag = tag or None
+
+    def private_note(self, text) -> dict:
+        """不存檔的一句（隱私瀏覽結束的通知；chats.TRANSIENT）。"""
+        from synox.web.chats import TRANSIENT
+        msg = self.store.append(self.tg_id, self.chat, "note", plain(text), private=TRANSIENT)
+        return {"ok": True, "result": {"message_id": msg["id"]}}
 
     def _mine(self, chat_id) -> bool:
         try:
@@ -94,13 +108,18 @@ class WebChannel:
                 return self._forward("send_message", chat_id, text, reply_markup=reply_markup)
             return self._forward("send_message", chat_id, text)
         msg = self.store.append(self.tg_id, self.chat, "bot", plain(text), markup_rows(reply_markup),
-                                blocks=getattr(text, "blocks", None) or html_blocks(text))
+                                blocks=getattr(text, "blocks", None) or html_blocks(text), private=self.private_tag)
         return {"ok": True, "result": {"message_id": msg["id"]}}
 
     def edit_message_text(self, chat_id, message_id, text, reply_markup=None, **kw):
         if not self._mine(chat_id):
             return self._forward("edit_message_text", chat_id, message_id, text, reply_markup=reply_markup)
         blocks = getattr(text, "blocks", None) or html_blocks(text)   # /help 換頁的卡片也帶區塊（synox/helpui）
+        if self.private_tag:
+            # 隱私瀏覽（ADR 0078）：只改這一段自己的訊息；改到一般（會存檔的）訊息＝改成另送一則這一段的
+            _chat, msg = self.store.find(self.tg_id, int(message_id))
+            if msg is None or msg.get("private") != self.private_tag:
+                return self.send_message(chat_id, text, reply_markup=reply_markup)
         if reply_markup is None:
             ok = self.store.edit(self.tg_id, int(message_id), plain(text), blocks=blocks)
         else:
@@ -129,14 +148,14 @@ class WebChannel:
 
     def answer_callback_query(self, callback_query_id, text: Optional[str] = None, **kw):
         if text:
-            self.store.append(self.tg_id, self.chat, "note", plain(text))
+            self.store.append(self.tg_id, self.chat, "note", plain(text), private=self.private_tag)
         return {"ok": True}
 
     def _store_images(self, images):
         """(要存進訊息的 images 中繼資料, 不收的原因)。沒有 media 存放處＝全部不收。"""
         from synox.web import chatmedia
         media = getattr(self.store, "media", None)
-        if media is None:
+        if media is None or self.private_tag:            # 隱私瀏覽：圖會寫進 data/，不收（ADR 0078）
             return [], ["這裡不能存圖。"]
         prepared, problems = chatmedia.prepare(images)
         return [p.meta(media.put(self.tg_id, p)) for p in prepared], problems
@@ -149,7 +168,7 @@ class WebChannel:
         if not metas:
             return {"ok": False, "error": "；".join(problems) or "沒有圖"}
         msg = self.store.append(self.tg_id, self.chat, "bot", plain(caption or ""), markup_rows(reply_markup),
-                                images=metas)
+                                images=metas, private=self.private_tag)
         return {"ok": True, "result": {"message_id": msg["id"]}, "refused": problems}
 
     def edit_image(self, chat_id, message_id, images, caption=None, reply_markup=None, **kw):
@@ -191,14 +210,18 @@ class WebChannel:
     def _file(self, chat_id, label: str, caption: str):
         if not self._mine(chat_id):
             return {"ok": False}
-        self.store.append(self.tg_id, self.chat, "bot", f"〔{label}〕{plain(caption or '')}".strip())
+        if self.private_tag:                             # 隱私瀏覽：圖與檔都不存（ADR 0078）
+            from synox.privacy import texts
+            label = texts.t("no_media", texts.lang_of()).strip("〔〕[]")
+        self.store.append(self.tg_id, self.chat, "bot", f"〔{label}〕{plain(caption or '')}".strip(),
+                          private=self.private_tag)
         return {"ok": True}
 
     def _download(self, chat_id, path, caption):
         """存成一則帶下載連結的訊息（ADR 0074）。不收＝{"ok": False}（什麼都不存）。"""
         from synox.packs import outfiles
         media = getattr(self.store, "media", None)
-        if media is None or not callable(getattr(media, "put_file", None)):
+        if media is None or not callable(getattr(media, "put_file", None)) or self.private_tag:
             return {"ok": False}
         data = self._read_path(path, outfiles.MAX_FILE_BYTES)
         if data is None:
@@ -208,7 +231,7 @@ class WebChannel:
             return {"ok": False}
         meta = {"id": media.put_file(self.tg_id, f.name, f.mime, f.data), "name": f.name, "type": f.mime,
                 "size": len(f.data)}
-        msg = self.store.append(self.tg_id, self.chat, "bot", plain(caption or ""), files=[meta])
+        msg = self.store.append(self.tg_id, self.chat, "bot", plain(caption or ""), files=[meta], private=self.private_tag)
         return {"ok": True, "result": {"message_id": msg["id"]}}
 
     def send_photo(self, chat_id, photo, caption=""):

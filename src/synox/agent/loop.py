@@ -67,7 +67,7 @@ from isdtelekit.core import jsonstore
 from synox.guard import origin as guard_origin
 from isdtelekit.core.registry import AI, DANGER, READ, Node
 
-from synox import health, policy, present
+from synox import health, policy, present, privacy
 from synox.config import AGENT_LOOP_DEFAULTS
 from synox.agent import aicall
 from synox.agent import auto as auto_mod
@@ -95,7 +95,7 @@ from synox.agent import tools as tools_mod
 from synox.agent import trace as trace_mod
 from synox.agent import validate as gate4
 from synox.agent import wake as wake_mod
-from synox.agent.capture import CaptureApi
+from synox.agent.capture import CaptureApi, PrivateCaptureApi
 from synox.agent.kernel import ModelInfo, StartInfo, ToolInfo, TurnContext, TurnHook, TurnLimits
 from synox.llm import kinds as llm_kinds
 from synox.llm import textproto
@@ -393,6 +393,8 @@ class AgentLoop:
         thread：網頁的每一段對話（「新對話」）各自一份記憶，不跟別段、也不跟 Telegram／Discord 私訊共用；
         沒給就看 run_turn 設的（api.thread）。Telegram／Discord 沒有 thread，照舊整個人一份。"""
         thread = thread if thread is not None else getattr(self._ctx, "thread", None)
+        if privacy.is_tag(thread):                     # 隱私瀏覽（docs/adr/0078）：(chat, "private:…")＝person_of 認不得，永遠不存檔
+            return (chat_id, thread)
         if thread is not None:
             return (chat_id, f"thread:{thread}")
         uid = getattr(user, "tg_id", user)
@@ -402,6 +404,8 @@ class AgentLoop:
 
     def remember(self, chat_id: int, said: str, answer: str, user=None, thread=None) -> None:
         key = self.memory_key(chat_id, user, thread)
+        if self._private_gone(key):                       # 隱私瀏覽已經結束（docs/adr/0078）：那段的東西不再記
+            return
         self._ensure(key)                                 # 存檔（docs/adr/0049）：先讀這個人的檔，才不會蓋掉檔裡的別段
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.steered and turn.key == key and said == turn.said:
@@ -414,6 +418,17 @@ class AgentLoop:
         turn = getattr(self._ctx, "turn", None)
         if turn is not None and turn.key == key:         # 這一輪記進記憶的回答（追蹤的 turn.end.reply，agent.trace_text 才寫）
             turn.trace.note_reply(answer)
+
+    def _private_gone(self, key) -> bool:
+        """這個記憶鍵是隱私段（docs/adr/0078），而那一段已經結束了（或沒有登記表）＝True：不准再記進記憶體。"""
+        if not (isinstance(key, tuple) and len(key) == 2 and privacy.is_tag(key[1])):
+            return False
+        reg = privacy.of(self.app)
+        return reg is None or not reg.alive(key[1])
+
+    def _in_private(self) -> bool:
+        """這一輪是不是在隱私段裡（run_turn／wake_turn 設的 thread）。"""
+        return privacy.is_tag(getattr(getattr(self, "_ctx", None), "thread", None))
 
     # ── 記憶存檔（docs/adr/0049，agent/memory_store.py）─────────────────────────
     # self.memory 是 None（沒有保管箱、關掉、測試與評測自己建的 loop、頻道 AI）＝下面每一個都什麼都不做。
@@ -817,6 +832,8 @@ class AgentLoop:
         best, best_at = None, -1.0
         for key, at in list(self._touched.items()):
             mine = key == user_id or (isinstance(key, tuple) and key[0] == user_id)
+            if mine and isinstance(key, tuple) and privacy.is_tag(key[1]):
+                continue                                 # 隱私瀏覽（docs/adr/0078）：常駐助理看不到這段
             if mine and at > best_at and self.history.get(key):
                 best, best_at = key, at
         return list(self.history.get(best, [])) if best is not None else []
@@ -935,9 +952,15 @@ class AgentLoop:
 
     def tools_for(self, user, chat_id: int):
         hidden = [g for g in self.withheld().values() if g]       # 私人工具（docs/adr/0056）：這個來源不給
-        return tools_mod.build(self.app.registry,
-                               lambda n: None if hidden and skillload_mod.in_groups(n.path, hidden)
-                               else self.usable(user, n, chat_id), self.app)
+        private_ok = self._in_private()                            # 私人輸出的指令（docs/adr/0078）只在隱私段裡給
+
+        def pick(n):
+            if hidden and skillload_mod.in_groups(n.path, hidden):
+                return None
+            if not private_ok and privacy.node_private(self.app, n):
+                return None
+            return self.usable(user, n, chat_id)
+        return tools_mod.build(self.app.registry, pick, self.app)
 
     def usable(self, user, node: Node, chat_id: int):
         """給 AI 的工具清單：decision（權限，唯一的判斷）放行、而且現在沒有壞掉（health：broken／needs_action／quarantined
@@ -1069,6 +1092,7 @@ class AgentLoop:
             extra["resume"] = resume
         try:
             self._ctx.thread = getattr(api, "thread", None)    # 網頁：這是哪一段對話（WebChannel.thread）
+            privacy.touch(self.app, api)                       # 隱私瀏覽（docs/adr/0078）：有動靜，閒置計時重來
             self._wakes.pop(self.memory_key(chat_id, user), None)  # 人說了話：叫醒 AI 的次數重新算（規劃 11.10）
             if self.steering:
                 said = self._lane_said(text, images, files)
@@ -1175,7 +1199,8 @@ class AgentLoop:
         追蹤開不了（例如資料夾不能寫）＝記 log、換成 NullTrace，照常開輪。"""
         turn_id = kernel.new_turn_id()
         try:
-            trace = trace_mod.for_turn(self.app, self.agent, turn_id)
+            # 隱私瀏覽（docs/adr/0078）：這一輪不寫追蹤檔
+            trace = trace_mod.NULL if self._in_private() else trace_mod.for_turn(self.app, self.agent, turn_id)
         except Exception:
             logging.exception("[AGENT] could not open the turn trace (ignored)")
             trace = trace_mod.NULL
@@ -2907,6 +2932,13 @@ class AgentLoop:
         if not decision.allowed:
             self._outcome("unlock")
             return f"{node.command} 要先解鎖（/unlock），請使用者自己打。", False, False
+        if privacy.node_private(self.app, node):                 # 私人輸出（docs/adr/0078）
+            if self._sub_of(self._turn_ctx()) is not None:
+                self._outcome("denied")
+                return privacy.AI_SUB.format(command=node.command), False, False
+            if not privacy.allowed_here(self.app, api, chat_id, user):
+                self._outcome("denied")
+                return privacy.AI_NEED.format(command=node.command), False, False
         broken = health.hidden(self.app, node.path, user)        # 隔離清單上的（工具清單裡本來就沒有）：不執行
         if broken is not None:
             self._outcome("denied")
@@ -2949,6 +2981,8 @@ class AgentLoop:
         否則用 CaptureApi 執行 execute(capture)，丟例外記進隔離清單、回 AI 一行 FAIL，成功交給 tool_result。"""
         speak = getattr(self._ctx, "speak", None)        # 先說話再出卡（docs/adr/0054；agent.keep_text 關＝None）
         sub = self._sub_of(self._turn_ctx())             # 子輪（docs/adr/0052）：不出卡、不送東西給人
+        if privacy.node_private(self.app, node):         # 私人輸出（docs/adr/0078）：結果直接給人，AI 只拿一行
+            return self._run_private(api, chat_id, user, node, call, card=card, execute=execute)
         if card:
             if sub is not None:                          # 要卡的動作子輪不做：交回父輪（不叫 desk.request）
                 return self._held(sub, node.command)
@@ -2978,6 +3012,34 @@ class AgentLoop:
             capture.close()
             return self._held(sub, node.command)
         return self.tool_result(capture, node, user)
+
+    def _run_private(self, api, chat_id: int, user, node: Node, call: ToolCall, *, card: bool,
+                     execute: Callable[[CaptureApi], None]) -> Tuple[str, bool, bool]:
+        """私人輸出的指令（docs/adr/0078）：子輪、要卡的、不在隱私段裡的一律不跑；跑的時候每一則直接給使用者，
+        AI 拿到的只有 privacy.AI_SHOWN 那一行（失敗＝privacy.AI_FAILED，原因只給人看）。"""
+        if self._sub_of(self._turn_ctx()) is not None:
+            self._outcome("denied")
+            return privacy.AI_SUB.format(command=node.command), False, False
+        if card or not privacy.allowed_here(self.app, api, chat_id, user):
+            self._outcome("denied")
+            return privacy.AI_NEED.format(command=node.command), False, False
+        capture = PrivateCaptureApi(api, chat_id, waker=self, command=node.command)
+        try:
+            execute(capture)
+        except Exception as e:
+            logging.exception("[AGENT] private tool %s failed", call.name)
+            capture.close()
+            self.tool_failed(capture, node, user, e)
+            return privacy.AI_FAILED, False, False
+        result = capture.close()
+        if capture.carded:                               # 私人指令不准要確認（第 1 關擋）；保險：卡已經給人了
+            return "", True, True
+        if capture.failure is not None:
+            return privacy.AI_FAILED, False, False
+        pack = self._pack(node)
+        if pack is not None and pack.manifest.kind == "python":
+            health.observe_success(self.app, capture, node.path, user)
+        return result, False, True
 
     def tool_failed(self, capture: CaptureApi, node: Node, user, error: Exception) -> str:
         """工具丟例外（kind=python 的 pack；SDK 的 ToolFailure／ToolError 照它的類別碼）→ 記進隔離清單，回 AI 一行 FAIL。"""

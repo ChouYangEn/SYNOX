@@ -217,7 +217,8 @@ class PackCheck:
         extra = [p for p in self.problems if p.startswith("integrity")]
         return text + ("".join(f"\n❌ {p}" for p in extra)) + "\n".join([""] + self.trust_lines()
                                                                          + glance_check_lines(self.manifest)
-                                                                         + cards_check_lines(self.manifest))
+                                                                         + cards_check_lines(self.manifest)
+                                                                         + private_check_lines(self.manifest))
 
 
 class Pack:
@@ -919,6 +920,19 @@ def cards_check_lines(m) -> List[str]:
     if with_card:
         lines.append(f"   看卡的格式與長相：synox-sdk run {with_card[0]} --pack <資料夾>")
     return lines
+
+
+def private_check_lines(m) -> List[str]:
+    """synox-sdk check 的私人輸出那幾行（ADR 0078；只看宣告，組合的規則在第 1 關，壞的已經在 blockers 裡）。"""
+    if m.kind != "cli":
+        return []
+    from synox.packs import private_out
+    names = [c["name"] for c in m.commands if private_out.is_private(c)]
+    if not names:
+        return []
+    return ["🕶 私人輸出的指令：" + "、".join(names),
+            "   輸出直接給本人、不給 AI、不留工作紀錄；只在隱私瀏覽模式（/private on，這台電腦的網頁或終端機）能用，"
+            "其他時候 SYNOX 回「先開隱私瀏覽」、不執行。程式裡可以再用 synox_sdk.caller().private 自己檢查一次。"]
 
 
 def glance_report(m, reply, say) -> int:

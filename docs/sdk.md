@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.10`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.11`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.11 加了：**私人輸出**：`@tool("READ", ..., private=True)`（pack.json 的 `commands[].private`；只在隱私瀏覽模式跑、結果不給 AI，見 [privacy-mode.md](privacy-mode.md)）與 `caller().private`（`SYNOX_CALLER_PRIVATE=1`；舊版 SYNOX 沒給＝False）。只加不改。
 0.2.10 加了：聊天裡的摘要卡 `card()`／`card_button()`、`Ok(..., card=)`／`result(..., card=)`、`@tool(..., card=True)`（見下面「摘要卡（聊天）」；只加不改）。
 0.2.9 加了：命令列工具**回傳檔案與圖片**：`out_file(name)`／`out_dir()`、`Ok(..., files=)`／`result(..., files=)`、`@tool(..., files=True)`（見下面「回傳檔案與圖片」；只加不改）。
 0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」）；還有 `caller().local`：是不是這台電腦送來的（見下面「誰叫的」）。都只加不改。

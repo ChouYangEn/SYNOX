@@ -774,6 +774,9 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
         # files: true＝這個指令可以把檔案與圖片回傳到對話（packs/outfiles.py、ADR 0074）
         from synox.packs import outfiles
         problems += outfiles.field_problems(c, where)
+        # private: true＝輸出直接給本人、不給 AI，只在隱私瀏覽模式能用（packs/private_out.py、ADR 0078）；組合只收得緊的
+        from synox.packs import private_out
+        problems += private_out.field_problems(c, where)
         if install and "summary" in c:
             problem = one_line_problem(c["summary"], f"{where} 的 summary")
             if problem:
@@ -1808,6 +1811,11 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
         else:
             logging.warning("[PACKS] %s: schedule/on problems ignored: %s", name, "；".join(auto_bad))
     extra["automation"] = auto
+    if kind == "cli" and isinstance(cli.get("commands"), list):
+        # 私人指令（ADR 0078）不准被面板、摘要卡、排程、連動、health.check 指到；callers 只能 human／ai。安裝、載入都擋
+        from synox.packs import private_out
+        problems += private_out.pack_problems(raw, cli["commands"], web=web, cards=cards_decl, automation=auto,
+                                              health=health)
     if problems:
         raise ManifestError("；".join(problems))
     # 標記警告（ADR 0041）：寫壞了不擋（安裝、載入都一樣），但一定記下來；看不懂的那條換成「警告寫壞了」照樣顯示
