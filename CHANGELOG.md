@@ -1,8 +1,11 @@
 # Changelog
 
-## 未發佈
+## 0.3.0-alpha.8（2026-12-29）
 
-- **（開發中，提案 [ADR 0067](docs/adr/0067-local-service-bridge.md)）把這台電腦上已經有的命令列程式原地接進 SYNOX**：
+這版重點：把這台電腦上已有的程式原地接進 SYNOX（預設只能讀）；別的程式可以丟通知到網頁的收件夾；有名字的小幫手；登入 Windows 時自動開 SYNOX、當掉自己重開，加上選裝的系統匣圖示；不開網頁也能從命令列與其他 AI（MCP）用 SYNOX；MCP 工具伺服器新舊兩版都接得上。
+怎麼更新：從 0.3.0-alpha.7 或 0.3.0-alpha.6（有簽章）來的人，在網頁「設定 → 💻 電腦與備份」勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.8」；或 `Update.bat -IncludePrerelease`。更早的版本先照 0.3.0-alpha.6 那一節換到 0.3.0-alpha.6。設定、資料、工具都不動；`data/packs.lock` 第一次開新版時自動升到第 2 版（先備份）。
+
+- **把這台電腦上已經有的命令列程式原地接進 SYNOX**（[ADR 0067](docs/adr/0067-local-service-bridge.md)）：
   `python -m synox link <資料夾>`，不打包、不複製，只鎖它的宣告資料夾（pack.json＋SKILL.md）。連接之後**只能讀**，
   要寫得在這台電腦上 `python -m synox links writer <名字> on`；宣告或要跑的程式一變就先停用、通知你、要重新核准；
   SYNOX 以系統管理員身分在跑時不載入它們。`python -m synox links` 看狀態、`unlink` 取消（不碰那個程式的任何檔）。
@@ -20,14 +23,14 @@
 - **工具看得到「是不是這台電腦送來的請求」**：`caller().local`（SDK 0.2.8 起；子程序工具讀 `SYNOX_CALLER_LOCAL`）。這台電腦的終端機與瀏覽器＝是；
   經對外網址、反向代理、中繼打開的網頁，聊天、手機入口、AI 代叫、排程＝不是。工具可以用它把某些動作限制在這台電腦。
 - **別的程式可以主動告訴你一件事，也有一頁「任何程式怎麼接上 SYNOX」**（[ADR 0068](docs/adr/0068-tool-protocol-and-inbox.md)、[工具協定](docs/tool-protocol.md)）：在這台電腦 `python -m synox inbox allow <名字>` 開一個收件夾，那支程式（或 `synox-sdk notify --to <名字> "下載好了"`）丟的紙條會變成網頁 🔔 裡一則標「來源未驗證」的純文字通知（不給 AI、沒有按鈕、不轉 Telegram／Discord、有頻率上限；SYNOX 以系統管理員身分在跑時不讀）。不開任何網路埠。工具作者：SDK 0.2.8 多了 `progress()`／`heartbeat()`／`result()`（丟紙條用 `synox-sdk notify` 或 `synox.sdk.notify`），`synox-sdk check --exec -- <程式>` 會說你的程式做到 L0–L3 哪一級、哪裡不合。
-- **（提案 [ADR 0069](docs/adr/0069-named-workers.md)）有名字的工作者**：開著 `agent.subagents` 時，可以在 `data/agents/<名字>.md` 寫一個帶自己角色說明的小幫手
+- **有名字的工作者**（[ADR 0069](docs/adr/0069-named-workers.md)）：開著 `agent.subagents` 時，可以在 `data/agents/<名字>.md` 寫一個帶自己角色說明的小幫手
   （格式跟 Claude Code 的 `.claude/agents/*.md` 一樣），在這台電腦用 `python -m synox workers approve <名字>` 親手核准後，主 AI 派工時就能指定交給它。
   工作者只會比主 AI 能做的更少；檔案被改過就不載入、要再核准；寫法看不懂（例如多行清單）或有 `permissionMode` 這類欄位就整份不載入。說明在 [docs/workers.md](docs/workers.md)。
 - **新：登入 Windows 時自動開 SYNOX、當掉會自己重開**（[ADR 0070](docs/adr/0070-autostart-supervisor-tray.md)）：在 SYNOX 資料夾開命令列，執行 `.venv\Scripts\python.exe -m synox autostart on`，打 `yes` 確認。用的是 Windows 內建的工作排程器，以你的一般權限執行，不需要系統管理員、不存密碼、不裝任何第三方程式；舊的「開機自動啟動」（啟動資料夾的 SYNOX.cmd）會一起收掉。`synox autostart status` 看狀態、`synox autostart off` 關掉。為了安全，下面這些情況不會開：用「以系統管理員身分執行」開的命令列、SYNOX 資料夾放在別的帳號也寫得進去的地方（例如直接放在 `C:\` 底下；請搬到你自己的使用者資料夾）。
 - **新：系統匣小圖示（選裝）**：`.venv\Scripts\python.exe -m synox deps sync --add tray` 裝好之後，登入時會有一個「S」圖示：綠＝在跑、灰＝停了、黃＝正在開或有狀況；選單可以一鍵打開網頁介面（2 分鐘有效的一次性登入連結）、啟動、停止、重新啟動、看記錄。沒裝托盤時，常駐的 SYNOX 會開一個最小化的視窗（跟以前一樣看得到；關掉視窗＝停止）。
 - `synox stop`／Stop.bat 會連監工一起停，不會被自動開回來；Update.bat 換檔前會等監工與托盤都結束，換完再由工作排程器開回來。
 - 登入連結失效時的說明改成兩種效期都講（聊天或捷徑拿的 7 天、托盤的 2 分鐘）。
-- **（提案 [ADR 0071](docs/adr/0071-cli-hub-external-callers.md)）不開網頁也能用 SYNOX：命令列與其他 AI**（說明：[docs/cli-and-other-ais.md](docs/cli-and-other-ais.md)）：
+- **不開網頁也能用 SYNOX：命令列與其他 AI**（[ADR 0071](docs/adr/0071-cli-hub-external-callers.md)；說明：[docs/cli-and-other-ais.md](docs/cli-and-other-ais.md)）：
   - `synox call <工具> <動作> 欄位=值`：直接執行裝好的工具（不經 AI），在工具自己的環境裡跑；`synox call` 看有哪些。
   - `synox do "要做的事"`：交給 SYNOX 的 AI 在背景做，網頁上多一段這件事的對話；`synox task <編號> --wait` 等它做完、拿答案。
   - `synox mcp`：讓 Claude Code、Codex、Claude Desktop、Grok CLI、OpenClaw 用 MCP 接上 SYNOX（只走 stdio，不開任何埠；新舊兩代都收）；
