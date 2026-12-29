@@ -9,6 +9,7 @@
 
 - [ ] 2026-12-29 · 程式檔自檢：真的發佈物是綠燈（ADR 0080，分支 feat/integrity-selfcheck）· 發下一版時照 release-playbook 第 1 節 sign（在家、真的發佈鑰匙），把 dist 的 ZIP 解壓到一個新資料夾、Setup.bat、開 SYNOX；再跑 `.venv\Scripts\python.exe -m synox selfcheck` · 開得起來、沒有紅字；selfcheck 印「✅ … 個檔都跟 <版本> 發佈時簽好的清單一樣」；`data\selfcheck.json` 有這一版
 - [ ] 2026-12-29 · 程式檔自檢：改一個檔就不開 · 在上一項那一份，用記事本在 `src\synox\app.py` 最後加一行註解、存檔，雙擊 Start.bat · 視窗說「程式檔跟 … 不一樣，為了安全這次不開」並列出 `src/synox/app.py` 與怎麼修；有開登入時常駐的話，監工沒有一直重開（工作管理員看不到 python 一直出現又消失）；`synox autostart on` 被拒絕、原因是程式檔自檢；改回原樣（或照說明重裝）之後又開得起來
+- [ ] 2026-12-29 · 程式檔自檢：開機服務遇到紅燈不重開（AppExit 3 Exit）· 用這一版**重新裝**開機服務（`synox service uninstall` 再 `install`；舊的服務沒有這條設定），像上一項改一個 .py，重開機或 `synox service start` · 服務停在「已停止」、不會一直重開（`synox service status`、工作管理員看不到 python 一直出現又消失）；事件檢視器的 nssm 紀錄說結束碼 3 不重開；改回原樣後 `synox service start` 開得起來
 - [ ] 2026-12-29 · 程式檔自檢：刪清單也是紅燈 · 綠燈開過一次之後，刪掉 `setup\signed-files.json` 與 `.sig`，再開 · 視窗說「之前有簽好的檔案清單，現在不見了」、不開
 - [ ] 2026-12-29 · 程式檔自檢：外部對帳 · 照 docs/selfcheck.md 第 3 節（從 GitHub 上那一頁複製 PowerShell），對綠燈那一份跑一次；再對改過 app.py 的那一份跑一次 · 第一行跟發佈頁 release.json 的 `signed_files.sha256` 一樣、也跟 `synox selfcheck` 印的總指紋一樣；`different files: 0`；改過的那份印 `CHANGED  src/synox/app.py`、`different files: 1`
 - [ ] 2026-12-29 · 程式檔自檢：安裝程式裝的是黃燈 · 用 SYNOX-Setup-<版本>.exe 裝一份、開 SYNOX · 照常開；主控台一行「沒有簽好的檔案清單」；網頁 🔔 有一則安全警告、只出現一次（再開一次不會再來）

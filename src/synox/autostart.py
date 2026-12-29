@@ -319,7 +319,8 @@ class Refused(Exception):
 
 def check_can_enable(root: str, data_dir: str, *, ident=None, acl_api=None,
                      interactive: Optional[bool] = None) -> None:
-    """開之前的全部檢查；不行就丟 Refused（原因是人話）。順序：Windows → 有 pythonw → 身分 → 人在電腦前 → 資料夾權限。"""
+    """開之前的全部檢查；不行就丟 Refused（原因是人話）。順序：Windows → 有 pythonw → 身分 → 人在電腦前 → 資料夾權限 →
+    程式檔自檢不是紅燈（ADR 0080）。"""
     from synox import osident
     if not _is_windows() and ident is None:
         raise Refused("登入時自動啟動目前只支援 Windows。")

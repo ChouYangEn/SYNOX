@@ -62,8 +62,10 @@
    | `dev` | 沒有清單、有 `.git`（git clone、worktree）| 只記 log：從原始碼跑、自己改檔是常態，不警告 |
    | `no_layout` | 不是 `<root>/src/synox` 的版面（pip 裝進 site-packages） | 只記 log |
 
-   紅燈時：**監工不重開**（結束碼 3＝`supervise.SELFCHECK_EXIT`，記 `last: selfcheck`、`gave_up`）；**登入時常駐（`autostart on`、精靈完成頁、
-   `migrate_legacy`）與開機服務（`service install`）一律拒絕**（`check_can_enable`／`check_can_install` 的最後一關）。
+   紅燈時：**監工不重開**（結束碼 3＝`supervise.SELFCHECK_EXIT`，記 `last: selfcheck`、`gave_up`）；**開機服務也不重開**（`setup/service.ps1` 對結束碼 3 設
+   `AppExit 3 Exit`，NSSM 讓服務停在「已停止」，其他結束碼照舊 `Default Restart`）；**登入時常駐（`autostart on`、精靈完成頁、
+   `migrate_legacy`）與開機服務（`service install`）一律拒絕**（`check_can_enable` 的最後一關；`check_can_install` 在身分與資料夾權限之後、
+   會寫檔的 NSSM 準備之前）。
    **沒有「略過自檢」的參數、環境變數或設定**；測試用的拋棄式公鑰只能由呼叫的人直接傳 `keys=[…]`，`SYNOX_UPDATE_TEST_PUBKEY` 這裡不看。
 5. **修好的路只有一條**：下載同一版（或更新的）ZIP、解壓到新資料夾、Setup.bat、把 `config.json`、`data/`、`packs/` 搬過去（[../selfcheck.md](../selfcheck.md)）。
    不做「接受現在的檔」按鈕（那會變成最省事的繞過，見擁有者題目 2）。
@@ -112,5 +114,8 @@
 
 - 冷開機時自檢花多久（目前只量過熱快取 0.6 秒）。
 - 真的發一版（簽章在家做）：解開的 ZIP 是綠燈；改一個 .py 是紅燈、Start.bat 視窗看得到原因；監工不重開；`autostart on` 被拒。
-- 開機服務（NSSM）遇到結束碼 3：`AppExit Default Restart` 會照節流重開（**推測**：NSSM 的節流會拉長間隔），每次都是紅燈不開；要不要改 `AppExit 3 Exit` 等 `service.ps1` 下一次改版一起做（那支檔有釘雜湊）。
+- 開機服務（NSSM）遇到結束碼 3：**已處理**（整合分支 `integration/alpha9`）——原本 `AppExit Default Restart` 會照節流一直重開、每次都是紅燈；
+  現在 `setup/service.ps1` 安裝時多設 `AppExit 3 Exit`（測試 `tests/test_service.py::test_exit_code_3_is_not_restarted_by_nssm`）。
+  那支檔裡釘的是 NSSM 的雜湊（跟 `service.NSSM_EXE_SHA256` 一致，有測試），這次沒有變。`repair` 照舊不動服務設定：
+  這一條之前就裝好的服務要移除再裝才拿得到。**待實測**：真機改一個 .py 後重開機，服務停在「已停止」、事件檢視器看得到 nssm 說結束碼 3 不重開。
 - 外部對帳的 PowerShell 片段在 Windows PowerShell 5.1 跑得出跟 `synox selfcheck` 一樣的總指紋。

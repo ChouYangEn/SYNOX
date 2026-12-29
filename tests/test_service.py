@@ -251,8 +251,26 @@ def test_pins_match_the_elevated_script():
     for bad in ("Invoke-WebRequest", "DownloadFile", "winget", "netsh", "New-NetFirewallRule", "curl"):
         assert bad not in text
     assert "SERVICE_DELAYED_AUTO_START" in text and "'AppExit', 'Default', 'Restart'" in text
+    assert "@('AppExit', '3', 'Exit')" in text                          # 結束碼 3（自檢紅燈）不重開；見下一個測試
     assert "(A;;RPWPLCLORC;;;$OwnerSid)" in text                        # 本人：查詢／啟動／停止，沒有改設定與刪除
     assert "*${Sid}:(OI)(CI)M" in text and "*${Sid}:(OI)(CI)RX" in text
+
+
+def test_exit_code_3_is_not_restarted_by_nssm():
+    """程式檔自檢紅燈（ADR 0080）時 `synox run` 回 3；NSSM 照 AppExit Default Restart 會一直重開（每次都紅燈）。
+    service.ps1 對 3 單獨設 Exit：服務停在「已停止」，等人修好檔再開。碼要跟自檢、監工、套件壞了的那個一致。"""
+    import re
+    from synox import selfcheck, supervise
+    from synox import __main__ as cli
+    with open(os.path.join(REPO, "setup", "service.ps1"), encoding="utf-8-sig") as f:
+        text = f.read()
+    exits = re.findall(r"@\('AppExit', '([^']+)', '([^']+)'\)", text)
+    assert exits == [("Default", "Restart"), (str(selfcheck.EXIT_CODE), "Exit")]   # 先設預設，再設例外；沒有別的碼
+    assert selfcheck.EXIT_CODE == supervise.SELFCHECK_EXIT == 3
+    assert "return 3" in open(cli.__file__, encoding="utf-8").read()             # 套件壞了（BROKEN_PACKAGE）也是 3：重開一樣沒用
+    # 只動安裝那一步的設定；repair 照舊不動服務設定（已經裝好的服務要重裝才拿到這一條）
+    repair = text[text.index("function Repair-SynoxService"):text.index("function Uninstall-SynoxService")]
+    assert "AppExit" not in repair
 
 
 def test_ps_args_for_install_and_uninstall(tmp_path):

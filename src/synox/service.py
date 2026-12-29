@@ -568,7 +568,8 @@ def check_can_install(root: str, data_dir: str, *, ident=None, acl_api=None, int
                       control: Optional[ServiceControl] = None, nssm: str = "") -> tuple:
     """裝之前的全部檢查；不行就丟 Refused。回 (nssm 路徑, nssm SHA-256, Python home)。
     順序：Windows → .venv 有 python → 身分（照 autostart 的規則：不是系統管理員權杖、不是系統帳號、不在 session 0）→
-    人在電腦前 → 資料夾權限（別的帳號寫得進去＝拒絕）→ 還沒裝 → NSSM 驗過雜湊 → 找得到 Python。"""
+    人在電腦前 → 資料夾權限（別的帳號寫得進去＝拒絕）→ 程式檔自檢不是紅燈（ADR 0080；在下面會寫檔的 NSSM 準備之前）→
+    還沒裝 → NSSM 驗過雜湊 → 找得到 Python。"""
     from synox import osident
     if not _is_windows() and ident is None:
         raise Refused(TEXT["not_windows"])

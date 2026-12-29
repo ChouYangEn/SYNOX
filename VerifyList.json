@@ -488,6 +488,7 @@
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 6054 過、24 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
     },
-    {"id": "startup-selfcheck", "what": "啟動時自檢（ADR 0080）：簽好的檔案清單、改過／少了／多出程式檔／unchecked .pyc／清單被動過或不見了＝紅燈、黃燈與開發版、紅燈時 synox run 不開、監工不重開、常駐與服務拒絕、doctor 一行、release.py sign 把清單放進 ZIP 且解開是綠燈、data/selfcheck.json 的版本", "run": ["python", "-m", "pytest", "-q", "tests/test_selfcheck.py", "tests/test_update.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6085 過、24 跳過；只剩本來就壞的 test_this_repo）"}
+    {"id": "startup-selfcheck", "what": "啟動時自檢（ADR 0080）：簽好的檔案清單、改過／少了／多出程式檔／unchecked .pyc／清單被動過或不見了＝紅燈、黃燈與開發版、紅燈時 synox run 不開、監工不重開、常駐與服務拒絕、doctor 一行、release.py sign 把清單放進 ZIP 且解開是綠燈、data/selfcheck.json 的版本", "run": ["python", "-m", "pytest", "-q", "tests/test_selfcheck.py", "tests/test_update.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6085 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "service-exit-3-not-restarted", "what": "開機服務遇到結束碼 3（程式檔自檢紅燈、套件壞了）不重開：service.ps1 安裝時設 AppExit Default Restart 再設 AppExit 3 Exit，碼跟 selfcheck.EXIT_CODE、supervise.SELFCHECK_EXIT 一致，repair 不動服務設定（ADR 0080、0073）", "run": ["python", "-m", "pytest", "-q", "tests/test_service.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pending", "last_run": null, "last_result": null}
   ]
 }

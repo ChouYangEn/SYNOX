@@ -71,7 +71,8 @@ Windows 會再問一次「是否允許」。設定、資料都不會動。之後
 
 **服務開不起來？** 看 `data\logs\service-install.log` 與 Windows「事件檢視器」裡 nssm 的紀錄。常見原因：更新換了檔或換了
 Python、資料夾權限被改過——執行 `.venv\Scripts\python.exe -m synox service repair`（按一次「是否允許」）重新給服務帳號權限；
-SYNOX 資料夾被搬走了就移除再裝一次。
+SYNOX 資料夾被搬走了就移除再裝一次。服務自己停在「已停止」、不再重開，多半是程式檔自檢紅燈（檔案跟發佈時不一樣）：
+跑 `.venv\Scripts\python.exe -m synox selfcheck` 看是哪些檔，照 [selfcheck.md](selfcheck.md) 修好再啟動。
 
 **這台還有別份 SYNOX 的服務？** `synox service status` 與 Setup.bat 會提醒（一台只該有一份）：到那一份的資料夾 `service uninstall`。
 

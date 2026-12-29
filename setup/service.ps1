@@ -6,7 +6,7 @@ SYNOX 開機服務（NSSM）的「要系統管理員的那一步」（docs/adr/0
 
     install    1. 把 -Nssm 指的 nssm.exe 複製到 %ProgramFiles%\SYNOX Service\nssm-2.24-101\（只有系統管理員改得到），
                   **複製之後**再比對釘死的 SHA-256，對不上就刪掉、什麼都不裝（不在使用者寫得到的位置執行提權的程式）
-               2. nssm install／set：python -m synox run、工作資料夾＝SYNOX 資料夾、開機延遲自動啟動、結束就重開（節流）、
+               2. nssm install／set：python -m synox run、工作資料夾＝SYNOX 資料夾、開機延遲自動啟動、結束就重開（節流；結束碼 3＝自檢紅燈或套件壞了，不重開）、
                   身分＝虛擬帳號 NT SERVICE\<名稱>（沒有密碼、不在 Administrators）
                3. sc sidtype unrestricted；給虛擬帳號：SYNOX 資料夾「修改」、Python 資料夾「讀取＋執行」
                4. sc sdset：給本人（-OwnerSid）這個服務的「查詢／啟動／停止」權（之後不用每次跳 UAC）
@@ -135,6 +135,7 @@ function Install-SynoxService {
         @('Start', 'SERVICE_DELAYED_AUTO_START'),
         @('ObjectName', "NT SERVICE\$Name"),
         @('AppExit', 'Default', 'Restart'),
+        @('AppExit', '3', 'Exit'),                 # 結束碼 3：程式檔自檢紅燈（ADR 0080）或套件壞了，重開也一樣，停在這裡
         @('AppRestartDelay', '5000'),
         @('AppThrottle', '30000'),
         @('AppStopMethodConsole', '20000'),
