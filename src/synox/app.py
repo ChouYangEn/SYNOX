@@ -76,6 +76,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     basics.install(app, welcome=greet)
     help_pack.install(app)
     helpui.install(app)                        # 新的 /help：工具按鈕 → 工具卡 → 指令卡（白話＋範例）；/help all 照舊（synox/helpui）
+    from synox import cards as _cards
+    _cards.install(app, config)                # 摘要卡（ADR 0077）：一事一卡、原地改；按鈕＝自己下宣告過的指令（synox/cards.py）
     tour.install(app, config, vault)           # 新手教學（核心，出廠就有、不是工具）：/tutorial、/help 那一行（docs/tutorials-engine.md）
     library.install(app)                       # /help 在還沒裝工具時多一則「去哪裡裝」
     if server:

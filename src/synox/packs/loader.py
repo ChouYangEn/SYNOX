@@ -64,6 +64,7 @@ from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
 from synox.packs import envs, kit, link_jobs, packwarn, quiet_jobs, render
+from synox.packs import cards as pack_cards
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -928,13 +929,22 @@ def _install_cli(app, pack: Pack) -> None:
                     if tool_confirm.is_needs_confirm(reply.data):
                         ask_confirm(api, chat_id, user, raw_values, values, reply.data, again=confirmed is not None)
                         return
+                    # 摘要卡（commands[].card: true；ADR 0077、synox/cards.py）：信封的 "card" 拿出來（不進給人看的字、不給 AI）；
+                    # 沒宣告的指令照舊（不動工具的輸出）
+                    card_spec = pack_cards.pop(reply.data) if pack_cards.wants_card(by_name.get(cmd.name)) else None
                     try:
                         # SYNOX 自己攤平 JSON（SDK 的只會印「N 筆」）；信封的 "ai" 只給 AI，不進給人看的字
                         text = render.render(ai_result.for_people(reply.data))
                     except Exception as e:
                         text = f"⚠️ 服務回了結果，但顯示的時候出錯：{e}"
+                    if card_spec is not None and not any(k in reply.data for k in ("message", "data")):
+                        text = ""                            # 只回一張卡：不另外說「（沒有內容）」
                     if text:
                         say(api, chat_id, text)
+                    if card_spec is not None:
+                        from synox import cards as cards_desk
+                        for line in cards_desk.show(app, api, chat_id, user, pack, card_spec):
+                            say(api, chat_id, line)
                     has, payload = ai_result.payload_of(reply.data)
                     note = getattr(type(api), "note_structured", None)
                     if has and callable(note):               # 經 AI（或核准卡之後）：AI 拿 message＋精簡 JSON（規劃 11.6）
