@@ -216,7 +216,8 @@ class PackCheck:
         text = self.report.format(self.manifest)
         extra = [p for p in self.problems if p.startswith("integrity")]
         return text + ("".join(f"\n❌ {p}" for p in extra)) + "\n".join([""] + self.trust_lines()
-                                                                         + glance_check_lines(self.manifest))
+                                                                         + glance_check_lines(self.manifest)
+                                                                         + cards_check_lines(self.manifest))
 
 
 class Pack:
@@ -865,12 +866,59 @@ def run_command(folder: str, command: str, args: List[str], *, data_dir: Optiona
     glance_route = (m.web or {}).get("glance") or ""
     if (glance_route and (m.web.get("routes") or {}).get(glance_route) == command) or pack_glance.unwrap(reply):
         return glance_report(m, reply, say)          # 摘要卡（ADR 0060）：照 glance: 1 檢查，印分頁與卡片長怎樣
+    bad_card = 0
+    if isinstance(reply, dict) and "card" in reply:  # 聊天裡的摘要卡（ADR 0077）：照 card: 1 檢查，印卡長怎樣
+        bad_card = card_report(m, command, reply, say)
     from synox.agent import structured
     say("SYNOX 會回：" + (render.render(structured.for_people(reply)) or "（沒有輸出）"))
     has, payload = structured.payload_of(reply)
     if has:                                         # 經 AI 呼叫時 AI 拿到的那一份（規劃 11.6；上限用預設值）
         say("AI 會拿到：" + structured.compose(structured.message_of(reply), payload, structured.DEFAULT_CHARS))
-    return 0
+    return bad_card
+
+
+def card_report(m, command: str, reply: dict, say) -> int:
+    """結果帶 "card"（ADR 0077）：拿出來（跟 SYNOX 一樣不進給人看的字、不給 AI），列問題、印卡的文字預覽。
+    回 0＝SYNOX 畫得出來、1＝畫不出來或指令沒宣告 card。"""
+    from synox.packs import cards as pack_cards
+    raw = pack_cards.pop(reply)
+    spec = next((c for c in m.commands if c.get("name") == command), None) if m.kind == "cli" else None
+    declared = (getattr(m, "cards", None) or {}).get("actions") or []
+    bad = 0
+    if not pack_cards.wants_card(spec):
+        say(f"⚠️ 摘要卡：pack.json 的 {command} 沒寫 \"card\": true，SYNOX 不會畫這張卡（card 會當成一般的資料）")
+        bad = 1
+    found = pack_cards.problems(raw, declared, [c["name"] for c in m.commands] if m.kind == "cli" else None)
+    for line in found:
+        say(f"⚠️ 摘要卡：{line}")
+    card = pack_cards.normalize(raw)
+    if card["state"] != pack_cards.OK:
+        return 1
+    if not found and not bad:
+        say("✅ 摘要卡的格式沒問題（card: 1）")
+    card["buttons"] = [b for b in card["buttons"] if b["command"] in declared]
+    say("SYNOX 會畫成（同一個 key 之後再回＝改這一張；按鈕還要過權限與欄位的檢查才會出現）：")
+    for line in pack_cards.preview_lines(card, m.title or m.name):
+        say("  " + line)
+    return bad
+
+
+def cards_check_lines(m) -> List[str]:
+    """synox-sdk check 的聊天摘要卡那幾行（只看宣告；不執行工具）。"""
+    if m.kind != "cli":
+        return []
+    from synox.packs import cards as pack_cards
+    with_card = [c["name"] for c in m.commands if pack_cards.wants_card(c)]
+    actions = (getattr(m, "cards", None) or {}).get("actions") or []
+    if not with_card and not actions:
+        return []
+    lines = ["🗂 摘要卡（聊天）：" + (f"結果可以帶卡的指令：{'、'.join(with_card)}" if with_card
+                                    else "沒有指令寫 \"card\": true（cards.actions 用不到）")]
+    lines.append(f"   卡上可以按的指令：{'、'.join(actions)}" if actions else
+                 "   卡上沒有按鈕（要按鈕：pack.json 寫 \"cards\": {\"actions\": [\"指令名\"]}）")
+    if with_card:
+        lines.append(f"   看卡的格式與長相：synox-sdk run {with_card[0]} --pack <資料夾>")
+    return lines
 
 
 def glance_report(m, reply, say) -> int:

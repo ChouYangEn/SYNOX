@@ -47,6 +47,10 @@ synox_sdk：寫一個 Python 函式，就是一個 SYNOX 工具（也是一個 M
   `out_file("chart.png")` 回 SYNOX 這一次給的輸出資料夾裡可以寫的路徑；結果帶 `files=["chart.png"]`
   （`Ok(..., files=[...])`、`result(..., files=[...])`）。只收那個資料夾正下方、白名單類型（圖、PDF、文字、Office）的檔，
   SYNOX 檢查過才送給叫的人；檔案不交給 AI。
+- 聊天裡的摘要卡（ADR 0077；SDK 0.2.10 起）：pack.json 那個指令寫 `"card": true`（`@tool(..., card=True)`），結果帶
+  `card=card("lunch-2026-12-29", "午餐記了嗎？", lines=[...], buttons=[card_button("記 100", "lunch_log", amount=100)])`
+  （`Ok(..., card=…)`、`result(..., card=…)`）。同一件事用同一個 key，SYNOX 就改那一張卡、不另發；按鈕只能是 pack.json
+  `"cards": {"actions": [...]}` 列的你自己的指令；卡的內容不交給 AI。
 
 這個檔有兩份：`src/synox/sdk/author.py`（正本，`from synox.sdk import tool, serve`）與 `sdk/synox_sdk.py`
 （`scripts/build_synox_sdk.py` 從正本產生，可以直接複製進你的 repo）。
@@ -71,9 +75,10 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller", "caller", "require_human", "ToolError", "ToolFailure", "fail", "Confirm",
            "Ok", "SpecError", "tool_spec", "commands_for", "run_cli", "run_mcp", "registered", "report_status",
            "peer_status", "glance", "glance_item", "glance_action", "glance_input", "schedule", "on_event",
-           "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "inbox_root", "out_dir", "out_file"]
+           "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "inbox_root", "out_dir", "out_file", "card",
+           "card_button"]
 
-SDK_VERSION = "0.2.9"                  # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
+SDK_VERSION = "0.2.10"                 # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
 
 
@@ -223,16 +228,19 @@ class Ok:
     ai＝只給 AI 的那一份（SDK 0.2.4 起）：`Ok("共 3 筆", rows, ai={"count": 3, "ids": [...]})`。SYNOX 經 AI 呼叫時
     交回 AI 的是 message＋這份 JSON（沒給就用 data；太長 SYNOX 會結構化地截，結果仍是合法 JSON）；人看到的照舊。"""
 
-    def __init__(self, message: str = "", data: Any = None, ai: Any = None, files: Optional[Sequence[Any]] = None):
+    def __init__(self, message: str = "", data: Any = None, ai: Any = None, files: Optional[Sequence[Any]] = None,
+                 card: Optional[dict] = None):
         self.message, self.data, self.ai = str(message or ""), data, ai
         self.files = list(files) if files else None      # 要回傳的檔（out_file 寫的；SDK 0.2.9 起）
+        self.card = card                                 # 聊天裡的摘要卡（card()；SDK 0.2.10 起）
 
 
 class SpecError(ValueError):
     """@tool 的宣告不合（沒寫 effect、不支援的型別、名字不對…）。"""
 
 
-def ok_envelope(data: Any = None, message: str = "", ai: Any = None, files: Optional[Sequence[Any]] = None) -> dict:
+def ok_envelope(data: Any = None, message: str = "", ai: Any = None, files: Optional[Sequence[Any]] = None,
+                card: Optional[dict] = None) -> dict:
     out: Dict[str, Any] = {"ok": True}
     if message:
         out["message"] = str(message)
@@ -242,6 +250,8 @@ def ok_envelope(data: Any = None, message: str = "", ai: Any = None, files: Opti
         out["ai"] = ai                                  # 只給 AI 的結構化結果（舊版 SYNOX 不認得，直接忽略）
     if files:
         out["files"] = [_file_entry(f) for f in files]  # 要回傳的檔（ADR 0074；舊版 SYNOX 不認得，直接忽略）
+    if card is not None:
+        out["card"] = card                              # 聊天裡的摘要卡（ADR 0077；舊版 SYNOX 不認得，直接忽略）
     return out
 
 
@@ -394,7 +404,7 @@ def glance(items: Sequence[dict] = (), *, title: str = "", badge: str = "", acti
 # ── @tool ──────────────────────────────────────────────────────────────
 
 def tool(effect: Any = None, summary: str = "", *, default: bool = False, ai: bool = True, confirm: bool = False,
-         name: str = "", scenario: str = "", files: bool = False):
+         name: str = "", scenario: str = "", files: bool = False, card: bool = False):
     """把函式登記成工具。`@tool("READ")`、`@tool("WRITE", "記一筆")`；也可以 `@tool`（但 init 會因為沒寫 effect 拒絕）。
     default＝打 /<群組> 就是它；ai=False＝不給 AI（也不在 MCP 列出）；confirm=True＝AI 要呼叫時先送確認卡給人按。
     scenario＝給 AI 看的使用情境（一句話，例如「使用者說『記一下…』時」）：寫進 pack.json 的 commands[].ai.scenario，
@@ -406,7 +416,7 @@ def tool(effect: Any = None, summary: str = "", *, default: bool = False, ai: bo
 
     def wrap(fn: Callable) -> Callable:
         spec = {"name": name or fn.__name__, "effect": effect, "summary": summary, "default": bool(default),
-                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario, "files": bool(files)}
+                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario, "files": bool(files), "card": bool(card)}
         fn.synox_tool_spec = spec
         if fn not in _REGISTRY:
             _REGISTRY.append(fn)
@@ -610,6 +620,7 @@ def tool_spec(fn: Callable) -> dict:
         fields.append(field)
     return {"name": name, "effect": effect, "summary": summary, "default": raw["default"], "ai": raw["ai"],
             "confirm": raw["confirm"], "scenario": _scenario_of(raw, name), "files": bool(raw.get("files")),
+            "card": bool(raw.get("card")),
             "fields": fields, "fn": fn}
 
 
@@ -686,6 +697,8 @@ def commands_for(tools: Optional[Sequence[Callable]] = None) -> List[dict]:
             cmd["confirm"] = True
         if spec.get("files"):
             cmd["files"] = True
+        if spec.get("card"):
+            cmd["card"] = True
         if fields:
             cmd["fields"] = fields
         out.append(cmd)
@@ -777,7 +790,8 @@ def _call_inner(spec: dict, values: Dict[str, Any]):
     if isinstance(result, Confirm):
         return confirm_envelope(result.summary, result.token), EXIT_OK
     if isinstance(result, Ok):
-        return ok_envelope(result.data, result.message, result.ai, getattr(result, "files", None)), EXIT_OK
+        return ok_envelope(result.data, result.message, result.ai, getattr(result, "files", None),
+                           getattr(result, "card", None)), EXIT_OK
     if isinstance(result, str):
         return ok_envelope(None, result), EXIT_OK
     return ok_envelope(result), EXIT_OK
@@ -1264,11 +1278,11 @@ def heartbeat(*, out=None) -> None:
 
 
 def result(data: Any = None, message: str = "", *, ai: Any = None, files: Optional[Sequence[Any]] = None,
-           out=None) -> int:
+           card: Optional[dict] = None, out=None) -> int:
     """印最後一行成功的結果信封、回結束碼 0：`sys.exit(result({"n": 3}, "做好了"))`。不用 @tool 的腳本用這個。
-    files＝要回傳的檔（out_file 寫好的檔名或路徑；SDK 0.2.9 起）。"""
+    files＝要回傳的檔（out_file 寫好的檔名或路徑；SDK 0.2.9 起）；card＝聊天裡的摘要卡（card()；SDK 0.2.10 起）。"""
     out = out or sys.stdout
-    out.write(_dumps(ok_envelope(data, message, ai, files)) + "\n")
+    out.write(_dumps(ok_envelope(data, message, ai, files, card)) + "\n")
     out.flush()
     return EXIT_OK
 
@@ -1351,3 +1365,66 @@ def _file_entry(item: Any) -> Any:
     if isinstance(item, PurePath):
         item = str(item)
     return os.path.basename(item) if isinstance(item, str) else item
+
+
+# ── 聊天裡的摘要卡（ADR 0077；SYNOX 的 docs/sdk.md「摘要卡（聊天）」；SDK 0.2.10 起）────────────────────────
+# 一事一卡：同一件事（你取的 key）SYNOX 只留一張卡，之後回同一個 key 就改那一張。按鈕＝使用者自己下你這個工具的指令
+# （要列在 pack.json 的 "cards": {"actions": [...]}；那個指令的必填欄位都要在 args 裡）。上限跟 SYNOX 的 packs/cards.py 一樣。
+
+CARD_V = 1
+CARD_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+CARD_LIMITS = {"title": 40, "line": 80, "label": 16}
+CARD_MAX_LINES = 6
+CARD_MAX_BUTTONS = 4
+CARD_MAX_ARGS = 4
+
+
+def _card_text(value: Any, key: str) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= CARD_LIMITS[key] else text[:CARD_LIMITS[key] - 1].rstrip() + "…"
+
+
+def card_button(label: str, command: str, **args: Any) -> dict:
+    """卡上的一顆按鈕：按了＝使用者自己下你這個工具的 command（列在 pack.json cards.actions 的）；args 是固定的欄位值。"""
+    if not isinstance(command, str) or not re.match(r"^[a-z][a-z0-9_]{0,31}$", command):
+        raise ValueError(f"card_button: command 要是你這個工具自己的指令名（小寫英數字、_），不是 {command!r}")
+    if len(args) > CARD_MAX_ARGS:
+        raise ValueError(f"card_button: args 最多 {CARD_MAX_ARGS} 個")
+    fixed: Dict[str, str] = {}
+    for k, v in args.items():
+        v = ("true" if v else "false") if isinstance(v, bool) else str(v)
+        if not v or len(v) > 100 or v != v.strip() or "\n" in v or v.startswith(("/", "-")):
+            raise ValueError(f"card_button: {k} 的值要 1–100 字、沒有換行、不能以 / 或 - 開頭")
+        fixed[k] = v
+    shown = _card_text(label, "label")
+    if not shown:
+        raise ValueError("card_button: label 不能是空的")
+    out: Dict[str, Any] = {"label": shown, "command": command}
+    if fixed:
+        out["args"] = fixed
+    return out
+
+
+def card(key: str, title: str = "", *, lines: Sequence[str] = (), buttons: Sequence[dict] = (), done: bool = False) -> dict:
+    """一張摘要卡（格式 card: 1），放進 Ok(..., card=…) 或 result(..., card=…)。key＝這是哪一件事（同一件事同一個 key）；
+    done=True＝這件事結束了（SYNOX 把卡上的按鈕拿掉）。"""
+    if not isinstance(key, str) or not CARD_KEY_RE.match(key):
+        raise ValueError("card: key 要是 1–64 字的英數字、. _ : -（例如 lunch-2026-12-29）")
+    shown = [t for t in (_card_text(x, "line") for x in lines) if t]
+    if len(shown) > CARD_MAX_LINES:
+        raise ValueError(f"card: lines 最多 {CARD_MAX_LINES} 行")
+    if len(buttons) > CARD_MAX_BUTTONS:
+        raise ValueError(f"card: buttons 最多 {CARD_MAX_BUTTONS} 顆")
+    head = _card_text(title, "title")
+    if not head and not shown:
+        raise ValueError("card: title 與 lines 至少要有一個")
+    out: Dict[str, Any] = {"card": CARD_V, "key": key}
+    if head:
+        out["title"] = head
+    if shown:
+        out["lines"] = shown
+    if buttons and not done:
+        out["buttons"] = [dict(b) for b in buttons]
+    if done:
+        out["done"] = True
+    return out

@@ -430,6 +430,14 @@
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5857 過、24 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "summary-cards",
+      "what": "聊天裡的摘要卡（ADR 0077）：合約與截斷、宣告、一事一卡原地改、改不動的退路、只在私訊、按鈕白名單與重驗、DANGER 先確認、別人的按鈕、不給 AI、cards.json 沒有內容與遷移、網頁、SDK 的 card()／check（假的通道、本機 Python 子程序）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_summary_cards.py", "tests/test_glance.py", "tests/test_sdk_app.py", "tests/test_tool_protocol.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5853 過、23 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
     }
   ]
 }

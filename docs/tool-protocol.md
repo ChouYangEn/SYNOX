@@ -30,6 +30,7 @@
 
 - `ok` 與結束碼要一致：成功 0、失敗非 0（通常 1）。沒寫 `ok` 也行，SYNOX 看結束碼。
 - `message` 原樣給人看；`data` 由 SYNOX 攤平；`ai` 是只給 AI 的精簡結果。
+- `card`（選填，指令要宣告 `"card": true`）：聊天裡的一張摘要卡，同一個 `key` 之後再回就改那一張（[sdk.md「摘要卡（聊天）」](sdk.md)、[ADR 0077](adr/0077-summary-cards.md)）。
 - 失敗信封 v1 的 `code` 用固定的類別碼（[tool-health.md](tool-health.md)），SYNOX 才分得出能不能重試。
 - **結果不要有 `"synox"` 鍵**（那是事件的鍵）。
 - `files`（選填，[ADR 0074](adr/0074-tool-return-files.md)）：要回傳的檔，`["chart.png", {"name": "r.pdf", "caption": "…"}]`；檔要寫在 SYNOX 給的 `SYNOX_OUT_DIR` 正下方，指令要宣告 `"files": true`。規則見 [sdk.md](sdk.md)「回傳檔案與圖片」。
