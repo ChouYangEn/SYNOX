@@ -2,6 +2,13 @@
 
 ## 未發佈
 
+- **（提案 [ADR 0073](docs/adr/0073-boot-service-low-privilege.md)）可以裝成 Windows 開機服務：開機就跑、不用登入**：
+  `python -m synox service install`（本人在電腦前打 yes，Windows 問一次「是否允許」）。服務用 Windows 自己管的**專用低權限帳號**
+  （`NT SERVICE\SYNOX-…`：不是系統管理員、沒有密碼），不用你自己的帳號、不用系統帳號。要先自己把官方 NSSM 2.24-101 的 zip 放到
+  `tools\nssm\`（SYNOX 不會自己下載，會比對官方的 SHA-256）。跟「登入時常駐」二選一；安裝精靈最後一頁也能勾。
+  `service status|start|stop|uninstall`；托盤、`Stop.bat`、一鍵更新、網頁設定頁都認得它。限制：服務沒有桌面（提醒視窗做不到）、
+  AI 的 Claude 訂閱登入讀不到（請用 API 金鑰）。說明在 [docs/service.md](docs/service.md)。
+- 資料格式：新增 `data/service.json`（第 1 版）；開機服務自己的保管箱金鑰 `data/.synox.key.svc`（同一把金鑰，服務帳號包的；不進備份）。
 - **（開發中，提案 [ADR 0067](docs/adr/0067-local-service-bridge.md)）把這台電腦上已經有的命令列程式原地接進 SYNOX**：
   `python -m synox link <資料夾>`，不打包、不複製，只鎖它的宣告資料夾（pack.json＋SKILL.md）。連接之後**只能讀**，
   要寫得在這台電腦上 `python -m synox links writer <名字> on`；宣告或要跑的程式一變就先停用、通知你、要重新核准；

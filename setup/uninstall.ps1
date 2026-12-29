@@ -172,6 +172,8 @@ function Stop-Synox {
     if (Test-Path -LiteralPath $VenvPy) {
         # 登入時自動啟動（docs/adr/0070）：刪掉這一份的排程工作；監工與托盤也停掉（--for-update＝等到真的結束，.venv 才刪得掉）
         $env:PYTHONIOENCODING = 'utf-8'
+        # 開機服務（docs/adr/0073）：裝了才會跳一次 UAC 移除；沒裝什麼都不做（不然服務會一直指著刪掉的資料夾）
+        try { & $VenvPy -m synox -q service uninstall --yes | Out-Host } catch { }
         try { & $VenvPy -m synox -q autostart off | Out-Null } catch { }
         try { & $VenvPy -m synox -q stop --for-update | Out-Null } catch { }
     }

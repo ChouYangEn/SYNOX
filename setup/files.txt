@@ -101,6 +101,7 @@ docs/adr/0069-named-workers.md
 docs/adr/0070-autostart-supervisor-tray.md
 docs/adr/0071-cli-hub-external-callers.md
 docs/adr/0072-mcp-client-dual-era.md
+docs/adr/0073-boot-service-low-privilege.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -178,6 +179,7 @@ docs/sdk-quickstart.md
 docs/sdk.md
 docs/security.md
 docs/security/web-threats.md
+docs/service.md
 docs/signing.md
 docs/testing/pack-warnings-checklist.md
 docs/testing/sandbox-real-machine-checklist.md
@@ -278,6 +280,7 @@ setup/lang/pt-BR.psd1
 setup/lang/ru.psd1
 setup/lang/zh-CN.psd1
 setup/lang/zh-TW.psd1
+setup/service.ps1
 setup/uninstall.ps1
 setup/update.ps1
 src/synox/__init__.py
@@ -504,6 +507,7 @@ src/synox/sdk/__main__.py
 src/synox/sdk/author.py
 src/synox/sdk/notes.py
 src/synox/sdk/protocol.py
+src/synox/service.py
 src/synox/supervise.py
 src/synox/telegram_link.py
 src/synox/telegram_token.py
