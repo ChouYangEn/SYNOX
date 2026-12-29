@@ -764,6 +764,9 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
         # log: false＝輸出不留在工作紀錄（只對連接的本機服務生效；packs/quiet_jobs.py、ADR 0067「不留紀錄的指令」）
         from synox.packs import quiet_jobs
         problems += quiet_jobs.field_problems(c, where)
+        # files: true＝這個指令可以把檔案與圖片回傳到對話（packs/outfiles.py、ADR 0074）
+        from synox.packs import outfiles
+        problems += outfiles.field_problems(c, where)
         if install and "summary" in c:
             problem = one_line_problem(c["summary"], f"{where} 的 summary")
             if problem:

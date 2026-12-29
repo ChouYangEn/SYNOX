@@ -63,7 +63,7 @@ from isdtelekit.core.registry import DANGER, READ, WRITE, Field
 from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
-from synox.packs import envs, kit, link_jobs, packwarn, quiet_jobs, render
+from synox.packs import envs, kit, link_jobs, outfiles, packwarn, quiet_jobs, render
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -758,6 +758,8 @@ def _install_cli(app, pack: Pack) -> None:
         env.update(runtime.peer_env(app))                # SYNOX_PEER_STATUS：別人的狀態（只有 state 與時間）
         if view.get("cancel_file"):                      # 長工作：程式看這個檔出現就該收尾（link_jobs.CANCEL_ENV）
             env[link_jobs.CANCEL_ENV] = view["cancel_file"]
+        # 回檔（commands[].files: true；ADR 0074、packs/outfiles.py）：這一次的輸出資料夾；沒宣告的一律明寫空（蓋過 cli.env）
+        env[outfiles.OUT_ENV] = view.get("out_dir") or ""
         if pack.secret_fields and pack.secrets is not None:
             # auth.fields 有寫 env 的 secret：只走子程序環境（keep_env 放行這個名字），永遠不進 argv
             env.update(pack.secrets.env_for(m.name, pack.secret_fields, user))
@@ -783,6 +785,8 @@ def _install_cli(app, pack: Pack) -> None:
 
     if pack.link is not None and any(quiet_jobs.is_quiet(c) for c in m.commands):
         quiet_jobs.purge(config.data_dir)          # 上次當掉或刪不掉留下來的輸出（正在跑的不碰）
+    if any(outfiles.wants_files(c) for c in m.commands):
+        outfiles.purge(config.data_dir)            # 回檔的輸出資料夾：上次當掉或刪不掉留下來的（正在用的不碰）
 
     def not_connected(user) -> str:
         """必填的 secret 還沒填：回一句話（空字串＝可以跑）。"""
@@ -890,6 +894,20 @@ def _install_cli(app, pack: Pack) -> None:
                 if uses_prefs else ""
             if prefs_path:
                 ph = dict(ph, prefs_file=prefs_path)
+            # 回檔（commands[].files: true；ADR 0074）：這一次專用的輸出資料夾；容器裡跑的這一版不給（路徑對不上）
+            out_dir = ""
+            if outfiles.wants_files(by_name.get(cmd.name)) and sandbox.box_for(config, m).name != "container":
+                try:
+                    out_dir = outfiles.new_dir(config.data_dir)
+                except Exception:
+                    habits.remove_prefs_file(prefs_path)
+                    raise
+                ph = dict(ph, out_dir=out_dir)
+
+            def release():
+                """這一次的暫存（{prefs_file}、輸出資料夾）收掉；叫幾次都沒事。"""
+                habits.remove_prefs_file(prefs_path)
+                outfiles.remove(out_dir)
             # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
             # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
             long_spec = (by_name.get(cmd.name) or {}) if pack.link is not None else {}
@@ -909,7 +927,7 @@ def _install_cli(app, pack: Pack) -> None:
                 if stdin_template:
                     timeout["stdin"] = substitute(stdin_template, {**values, **view})
             except Exception:
-                habits.remove_prefs_file(prefs_path)
+                release()
                 link_jobs.drop_cancel_file(cancel_file)
                 raise
             done = bridge._started()
@@ -928,19 +946,29 @@ def _install_cli(app, pack: Pack) -> None:
                     if tool_confirm.is_needs_confirm(reply.data):
                         ask_confirm(api, chat_id, user, raw_values, values, reply.data, again=confirmed is not None)
                         return
+                    # 信封的 "files"（ADR 0074）：不進給人看的字、不進給 AI 的結果；沒宣告 files 的指令一律不理
+                    shown, file_spec = outfiles.split(reply.data)
                     try:
                         # SYNOX 自己攤平 JSON（SDK 的只會印「N 筆」）；信封的 "ai" 只給 AI，不進給人看的字
-                        text = render.render(ai_result.for_people(reply.data))
+                        text = render.render(ai_result.for_people(shown))
                     except Exception as e:
                         text = f"⚠️ 服務回了結果，但顯示的時候出錯：{e}"
                     if text:
                         say(api, chat_id, text)
+                    if file_spec is not None:
+                        if out_dir:
+                            for line in outfiles.handle(api, chat_id, user, out_dir, file_spec, tool=tool_path):
+                                say(api, chat_id, line)
+                        else:
+                            logging.info("[OUTFILES] %s returned files without a usable output folder", tool_path)
+                            say(api, chat_id, "📎 這個工具回了檔案，但這個指令沒有宣告 \"files\": true"
+                                              "（或在容器裡跑），檔案沒有送出。")
                     has, payload = ai_result.payload_of(reply.data)
                     note = getattr(type(api), "note_structured", None)
                     if has and callable(note):               # 經 AI（或核准卡之後）：AI 拿 message＋精簡 JSON（規劃 11.6）
                         note(api, text or "", ai_result.message_of(reply.data), payload)
                 finally:
-                    habits.remove_prefs_file(prefs_path)
+                    release()
                     done.set()
 
             # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
@@ -952,7 +980,7 @@ def _install_cli(app, pack: Pack) -> None:
                         from synox.packs import link as pack_link
                         busy = link_jobs.manager(app).busy_text(m.name, m.group)
                         if busy:                         # 長工作占著寫入：直接說，不排隊等好幾個小時
-                            habits.remove_prefs_file(prefs_path)
+                            release()
                             say(api, chat_id, busy)
                             done.set()
                             return
@@ -961,7 +989,7 @@ def _install_cli(app, pack: Pack) -> None:
                     else:
                         reply = cli.call(*argv, **timeout)
                 except Exception:
-                    habits.remove_prefs_file(prefs_path)
+                    release()
                     raise
                 finish(reply)
 
@@ -970,7 +998,7 @@ def _install_cli(app, pack: Pack) -> None:
                     from synox.packs import link as pack_link
 
                     def cleanup():
-                        habits.remove_prefs_file(prefs_path)
+                        release()
                         done.set()
                     _job, text = link_jobs.manager(app).start(
                         pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
@@ -997,7 +1025,7 @@ def _install_cli(app, pack: Pack) -> None:
                     typing(chat_id)
                 app.tasks.run(call_and_finish, name=f"pack-{m.name}-{cmd.name}")
             except Exception:
-                habits.remove_prefs_file(prefs_path)     # 沒跑起來（finish 不會被叫）：暫存檔照樣收掉
+                release()     # 沒跑起來（finish 不會被叫）：暫存檔照樣收掉
                 raise
         return submit
 
