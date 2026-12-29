@@ -96,6 +96,8 @@ STRINGS = {
     "finish_save_failed": "❌ 保存设置失败：{e}",
     "note_desktop": "桌面快捷方式",
     "note_autostart": "登录时自动启动",
+    "note_service": "开机服务",
+    "finish_service": "改装成开机服务（NSSM，进阶）：开机就运行、不用登录；需要先准备官方 NSSM，点完成时 Windows 会询问一次“是否允许”",
     "note_packs": ".synoxpack 双击安装",
     "note_web_later": "几秒后会打开网页界面（之后在 Telegram 发送 /web 可再次获取登录链接）",
     "page_error": "这一页出错了：{error}\n\n多半是 SYNOX 的 Python 套件坏了（换套件换到一半）。请关掉这个窗口和所有 SYNOX 窗口，再双击 Setup.bat：它会先检查并修好套件。还是不行：双击 Uninstall.bat 选“2 移除环境”，再双击 Setup.bat（设置和数据都不会动）。",

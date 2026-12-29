@@ -691,3 +691,25 @@ def test_web_card_shows_service_and_refuses_stop_in_service_mode(make_bot, monke
     status, d = c.post("/api/settings/autostart", {"action": "stop", "confirm": True})
     assert status == 409 and "service stop" in d["error"]
     assert ctl.calls.count("query") >= 1 and not [x for x in ctl.calls if x.startswith(("start", "stop"))]
+
+
+# ── 安裝精靈完成頁的「改裝成開機服務」────────────────────────────────────────
+
+def test_wizard_apply_service_installs_with_the_same_checks(tmp_path, win, pinned):
+    from synox.wizard import pages
+    root, data = _tree(tmp_path)
+    ctl = FakeServiceControl()
+    elevate, seen = _installer(ctl, root)
+    out = pages.apply_service(root, data, {"vault": {"mode": "file"}}, control=ctl, elevate=elevate,
+                              ident=OK_IDENT, acl_api=FakeAcl())
+    assert "✅" in out[0] and len(seen) == 1 and ctl.services[service.service_name(root)] == "running"
+
+
+def test_wizard_apply_service_explains_a_refusal_and_does_not_fall_back(tmp_path, win, monkeypatch):
+    from synox.wizard import pages
+    root, data = _tree(tmp_path, nssm=False)
+    called = []
+    monkeypatch.setattr(autostart, "enable_from_setup", lambda *a, **k: called.append(1))
+    out = pages.apply_service(root, data, None, control=FakeServiceControl(), elevate=lambda a, c: 1 / 0,
+                              ident=OK_IDENT, acl_api=FakeAcl())
+    assert "❌" in out[0] and "NSSM" in out[0] and called == []

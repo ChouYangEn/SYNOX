@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ Could not save settings: {e}",
     "note_desktop": "Desktop shortcut",
     "note_autostart": "Start at sign-in",
+    "note_service": "Boot service",
+    "finish_service": "Install as a boot service instead (NSSM, advanced): runs at boot without sign-in; needs the official NSSM first, and Windows asks once for permission",
     "note_packs": ".synoxpack double-click install",
     "note_web_later": "The web interface opens in a few seconds (send /web in Telegram later for a new login link)",
     "page_error": "This page failed: {error}\n\nMost likely SYNOX's Python packages are damaged (a package was replaced halfway). Close this window and every SYNOX window, then double-click Setup.bat: it checks and repairs the packages first. Still broken: run Uninstall.bat, choose \"2\" (remove environment), then Setup.bat (settings and data are kept).",

@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ Impossible d'enregistrer les paramètres : {e}",
     "note_desktop": "Raccourci sur le bureau",
     "note_autostart": "Lancement à l'ouverture de session",
+    "note_service": "Service au démarrage",
+    "finish_service": "Installer plutôt comme service au démarrage (NSSM, avancé) : tourne dès le démarrage sans ouverture de session ; il faut d'abord le NSSM officiel, et Windows demande une fois l'autorisation",
     "note_packs": "Installation .synoxpack par double-clic",
     "note_web_later": "L'interface web s'ouvre dans quelques secondes (envoyez /web dans Telegram plus tard pour un nouveau lien de connexion)",
     "page_error": "Cette page a échoué : {error}\n\nLes paquets Python de SYNOX sont probablement abîmés (un paquet remplacé à moitié). Fermez cette fenêtre et toutes les fenêtres SYNOX, puis double-cliquez sur Setup.bat : il vérifie et répare d’abord les paquets. Toujours en panne : Uninstall.bat, choisissez « 2 » (supprimer l’environnement), puis Setup.bat (réglages et données conservés).",

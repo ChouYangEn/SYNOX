@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ 設定を保存できませんでした：{e}",
     "note_desktop": "デスクトップのショートカット",
     "note_autostart": "サインイン時に起動",
+    "note_service": "ブートサービス",
+    "finish_service": "代わりにブートサービスとして入れる（NSSM・上級者向け）：サインインしなくても起動時に動きます。公式の NSSM を先に用意し、完了時に Windows が一度だけ許可を求めます",
     "note_packs": ".synoxpack をダブルクリックでインストール",
     "note_web_later": "数秒後に Web 画面が開きます（あとで Telegram で /web を送ると新しいログインリンクを取得できます）",
     "page_error": "このページでエラーが起きました：{error}\n\nSYNOX の Python パッケージが壊れている可能性が高いです（入れ替えが途中で止まった）。このウィンドウとすべての SYNOX ウィンドウを閉じて、Setup.bat をダブルクリックしてください。最初にパッケージを確認・修復します。それでも直らない場合は Uninstall.bat で「2」（環境を削除）を選び、Setup.bat を実行してください（設定とデータは残ります）。",
