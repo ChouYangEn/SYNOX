@@ -462,6 +462,14 @@
       "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
       "needs": ["windows"], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5863 過、23 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "privacy-mode",
+      "what": "隱私瀏覽模式（ADR 0078）：誰能開（Telegram、代理、工具頁、AI、終端機）、開著時 data/ 解密後也找不到打的字與 AI 的回答、另一個登入看不到、結束清掉、晚到的回答丟掉、延後重跑與常駐助理跳過、log 遮罩、私人指令（隱私段以外不跑、裡面不留工作紀錄、AI 拿不到輸出）、第 1 關、SDK 0.2.11、網頁按鈕（node，沒有就跳過）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_privacy_mode.py", "tests/test_privacy_ui.py", "tests/test_sdk_app.py", "tests/test_tool_protocol.py", "tests/test_link_quiet.py"],
+      "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }

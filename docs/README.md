@@ -51,6 +51,7 @@
 | [waiting.md](waiting.md) | 使用者、維護者 | 「在等你的」總表（`/pending`、網頁一張卡，只看不做事）與 SYNOX 開的外部程式清單（停只在這台電腦、要確認）（[adr/0075](adr/0075-waiting-board-and-process-list.md)） |
 | [schedule.md](schedule.md) | 使用者、維護者 | 排程指令 `/schedule_*`：限定星期（`days=`）、連續失敗自動暫停與恢復、資料格式（[adr/0076](adr/0076-schedule-days-and-auto-pause.md)） |
 | [service.md](service.md) | 使用者 | 開機服務（NSSM）：開機就跑、不用登入，用 Windows 自己管的低權限專用帳號；怎麼準備 NSSM、怎麼裝、限制、怎麼移除（[adr/0073](adr/0073-boot-service-low-privilege.md)） |
+| [privacy-mode.md](privacy-mode.md) | 使用者、工具作者 | 隱私瀏覽模式（`/private on`）：這一段對話只放在記憶體、結束就清掉；哪些不存、哪些還會留、AI 仍然看得到你打的字；工具的「私人輸出」指令（`commands[].private`）（[adr/0078](adr/0078-private-browsing-mode.md)） |
 | [notifications.md](notifications.md) | 使用者、維護者 | 通知中心與提醒：通知送到哪些地方、鬧鐘、送達確認與重試、電腦提醒視窗與提醒哨兵、每一類通知的開關（[adr/0029](adr/0029-reminder-delivery-on-notify-hub.md)） |
 | [../packs/README.md](../packs/README.md) | 使用者 | SYNOX 出廠不帶工具：工具在 SYNOX 工具庫（SYNOX_Libs，另一個 repo），怎麼裝 |
 | [legacy/builtin-packs.md](legacy/builtin-packs.md) | 使用者、維護者 | 下架的內建工具（記帳、隨手記、提醒）：為什麼、舊資料怎麼接回、怎麼救回 |

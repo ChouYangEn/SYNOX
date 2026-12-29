@@ -715,6 +715,21 @@ SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**�
 工具自己的失敗信封（`reason`／`message`）照舊顯示，不要把私人內容寫進去；對話紀錄照舊有回覆的內容。
 **只有連接的本機服務有這個**；裝進來的工具寫了 `"log": false` 也照舊留紀錄。程式在 `packs/quiet_jobs.py`。
 
+**私人輸出**（[ADR 0078](adr/0078-private-browsing-mode.md)「隱私瀏覽模式」；任何命令列工具都可以寫，不限連接的服務）：
+指令寫 `"private": true`＝結果直接給本人、不交給 AI，**只在隱私瀏覽模式下才會被執行**（擁有者在這台電腦的網頁或終端機打 `/private on`）。
+
+```json
+{"name": "show", "argv": ["show", "--date={date}"], "effect": "READ", "private": true, "log": false, "summary": "看某天",
+ "fields": [{"name": "date", "ask": "哪一天", "required": true}]}
+```
+
+- 隱私瀏覽以外叫（人打、AI、排程、外部入口、手機入口）：SYNOX 回「先開隱私瀏覽」、不執行；AI 在隱私瀏覽以外看不到這個指令。
+- 隱私瀏覽裡：輸出不進 `data/job_logs`（同 `"log": false` 的做法，裝進來的工具也一樣）、給人看的字只放在記憶體、AI 只拿到一行「已經直接給使用者看了」
+  （信封的 `ai`／`data` 也不給）；失敗的原因只給人看、隔離清單只記類別碼；子程序拿到 `SYNOX_CALLER_PRIVATE=1`（`synox_sdk.caller().private`）。
+- 第 1 關只收得緊的組合：`effect` 只能 `READ`；不能跟 `confirm`、`background`、長工作（`events`…）、`card`、`files` 一起；
+  `callers` 只能 `human`、`ai`；不能被 `web.api`、`web.glance.actions`、`cards.actions`、`schedule`、`on`、`health.check` 指到。
+- 這一版只有 kind=cli。說明：[privacy-mode.md](privacy-mode.md)。程式在 `packs/private_out.py`。
+
 **是不是這台電腦送來的**：工具可以看 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`；python 工具 `kit.caller().local`）。
 終端機、這台電腦的瀏覽器＝`true`；經對外網址（`public_url`）、反向代理、中繼、手機入口的網頁，聊天、AI 代叫、排程＝`false`。
 想讓某個指令只收這台電腦的請求，就在程式裡檢查它（多一層，不是邊界；邊界仍是 `callers` 與寫入權）。見 [sdk.md](sdk.md)「caller()」。

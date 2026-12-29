@@ -2,6 +2,8 @@
 
 ## 未發佈
 
+- **（提案 [ADR 0078](docs/adr/0078-private-browsing-mode.md)）新：隱私瀏覽模式**（[說明](docs/privacy-mode.md)）：在這台電腦的網頁或終端機打 `/private on`（網頁對話上方也有 🕶 按鈕），之後這一段對話只放在記憶體——不存進對話紀錄、AI 記憶、追蹤、工作紀錄、延後重跑、備份；`/private off`、閒置 30 分鐘、關掉網頁、登出就清掉。上方那一條寫清楚：**AI 仍然看得到你在這段打的字**。Telegram、Discord、手機入口不能開（那些平台會留訊息）。只有開它的那個瀏覽器看得到那一段。圖片與檔案在隱私瀏覽裡不收。
+- **工具可以宣告「私人輸出」**：指令寫 `"private": true`（SDK 0.2.11 的 `@tool("READ", ..., private=True)`），結果直接給你看、不交給 AI、不留工作紀錄，而且只在隱私瀏覽裡才會執行（例如看某天的日記）。`synox-sdk check` 會列出來；子程序看得到 `SYNOX_CALLER_PRIVATE`（`caller().private`）。
 - **（提案 [ADR 0074](docs/adr/0074-tool-return-files.md)）接進來的本機服務與工具庫的工具可以把圖片和檔案傳回對話**（台股圖、截圖、報告、清單檔）：
   宣告檔在那個指令寫 `"files": true`，程式把檔寫在 SYNOX 給的輸出資料夾（`SYNOX_OUT_DIR`；SDK 0.2.9 的 `out_file("chart.png")`），
   結果帶 `"files": ["chart.png"]`。SYNOX 只收那個資料夾裡、白名單類型（圖、PDF、文字、Office）、內容對得上的檔，一次 10 個、每個 10 MB；
