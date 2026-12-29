@@ -502,7 +502,7 @@ def test_install_card_shows_official_trust_instead_of_a_choice():
 
 
 def test_not_official_says_you_are_responsible_and_external_sources_warn():
-    """擁有者 2026-12-29：使用者對自己裝的工具負責，所以要官方簽署、用外部來源時要警告。
+    """擁有者 2026-12-29 決定：裝不是官方的工具、用外部來源時都要明確警告。
     不是官方的（作者簽章、沒有簽章）報告上一定有「由你自己負責」；官方的沒有；連接的本機服務、遠端 MCP 也有警告。"""
     from synox.packs import link
     assert signing.OWN_RISK in signing.TEXTS[signing.NONE] and signing.OWN_RISK in signing.TEXTS[signing.AUTHOR]

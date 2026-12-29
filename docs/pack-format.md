@@ -76,7 +76,7 @@ Web UI 設定頁上傳、點兩下 `.synoxpack`（精靈裡勾過的話，`Insta
 簽章檔 `pack.sig.json` 在**所有種類**的 pack 都允許（包括檔案有白名單的外觀包）：只認 pack 根目錄、一字不差的這個檔名，它不算 pack 的內容。
 安裝報告第一列是 SYNOX 自己驗出來的標章：✅ 官方（擁有者的鑰匙）／✍️ 作者簽章（你的鑰匙；不是官方）／⚠️ 不是官方（沒簽）／⛔ 被改過（驗不過，拒裝）。
 不是官方的（✍️、⚠️）標章旁邊一定寫「裝了就由你自己負責」；遠端 MCP（連到別人的伺服器）的報告多一行「⚠️ 外部來源」；連接的本機服務的報告也寫「做什麼由你自己負責」
-（擁有者 2026-12-29：使用者對自己裝的工具負責，所以要官方簽署、用外部來源時要警告）。
+（擁有者 2026-12-29 決定：裝不是官方的工具、用外部來源時都要明確警告）。
 `name`、`title`、`summary`、`publisher`、SKILL.md 的 description 裡寫「官方」「official」「SYNOX」「✅」而不是官方鑰匙簽的 → 報告紅字（不拒裝）；
 安裝時 `title`／`summary`／`publisher` 不能有看不見的字元（雙向控制、零寬）或換行。細節：[adr/0028](adr/0028-pack-signatures-official-badge.md)、[sdk.md](sdk.md)「簽章」。
 官方工具的 `.synoxpack` 由 SYNOX 工具庫（SYNOX_Libs）的 `scripts/build.py` 產生，旁邊有一份目錄 `index.json`；

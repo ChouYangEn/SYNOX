@@ -49,7 +49,7 @@ RELEASE_KEY_PASSWORD_ENV = "SYNOX_RELEASE_KEY_PASSWORD"
 OFFICIAL, AUTHOR, NONE, INVALID = "official", "author", "none", "invalid"
 STATUSES = (OFFICIAL, AUTHOR, NONE, INVALID)
 LABELS = {OFFICIAL: "✅ 官方", AUTHOR: "✍️ 作者簽章", NONE: "⚠️ 不是官方", INVALID: "⛔ 被改過"}
-# 不是官方的（作者簽章、沒有簽章）多一句「由你自己負責」（擁有者 2026-12-29：使用者對自己裝的工具負責，所以要官方簽署、用外部來源時要警告）
+# 不是官方的（作者簽章、沒有簽章）多一句「由你自己負責」（擁有者 2026-12-29 決定：裝不是官方的工具、用外部來源時都要明確警告）
 OWN_RISK = "裝了就由你自己負責：SYNOX 只擋得住它宣告的、檢查得到的危險動作。"
 TEXTS = {
     OFFICIAL: "SYNOX 驗過擁有者的簽章：這個檔是官方發的，而且沒有被改過。",
