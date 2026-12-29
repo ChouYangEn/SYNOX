@@ -8,7 +8,7 @@ SYNOX 核心自己的持久化資料：登記了哪些檔、各自目前的版�
 已經接上的（其他還沒接上的見 docs/data-migrations.md 的盤點表與 ADR 0044 的採用計畫）：
 
     config.json            頂層 "schema_version"（新加；0→1 只補版本號）
-    data/packs.lock        頂層 "version"（早就有，沿用；0→1 補上 packs 物件）
+    data/packs.lock        頂層 "version"（早就有，沿用；0→1 補上 packs 物件；1→2 連接的本機服務的 link.writer，ADR 0067）
     data/pack_data.json    頂層 "schema_version"（新檔：工具資料的版本登記表，packdata.py）
 
 **改這些檔的格式＝在這裡加一個遷移步驟（current+1、@X.step(舊版)）＋測試**（AGENTS.md）。
@@ -24,7 +24,7 @@ from typing import List, Optional
 from synox.datastore.migrate import JSON, Chain, JsonCodec, Outcome, inspect_file, upgrade_file
 
 CONFIG = Chain("config.json", current=1, title="設定檔 config.json")
-LOCK = Chain("packs.lock", current=1, version_key="version", title="工具核准紀錄 packs.lock")
+LOCK = Chain("packs.lock", current=2, version_key="version", title="工具核准紀錄 packs.lock")
 PACK_DATA = Chain("pack_data.json", current=1, title="工具資料版本登記表 pack_data.json")
 
 
@@ -42,6 +42,23 @@ def _lock_0_to_1(data: dict) -> dict:
     return data
 
 
+@LOCK.step(1)
+def _lock_1_to_2(data: dict) -> dict:
+    """2 版：連接的本機服務（`linked: true`，ADR 0039、0067）的那一筆多 link.binding 與 link.writer。
+    舊的那一筆沒有 writer＝關（唯讀）；沒有 binding 就不補（載入時當作 changed，要在這台電腦重新核准一次，
+    核准才會記下綁定）。沒有連接的那幾筆一個字都不動。重跑一次結果一樣。"""
+    for record in (data.get("packs") or {}).values():
+        if not isinstance(record, dict) or record.get("linked") is not True:
+            continue
+        link = record.get("link")
+        if not isinstance(link, dict):
+            link = record["link"] = {}
+        writer = link.get("writer")
+        if not isinstance(writer, dict) or not isinstance(writer.get("on"), bool):
+            link["writer"] = {"on": False, "changed_at": "", "changed_by": 0, "via": "migration"}
+    return data
+
+
 @PACK_DATA.step(0)
 def _pack_data_0_to_1(data: dict) -> dict:
     if not isinstance(data.get("packs"), dict):
@@ -49,9 +66,20 @@ def _pack_data_0_to_1(data: dict) -> dict:
     return data
 
 
+# data/inbox.json（新檔，ADR 0068）：收件夾開給哪些名字（notify/inbox.py）。頂層 "schema_version"；0→1 補上 senders 物件
+INBOX = Chain("inbox.json", current=1, title="收件夾開給誰 inbox.json")
+
+
+@INBOX.step(0)
+def _inbox_0_to_1(data: dict) -> dict:
+    if not isinstance(data.get("senders"), dict):
+        data["senders"] = {}
+    return data
+
+
 # 每個檔用原本寫它的程式的縮排（config.json：wizard.write_config；packs.lock：SDK 的 jsonstore）
 CONFIG_CODEC = JsonCodec(indent=2)
-DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON))
+DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON))
 
 
 def upgrade_config(path: str, *, dry_run: bool = False) -> Outcome:

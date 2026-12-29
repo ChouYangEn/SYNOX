@@ -193,7 +193,8 @@ Web UI 設定頁上傳、點兩下 `.synoxpack`（精靈裡勾過的話，`Insta
   已經裝好的舊工具載入時，壞掉的那一條當作沒寫。
 - 安裝報告多一行白話（「/demo_export 只收你本人；/demo_rm_all 一定要先用手機驗證器解鎖」）。升級時拿掉或放寬一條＝紅字，新增或收緊＝一般字。
 - 工具自己也能再檢查一次（多一層，不是邊界）：python 工具用 `kit.caller()`、`kit.require_human()`；子程序工具用 `synox_sdk` 的
-  `caller()`、`require_human()`（SDK 0.2.3 起，見 docs/sdk.md）。
+  `caller()`、`require_human()`（SDK 0.2.3 起，見 docs/sdk.md）。`caller().local`＝這台電腦送來的（終端機、這台電腦的瀏覽器；
+  經對外網址、反向代理、中繼的網頁不算；ADR 0067「本機的請求」）。
 
 ### `agent` 區塊（給 AI 的登記，[ADR 0030](adr/0030-tool-registration-index.md)）
 
@@ -580,6 +581,143 @@ packs/demo/
 - 程式要做的事：子指令＋`--json`，最後一行印一個 JSON 物件，結束碼 0＝成功。**回 `{"message": "…"}` 或 `{"text": "…"}` 最好**，
   會原樣給使用者；其他結構由 SYNOX 攤平（`synox/packs/render.py`：dict 一行一個 key、list 一行一項、最多 25 行）。
 
+### 連接的本機服務（`python -m synox link`；[ADR 0039](adr/0039-local-project-link.md)、[ADR 0067](adr/0067-local-service-bridge.md) 提案）
+
+這台電腦上**已經有**的命令列程式（自己的專案、別的工具），不打包、不複製，原地接進 SYNOX：服務的資料夾裡放一個**宣告資料夾**
+（就是一個 kind=cli 的工具資料夾），`python -m synox link <服務的資料夾>` 在這台電腦上看報告、確認。SYNOX 只鎖宣告資料夾；
+服務本體（宣告資料夾外面的程式與資料）不鎖、不掃、不搬，報告照實寫。**不需要任何 SYNOX 的套件**：服務只要會印 JSON（見上面 `cli`）。
+
+宣告資料夾放哪（`link` 照這個順序找，前面的找到了就不看後面的；不往更深找）：
+
+```
+<服務>/pack.json                 給的就是宣告資料夾
+<服務>/skills/<名字>/pack.json   synox-agent 結構：一個 Agent Skill 資料夾（SKILL.md）多一個 pack.json；可以好幾個
+<服務>/synox-agent/pack.json
+<服務>/synox-pack/pack.json      舊版面，相容用
+```
+
+一個最小的例子（假的服務 `todo-cli`；宣告放在 `<服務>/skills/todo/`，服務自己的環境在 `<服務>/.venv`）：
+
+```json
+{
+  "name": "todo", "title": "待辦（本機）", "summary": "看清單、加一項、清掉做完的", "version": "0.1.0",
+  "kind": "cli", "publisher": "example-dev", "access": "owner", "surfaces": ["dm"], "data": "none",
+  "capabilities": ["subprocess"], "skill": "SKILL.md",
+  "cli": {
+    "python": "C:/path/to/todo-cli/.venv/Scripts/python.exe",
+    "argv": ["{python}", "./run.py"], "cwd": ".", "json_flag": "--json", "timeout": 60,
+    "commands": [
+      {"name": "list",  "argv": ["list"], "effect": "READ", "summary": "看清單", "default": true},
+      {"name": "add",   "argv": ["add", "--text={text}"], "effect": "WRITE", "summary": "加一項",
+       "fields": [{"name": "text", "ask": "要加什麼", "required": true}]},
+      {"name": "purge", "argv": ["purge"], "effect": "DANGER", "confirm": true, "summary": "清掉做完的"}
+    ]
+  }
+}
+```
+
+`run.py` 是一支很短的啟動檔（在鎖裡）：把服務的根目錄放進模組搜尋路徑、呼叫服務的入口；服務自己的結束碼、參數方言也在這裡轉成
+SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進自己的環境的話，更好的寫法是 `"argv": ["{python}", "-m", "todo_cli"]`，
+宣告資料夾裡就沒有任何程式（`cli.python` 寫服務環境的絕對路徑；這個檔在你自己的資料夾裡，不進任何 repo）。
+
+**連接的服務比裝進來的工具多守的規則**（第 1 關就查，載入時再查）：
+
+| 規則 | 為什麼 |
+|---|---|
+| 只收 `kind: "cli"`（本機 HTTP 之後才有） | python 工具在 SYNOX 程序裡跑，不能原地接 |
+| `access` 只能 `owner`、`surfaces` 只能 `["dm"]` | 用擁有者的帳號、在擁有者的電腦上跑；不給成員、不進頻道 |
+| 一定要寫 `publisher`，**連接與每次重新核准都要一字不差輸入** | 服務本體沒掃、沒鎖，要人明確說「我信這個」 |
+| 不准 `runtime.*: "auto"`、`runtime.container`、`web.app` | SYNOX 不替它建環境、裝套件；不給手機入口 |
+| `cli.timeout`／`commands[].timeout` 最多 600 秒 | 跑得久的寫入指令宣告成**長工作**（下面）；要活過 SYNOX 重開的做成服務自己的背景工作＋一個查狀態的 `READ` 指令 |
+| 長工作（`events: true`）只能放在 `WRITE`／`DANGER` 指令；有長工作的服務不能有叫 `jobs`／`cancel_job` 的指令 | 長工作會占著那個服務的寫入；那兩個名字留給看狀態與取消 |
+| 有 `DANGER` 指令的服務要先設定手機驗證器才能連接 | 設計稿第 9 節 Q6 的建議（較嚴的那一邊） |
+| `DANGER` 指令預設不能排程；要排程得在 `callers` 明寫 `"schedule"` | 危險動作不自己跑 |
+
+**寫入權**（每個連接的服務一個開關，存在 `data/packs.lock` 那一筆，不在宣告裡）：**連接之後是關的**——只有 `READ` 指令能用，
+`WRITE`／`DANGER` 在 `policy.decide` 被擋（人打了回固定的一句、AI 的工具清單沒有、排程不跑）。要開：在這台電腦上
+`python -m synox links writer <名字> on`，或網頁「設定 → 功能與安裝 → 🔗 接本機服務」的「打開寫入權」（設定了手機驗證器就要輸入 6 位數）。
+每次重新核准之後退回關。
+
+**改了之後**：宣告資料夾任何一個檔（`SKILL.md` 改一個字也算）、或核准時記下的「要跑的程式」（解析後的 `{python}`、外部程式、
+資料夾的真實路徑）變了＝`changed`：不載入、已經載入的下一次呼叫不執行、通知你一次。看改了什麼：`python -m synox links show <名字>`；
+重新核准：`python -m synox links reapprove <名字>`（只在這台電腦；網頁那一塊的「看改了什麼」「重新核准」是同一件事）。
+
+**長工作**（[ADR 0067](adr/0067-local-service-bridge.md)「長工作」；影片筆記、大檔下載這種要跑幾十分鐘的）：在一個寫入類指令多寫
+
+```json
+{"name": "note", "argv": ["note", "--url={url}"], "effect": "WRITE", "summary": "做影片筆記",
+ "events": true, "idle_timeout": 600, "max_runtime": 14400, "cancel": "file", "grace": 15,
+ "fields": [{"name": "url", "ask": "影片網址", "required": true}]}
+```
+
+| 欄位 | 意思 |
+|---|---|
+| `events: true` | 這個指令會邊跑邊在 stdout 印**進度事件**＝長工作。沒寫的指令完全照舊（最多 600 秒、一行事件都不看） |
+| `idle_timeout`（選填） | 多久沒有新進度就停，秒；沒寫＝600，**最多 600**（寫更大的當 600） |
+| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝14400（4 小時），**最多 14400**（寫更大的當 14400）；程式印什麼都延不了 |
+| `cancel: "file"`（選填） | 這個程式會看**取消檔**：要停時 SYNOX 建立環境變數 `SYNOX_CANCEL_FILE` 指的那個檔，程式看到就該收尾、結束。只收 `"file"`（不拿 stdin 當取消的管道） |
+| `grace`（選填，要配 `cancel: "file"`） | 建了取消檔之後等幾秒讓它收尾，秒；沒寫＝10，**最多 60**；到了還在跑就整棵收掉 |
+
+**進度事件**（事件行的格式；SDK 的小幫手與之後的工具都照這一份）：結果之前，一行一個 JSON（NDJSON、UTF-8、`\n` 結尾），
+**有 `"synox"` 這個鍵的行就是事件行**。欄位照 MCP 的 `notifications/progress`：
+
+| 種類 | 欄位 | 意思 |
+|---|---|---|
+| `{"synox": "progress", …}` | `progress`（數字，必填，要比上一次大才算有進度）、`total`（數字，選填）、`message`（文字，選填） | 有進度：閒置計時歸零 |
+| `{"synox": "heartbeat"}` | 無 | 還活著：閒置計時歸零 |
+| 其他 `"synox"` 種類 | — | 這一版不認得：忽略（不算進度、也不是結果） |
+
+不認得的欄位一律忽略（自己的欄位用 `x_` 開頭）；MCP 的 JSON-RPC 寫法也收：
+
+```
+{"synox": "progress", "progress": 3, "total": 10, "message": "轉第 3 段"}
+{"synox": "heartbeat"}
+{"ok": true, "message": "筆記好了", "path": "notes/2026-01-01.md"}      ← 最後一行照舊是結果
+```
+
+`{"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 3, "total": 10}}`（JSON-RPC 通知＝有 `method`、沒有 `id`，也算事件行）。
+
+**結果＝最後一個不是事件行的 JSON 行**（結果信封本身不要有 `"synox"` 鍵）；被停掉的工作最後一行常是進度，不會被當成結果。
+一行最多 4096 字元（更長的不算事件），一次讀到的事件最多算 50 個；`message` 截到 200 字、拿掉控制字元，只給人看、不給 AI。
+**只有宣告了 `events: true` 的指令才解析事件行**；沒宣告的程式印再多東西也不會延長任何時間。
+
+跑起來的樣子：聊天先回「⏳ 開始了（長工作 #3）」，做完把結果送回同一個對話（跟一般指令一樣的顯示與失敗說明）；
+`/<群組>_jobs` 看進度、`/<群組>_cancel_job <編號>` 取消（要寫入權開著；這兩個不給 AI）。
+同一個服務一次一個長工作，它在跑時同一個服務的其他寫入直接回「正在做長工作」（不排隊）；`READ` 不受影響。
+停的時候一律連同它開的子程序整棵收掉：取消＝先建取消檔、等 `grace`（有宣告 `cancel: "file"` 才等）；閒置到、硬上限到、
+SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**（要做請重新叫）。
+`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 14400 秒（SYNOX 的天花板，寫更大的當 14400）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
+程式在 `packs/link_jobs.py`（計時、收程序）與 `packs/cli_events.py`（事件格式）。
+
+**輸出不留紀錄**（[ADR 0067](adr/0067-local-service-bridge.md)「不留紀錄的指令」；會把私人內容整篇印出來的指令，例如讀一篇日記全文）：
+在那個指令多寫 `"log": false`
+
+```json
+{"name": "show", "argv": ["show", "--day={day}"], "effect": "READ", "summary": "讀一天", "log": false,
+ "fields": [{"name": "day", "ask": "哪一天", "required": true}]}
+```
+
+| | 沒寫或 `"log": true`（預設） | `"log": false` |
+|---|---|---|
+| `data/job_logs` | 輸出整份留 30 天 | 只留一個小檔：哪個指令、何時開始與結束、狀態、結束碼、輸出幾個位元組（沒有內容） |
+| 跑的時候輸出放哪 | `data/job_logs/<日期>/…` | `data/job_quiet/<亂數>.out`（備份不收），SYNOX 讀完結果就刪 |
+| 「沒有回 JSON」的錯誤 | 附輸出的最後 300 字 | 只說有幾個位元組 |
+| 給人看的回覆、給 AI 的結果 | 照常 | 照常（那是當次對話用的） |
+
+成功、失敗、逾時、背景、長工作（含取消）都一樣。刪不掉的（例如它開的孫程序還開著那個檔）下一次載入這個服務時清。
+注意：**參數（argv）照舊會出現在 SYNOX 主程式 log 的「started」那一行**——不想留下來的內容請走 `stdin`（`commands[].stdin`），不要放參數；
+工具自己的失敗信封（`reason`／`message`）照舊顯示，不要把私人內容寫進去；對話紀錄照舊有回覆的內容。
+**只有連接的本機服務有這個**；裝進來的工具寫了 `"log": false` 也照舊留紀錄。程式在 `packs/quiet_jobs.py`。
+
+**是不是這台電腦送來的**：工具可以看 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`；python 工具 `kit.caller().local`）。
+終端機、這台電腦的瀏覽器＝`true`；經對外網址（`public_url`）、反向代理、中繼、手機入口的網頁，聊天、AI 代叫、排程＝`false`。
+想讓某個指令只收這台電腦的請求，就在程式裡檢查它（多一層，不是邊界；邊界仍是 `callers` 與寫入權）。見 [sdk.md](sdk.md)「caller()」。
+
+指令：`python -m synox link <資料夾> [--yes] [--trust-publisher <名字>]`、`python -m synox unlink <名字>`（不碰服務的任何檔）、
+`python -m synox links`（狀態：✅ 核准有效／⚠️ 改過了／❓ 資料夾不見了／❌ 宣告不合／⛔ SYNOX 以系統管理員身分在跑）。
+網頁：「設定 → 功能與安裝 → 🔗 接本機服務」做得到上面每一件（連接、看狀態、看改了什麼、重新核准、寫入權、取消連接），
+只在這台電腦的瀏覽器；API 是 `GET /api/packs/link` 與 `POST /api/packs/link/{stage,confirm,reapprove,unlink,writer}`（`packs/link_web.py`）。
+
 ### `mcp`（stdio）
 
 接一個 **MCP 伺服器**（任何語言寫的，包括 [synox_sdk](sdk.md) 的 `serve()` 的 `--mcp`）。SYNOX 開子程序、用 stdin／stdout 講
@@ -600,7 +738,11 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
   `./` 開頭＝pack 資料夾裡），SYNOX_* 環境變數、`auth.fields` 的 secret（只走環境變數）、像密鑰的環境變數拿掉（`requires.env`／
   `auth.fields[].env` 例外）也都一樣。`capabilities` **一定要有 `subprocess`**（沒有＝pack.json 不合）——所以預設的角色上限下，
   伺服器版只有管理員以上看得到（成員、訪客跟不存在一樣），要開給成員得在 `policy.roles` 給 member `subprocess`。
-- `timeout`：每次 `tools/call` 等幾秒（預設 60）；`start_timeout`：啟動＋`initialize`＋`tools/list` 等幾秒（預設 20）。
+- `timeout`：每次 `tools/call` 等幾秒（預設 60）；`start_timeout`：啟動＋握手＋`tools/list` 各等幾秒（預設 20）。
+- **MCP 新舊兩代都能連**（[ADR 0072](adr/0072-mcp-client-dual-era.md)）：每條新連線先送 `server/discover` 探新版（2026-07-28，
+  沒有 `initialize`、每個請求的 `_meta` 帶版本）；對方回別的錯誤或 `start_timeout` 秒內不回＝舊版，照舊 `initialize`
+  （2025-11-25 以前；程序在探測時結束也會換一條直接用舊版）。探到是舊版會記到 SYNOX 重開為止，之後不再等探測。
+  雙方沒有共同的版本＝清楚失敗、說對方支援哪幾版。新版工具回「要 SYNOX 補資料」（多輪請求）目前不支援。
 - **只有 `tools_allow` 列的工具存在**：每個變成一個指令（`/<群組>_<工具名轉成小寫英數字與 _>`，例如 `getWeather` → `get_weather`），
   伺服器列了別的也看不到、叫不到。**effect 只看 `effects`**：伺服器的 `annotations`（readOnlyHint 之類）一律不算；沒寫 effect 的當 `DANGER`。
 - 參數：第一次啟動時讀 `tools/list` 的 `inputSchema`（存在 `data/mcp/<pack>.tools.json`，之後載入先用存的）：`string`→`text`、
@@ -661,9 +803,13 @@ JSON-RPC 2.0（一行一個訊息），不開網路埠：
 - **只往宣告的主機連**：每個 JSON-RPC 訊息 POST 到 `url`（`Accept: application/json, text/event-stream`）；**不跟著轉址**
   （伺服器回 3xx 一律拒，訊息會說它想轉到哪）。
 - **回應**：`application/json`（一個物件）或 `text/event-stream`（只讀這一次 POST 的串流、找到自己那個 id 的回應就停；
-  夾在裡面的通知、伺服器反問不處理；不開 GET 長連線、不續傳）。`initialize` 回了 `Mcp-Session-Id` 就之後每個請求都帶，
+  夾在裡面的通知、伺服器反問不處理；不開 GET 長連線、不續傳）。
+- **新舊兩代**（[ADR 0072](adr/0072-mcp-client-dual-era.md)）：先 POST `server/discover`；成功或回新版規格的錯誤＝新版（2026-07-28）：
+  沒有 session，每個請求帶 `MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 標頭，工具 `inputSchema` 用 `x-mcp-header` 標的參數
+  鏡射成 `Mcp-Param-*`（非 ASCII 用 base64 記號）；標得不合規的工具照規格不出現（跟伺服器沒列一樣）。
+  回 4xx 而內容不是新版錯誤＝舊版：`initialize` 回了 `Mcp-Session-Id` 就之後每個請求都帶，
   也帶 `MCP-Protocol-Version`。帶了 session id 卻回 404＝伺服器那邊過期 → 自動重新 initialize、再試一次。閒置 10 分鐘或 SYNOX 關閉時
-  送 `DELETE` 結束 session。
+  送 `DELETE` 結束 session。新版連線中途說「不支援這個版本」＝重新探測、再試一次。
 - **token**：`auth.type=token` → `auth.fields` 的 secret 欄位（`mcp.bearer` 指定，沒寫＝第一個 secret 欄位），網頁「連接」表單填、
   存保管箱（伺服器版每人一份）；送出時只放 `Authorization: Bearer …`。不寫 log、沒有 argv、結果與錯誤訊息裡出現會遮成 `***`。
   `auth.type=none`＝不帶 token。換了 token，下一次呼叫換一條新連線。

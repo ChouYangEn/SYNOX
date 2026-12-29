@@ -298,11 +298,15 @@ def test_full_flow_initialize_list_call(make_bot, tmp_path, bots, remote, mode):
     assert reg.node("demo.hidden") is None and reg.node("demo.wipe_all").effect == "danger"
     reply = json.loads(_say(bot, "/demo_echo hi times=2"))
     assert reply == {"args": {"text": "hi", "times": 2}, "sid": "sess-1"}
-    assert remote.rpc() == ["initialize", "notifications/initialized", "tools/list", "tools/call"]
+    # 先探新版（server/discover；這個假伺服器是舊版，回 400 沒有 JSON-RPC 錯誤）→ 退回舊版握手（ADR 0072）
+    assert remote.rpc() == ["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"]
     assert all(c[1] == URL and c[4] is False for c in remote.calls)            # 只連宣告的網址、不跟著轉址
-    init_headers = remote.calls[0][2]
+    probe_headers = remote.calls[0][2]
+    assert probe_headers["MCP-Protocol-Version"] == "2026-07-28" and probe_headers["Mcp-Method"] == "server/discover"
+    init_headers = remote.calls[1][2]
     assert "Mcp-Session-Id" not in init_headers and "text/event-stream" in init_headers["Accept"]
-    assert all(c[2]["Mcp-Session-Id"] == "sess-1" for c in remote.calls[1:])
+    assert "MCP-Protocol-Version" not in init_headers and "Mcp-Method" not in init_headers
+    assert all(c[2]["Mcp-Session-Id"] == "sess-1" for c in remote.calls[2:])
     assert all(c[2]["Authorization"] == f"Bearer {TOKEN}" for c in remote.calls)
     assert bot.app.registry.node("demo.echo").summary == "回聲。"
     json.loads(_say(bot, "/demo_echo again"))

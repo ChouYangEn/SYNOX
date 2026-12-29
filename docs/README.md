@@ -29,6 +29,7 @@
 | [security.md](security.md) | 使用者、作者 | 資料存在哪、誰看得到、裝別人的 pack 時的五關、信任層級、沙盒、沒有做的保護 |
 | [signing.md](signing.md) | 維護者、作者 | 簽章照做清單：在家產生工具／發佈鑰匙（現用＋備用）、公鑰貼進 SYNOX、每次發官方工具與 SYNOX 本體怎麼簽、作者簽自己的工具、鑰匙丟了／外流怎麼換 |
 | [security/web-threats.md](security/web-threats.md) | 維護者 | 網頁最常被打的地方，SYNOX 各自怎麼擋（會一直更新的清單，每一列點名測試；接手安全的人先讀） |
+| [workers.md](workers.md) | 使用者 | 有名字的工作者（子 AI 的角色）：`data/agents/<名字>.md` 的格式、在這台電腦核准（`python -m synox workers approve`）、哪些情況不載入（[adr/0069](adr/0069-named-workers.md)） |
 | [discord.md](discord.md) | 使用者 | Discord 通道的現況與設定（含多個 bot） |
 | [docker.md](docker.md) | 使用者、維護者 | 用 Docker 跑 SYNOX（compose、資料 volume、網頁只發佈到 127.0.0.1）與開發容器；已知限制、驗證清單、檢查表（**還沒實際建置過**） |
 | [advanced-install.md](advanced-install.md) | 使用者（工程師） | 進階安裝：從原始碼裝（venv）、Docker 指令速查、沒有螢幕的伺服器、背景服務（Windows 自動啟動、systemd 範例）、測試與打包；標出哪些沒驗證過 |
@@ -38,12 +39,15 @@
 | [tools.md](tools.md) | 作者 | **從這裡開始**：三條接入路怎麼選、權限欄位、secret、確認來回、測試、安全自檢表 |
 | [sdk-quickstart.md](sdk-quickstart.md) | 作者 | **第一次用 SDK 從這裡開始**：十分鐘走完寫函式 → 試跑 → 檢查 → 打包 → 安裝；文末有「SDK 的文件在哪」地圖（SYNOX 與 SYNOX_Libs 各放什麼） |
 | [sdk.md](sdk.md) | 作者 | Python 工具 SDK（`@tool`、`serve()`、`secret()`、`context()`、`synox-sdk` 指令） |
+| [tool-protocol.md](tool-protocol.md) | 作者（任何語言） | 工具協定的一條規則與 L0–L3：結果信封、進度事件行、取消檔、收件夾的紙條；`synox-sdk check --exec` 看做到哪一級（[adr/0068](adr/0068-tool-protocol-and-inbox.md)、[schema](schema/tool-protocol-v1.json)） |
+| [cli-and-other-ais.md](cli-and-other-ais.md) | 使用者、其他 AI | 從命令列與其他 AI 用 SYNOX（[ADR 0071](adr/0071-cli-hub-external-callers.md)）：`synox call`（直接執行工具）、`synox do`／`synox task`（交辦給 SYNOX 的 AI）、`synox mcp`（給 Claude Code、Codex 等的 MCP）、`--json` 與 exit code、怎麼打開外部入口、安全規則 |
 | [tool-apps.md](tool-apps.md) | 作者 | 給工具附一個完整的網頁畫面（工具服務，`web.app`）：怎麼宣告、只有這台電腦打得開、登入與閒置由 SYNOX 管 |
 | [apps-api.md](apps-api.md) | 維護者 | 工具服務的介面合約（伺服器那一側現在實際的樣子；要改先改這份） |
 | [pack-format.md](pack-format.md) | 作者、維護者 | pack.json 每個欄位的完整規則、kind=cli／mcp／python 的細節、升級與環境建置 |
 | [themes.md](themes.md) | 外觀包作者、維護者 | 外觀（換裝）：顏色 token、可以換的位置（slot）、kind=theme 的格式、消毒規則、怎麼從品牌頁做一個外觀包 |
 | [data-migrations.md](data-migrations.md) | 作者、維護者 | 資料版本與自動升級：每份資料的版本號、逐版遷移步驟、工具的 `data_schema`（python `migrations.py`、cli `migrate` 子命令）、盤點表（ADR 0044） |
 | [tool-health.md](tool-health.md) | 作者、維護者 | 工具健康：失敗信封 v1、類別碼、隔離清單（同一根因連續失敗就暫停給 AI 用）；作者那側是 SDK 的 `fail()` |
+| [autostart.md](autostart.md) | 使用者 | 登入 Windows 時自動開 SYNOX、當掉自己重開、系統匣小圖示（選裝）：怎麼開、被拒絕時怎麼辦、怎麼關（[adr/0070](adr/0070-autostart-supervisor-tray.md)） |
 | [notifications.md](notifications.md) | 使用者、維護者 | 通知中心與提醒：通知送到哪些地方、鬧鐘、送達確認與重試、電腦提醒視窗與提醒哨兵、每一類通知的開關（[adr/0029](adr/0029-reminder-delivery-on-notify-hub.md)） |
 | [../packs/README.md](../packs/README.md) | 使用者 | SYNOX 出廠不帶工具：工具在 SYNOX 工具庫（SYNOX_Libs，另一個 repo），怎麼裝 |
 | [legacy/builtin-packs.md](legacy/builtin-packs.md) | 使用者、維護者 | 下架的內建工具（記帳、隨手記、提醒）：為什麼、舊資料怎麼接回、怎麼救回 |

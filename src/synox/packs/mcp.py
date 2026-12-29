@@ -6,8 +6,10 @@ kind=mcp、mcp.transport=stdio（SDK P4a）：SYNOX 開一個子程序跑 MCP �
                        "timeout": 60, "start_timeout": 20,
                        "tools_allow": ["search"], "effects": {"search": "READ"}}
 
-**協定子集**（只用標準函式庫）：initialize → notifications/initialized → tools/list（可分頁）→ tools/call；ping 兩邊都回。
-伺服器問 SYNOX 別的（roots、sampling…）一律回 -32601。stdout 只能是 JSON-RPC：印了一行不是 JSON 的東西＝壞了，
+**協定子集**（只用標準函式庫）：新舊兩代都能連（ADR 0072，版本工具在 packs/mcp_version.py）——先送 server/discover 探新版
+（2026-07-28：每個請求的 _meta 帶版本與能力，沒有 initialize／session／ping）；對方回別的錯誤或不回＝舊版，退回
+initialize → notifications/initialized（2025-11-25 以前）。之後都是 tools/list（可分頁）→ tools/call；舊版伺服器的 ping 照回。
+伺服器問 SYNOX 別的（roots、sampling…）一律回 -32601；新版回 resultType=input_required（要 SYNOX 補資料）＝不支援、回一句人話。stdout 只能是 JSON-RPC：印了一行不是 JSON 的東西＝壞了，
 這個程序收掉，正在等的呼叫回一句人話；逾時、程序中途結束也一樣。下一次呼叫重新啟動。都不會卡住 bot
 （人打字的跑在 app.tasks；經 AI 的本來就在 AI 那一輪的執行緒上）。
 
@@ -55,7 +57,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Hashable, List, Optional, Tuple
 
-PROTOCOL_VERSION = "2025-06-18"
+from synox.packs import mcp_version
+
+PROTOCOL_VERSION = mcp_version.LEGACY_REQUEST      # 舊版握手（initialize）提出的版本；新版見 mcp_version.MODERN_VERSIONS
 CONFIRM_META = "synox/confirm_token"
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_START_TIMEOUT = 20.0
@@ -77,11 +81,16 @@ class McpError(Exception):
     """給人看的一句話。fatal=True：這個程序／連線不能再用了（逾時、壞 JSON、結束了、寫不進去）→ 收掉，下次呼叫重啟。
     retry=True（只有 http 的連線過期）：收掉之後馬上重新連一次再試。"""
 
-    def __init__(self, message: str, *, fatal: bool = False, retry: bool = False):
+    def __init__(self, message: str, *, fatal: bool = False, retry: bool = False, code: Optional[int] = None,
+                 data: Any = None, timeout: bool = False):
         super().__init__(message)
         self.message = str(message)
         self.fatal = fatal or retry
         self.retry = retry
+        self.code = code if isinstance(code, int) and not isinstance(code, bool) else None   # 對方回的 JSON-RPC 錯誤碼
+        self.data = data                       # 對方錯誤的 data（新版版本不合時列它支援的版本）
+        self.timeout = timeout                 # 探測（server/discover）等不到回應：沒有收掉程序
+        self.probe = False                     # 在探測新舊版的時候出的事（handshake 設）
 
 
 def _snip(text: str, n: int = 80) -> str:
@@ -221,6 +230,8 @@ class Session:
         self.fingerprint = ""
         self.tools: Dict[str, dict] = {}
         self.server_info: dict = {}
+        self.protocol: Optional[str] = None       # 講哪一版（handshake 決定）
+        self.modern = False                       # True＝新版：每個請求在 _meta 帶版本，沒有 initialize
         self.dead: Optional[str] = None
         self.busy = 0
         self._ids = itertools.count(1)
@@ -323,10 +334,15 @@ class Session:
             msg["params"] = params
         self._send(msg)
 
-    def request(self, method: str, params: Optional[dict] = None, timeout: float = DEFAULT_TIMEOUT) -> dict:
-        """回 result（一定是 dict）。伺服器回 error（不收掉）／逾時、壞 JSON、結束了（收掉）都丟 McpError。"""
+    def request(self, method: str, params: Optional[dict] = None, timeout: float = DEFAULT_TIMEOUT,
+                probe: bool = False) -> dict:
+        """回 result（一定是 dict）。伺服器回 error（不收掉）／逾時、壞 JSON、結束了（收掉）都丟 McpError。
+        新版（self.modern）：params 自動蓋上 _meta 的版本與能力。probe＝探新舊版的 server/discover：
+        逾時不收掉程序（舊版伺服器可能不回不認得的請求），丟 McpError(timeout=True)，晚到的回應丟掉。"""
         if self.dead is not None:
             raise McpError(self.dead, fatal=True)
+        if self.modern:
+            params = mcp_version.stamp(params, self.protocol or mcp_version.MODERN_VERSIONS[0], _client_info())
         rid = next(self._ids)
         waiter = _Waiter()
         with self._lock:
@@ -340,6 +356,8 @@ class Session:
             if not waiter.event.wait(timeout):
                 with self._lock:
                     self._pending.pop(rid, None)
+                if probe and self.dead is None:
+                    raise McpError(f"超過 {timeout:g} 秒沒有回應（{method}）", timeout=True)
                 self._fail(f"超過 {timeout:g} 秒沒有回應（{method}），已經停掉")
                 raise McpError(f"超過 {timeout:g} 秒沒有回應，已經停掉", fatal=True)
         finally:
@@ -350,10 +368,13 @@ class Session:
             raise McpError(waiter.dead, fatal=True)
         if waiter.error is not None:
             err = waiter.error
-            raise McpError(f"工具伺服器回了錯誤：{_snip(err.get('message') or '沒有說明', 200)}"
-                           f"（代碼 {err.get('code')}）")
+            raise rpc_error(self, err, probe)
         if not isinstance(waiter.result, dict):
             raise McpError("工具伺服器回的結果不是物件")
+        if self.modern:
+            problem = mcp_version.result_problem(waiter.result)
+            if problem:
+                raise McpError(problem)
         return waiter.result
 
     def close(self, grace: float = 1.0) -> None:
@@ -378,14 +399,95 @@ class Session:
         return self.dead is None
 
 
-def handshake(session: Session, timeout: float) -> Dict[str, dict]:
-    """initialize → notifications/initialized → tools/list（跟著 nextCursor 最多 MAX_PAGES 頁）。回 {工具名: spec}。"""
+def _client_info() -> dict:
     from synox import __version__
+    return {"name": "synox", "version": __version__}
+
+
+def rpc_error(session, err: dict, probe: bool = False) -> McpError:
+    """伺服器回的 JSON-RPC error → McpError（帶代碼與 data）。新版連線中途說「不支援這個版本」（伺服器換版了）：
+    收掉、重新探測再試一次（retry）。"""
+    code = err.get("code")
+    message = f"工具伺服器回了錯誤：{_snip(err.get('message') or '沒有說明', 200)}（代碼 {code}）"
+    retry = bool(getattr(session, "modern", False)) and not probe and code == mcp_version.UNSUPPORTED_VERSION
+    return McpError(message, code=code if isinstance(code, int) else None, data=err.get("data"), retry=retry)
+
+
+def _versions_text(listed: List[str]) -> str:
+    return "、".join(listed) if listed else "（沒有列）"
+
+
+def _mismatch(listed: List[str]) -> McpError:
+    ours = "、".join(mcp_version.MODERN_VERSIONS + mcp_version.LEGACY_VERSIONS)
+    return McpError(f"工具伺服器支援的 MCP 版本（{_snip(_versions_text(listed), 120)}）SYNOX 都不會講；"
+                    f"SYNOX 會講 {ours}", fatal=True)
+
+
+def _legacy(session) -> bool:
+    session.modern, session.protocol = False, None
+    return False
+
+
+def discover(session, timeout: float) -> bool:
+    """新舊版探測（MCP 2026-07-28 stdio／HTTP 的 Backward Compatibility）：先送 server/discover（_meta 帶我們最想講的新版）。
+    回 True＝新版（session.modern／protocol／server_info 設好）；False＝舊版，要走 initialize。
+    - 回 DiscoverResult：從 supportedVersions 挑我們也會的新版；只列了舊版＝退回 initialize；都不會＝清楚失敗。
+    - 回「不支援這個版本」（-32022）：同上，照它列的 supported 挑，不盲目退回 initialize。
+    - 回其他新版規格的錯誤（-32020、-32021）：是新版，但不收這個請求 → 失敗。
+    - 回任何其他錯誤、或等不到回應：舊版 → 退回 initialize（不看是哪個錯誤碼，規格要求）。
+    程序在探測時死掉（McpError.fatal）照樣往外丟，標 probe=True（stdio 由 install 的 start 換新程序用舊版再試一次）。"""
+    session.modern, session.protocol = True, mcp_version.MODERN_VERSIONS[0]
+    try:
+        result = session.request(mcp_version.DISCOVER, {}, timeout, probe=True)
+    except McpError as e:
+        if e.fatal:
+            _legacy(session)
+            e.probe = True
+            raise
+        if e.code == mcp_version.UNSUPPORTED_VERSION:
+            listed = mcp_version.supported_of(e.data)
+            era, version = mcp_version.choose(listed)
+            if era == "legacy":
+                return _legacy(session)
+            if era is None:
+                _legacy(session)
+                raise _mismatch(listed)
+            session.protocol = version
+            result = session.request(mcp_version.DISCOVER, {}, timeout)
+        elif mcp_version.is_modern_error(e.code):
+            _legacy(session)
+            raise McpError(f"工具伺服器（新版 MCP）不收 SYNOX 的請求：{e.message}", fatal=True)
+        else:
+            return _legacy(session)
+    listed = mcp_version.clean_versions(result.get("supportedVersions"))
+    if not isinstance(result.get("supportedVersions"), list):
+        return _legacy(session)                   # 不是 DiscoverResult（舊版伺服器亂回）：當舊版
+    era, version = mcp_version.choose(listed)
+    if era == "legacy":
+        return _legacy(session)
+    if era is None:
+        _legacy(session)
+        raise _mismatch(listed)
+    session.protocol = version
+    session.server_info = mcp_version.server_info_of(result)
+    return True
+
+
+def initialize(session, timeout: float) -> None:
+    """舊版握手：initialize → notifications/initialized（2025-11-25 以前的伺服器）。"""
     init = session.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                                          "clientInfo": {"name": "synox", "version": __version__}}, timeout)
+                                          "clientInfo": _client_info()}, timeout)
     info = init.get("serverInfo")
     session.server_info = info if isinstance(info, dict) else {}
     session.notify("notifications/initialized")
+
+
+def handshake(session, timeout: float, era: Optional[str] = None) -> Dict[str, dict]:
+    """新舊版都能連：先探新版（discover），不是新版再走舊版握手（initialize）；era="legacy"＝這個伺服器剛探過是舊版，
+    直接 initialize。然後 tools/list（跟著 nextCursor 最多 MAX_PAGES 頁）。回 {工具名: spec}。
+    新版 HTTP（session.mirrors_params）：x-mcp-header 標得不合規的工具照規格拿掉（記 log）。"""
+    if era == "legacy" or not discover(session, timeout):
+        initialize(session, timeout)
     tools: Dict[str, dict] = {}
     cursor = None
     for _ in range(MAX_PAGES):
@@ -396,7 +498,15 @@ def handshake(session: Session, timeout: float) -> Dict[str, dict]:
         cursor = page.get("nextCursor")
         if not isinstance(cursor, str) or not cursor:
             break
+    if session.modern and getattr(session, "mirrors_params", False):
+        for name in list(tools):
+            _, problem = mcp_version.header_params(tools[name].get("inputSchema"))
+            if problem:
+                logging.warning("[MCP] %s: tool %r dropped (%s)", getattr(session, "name", "mcp"), name, problem)
+                del tools[name]
     session.tools = tools
+    if session.modern:
+        logging.info("[MCP] %s: speaking MCP %s (no initialize)", getattr(session, "name", "mcp"), session.protocol)
     return tools
 
 
@@ -837,6 +947,10 @@ class Backend:
     not_connected(user) → 還不能連的原因（""＝可以）。commands(group) → 這種連法自己的指令（http 的 OAuth 登入）。"""
     start_failed = "工具伺服器啟動失敗"
     again = "（下一次呼叫會重新啟動工具伺服器）"
+    # 新舊版（ADR 0072）：探過是舊版就記在這裡（只在記憶體、這次執行有效），下一條連線直接 initialize、不再等探測。
+    era: Optional[str] = None
+    # 舊版伺服器收到不認得的 server/discover 就結束的話，換一條新連線直接用舊版再試一次（只有 stdio）
+    legacy_after_probe_death = False
 
     def plan(self, user) -> Tuple[Any, str]:              # pragma: no cover - 介面
         raise NotImplementedError
@@ -853,6 +967,7 @@ class Backend:
 
 class StdioBackend(Backend):
     """transport=stdio（P4a）：每個 (pack, 使用者) 一個長駐子程序，照 kind=cli 的代換、環境、沙盒。"""
+    legacy_after_probe_death = True
 
     def __init__(self, app, pack, config, pool: "McpPool"):
         from synox.packs import confirm as tool_confirm
@@ -1005,13 +1120,31 @@ def install(app, pack) -> None:
             apply(tool)
         save_cache(config.data_dir, m, listed)
 
-    def start(user, ctx) -> Any:
+    def connect(user, ctx, era: Optional[str]) -> Tuple[Any, Dict[str, dict]]:
         session = backend.open(user, ctx)
         try:
-            listed = handshake(session, start_timeout)
-        except McpError as e:
+            return session, handshake(session, start_timeout, era)
+        except McpError:
             session.close(grace=0)
+            raise
+
+    def start(user, ctx) -> Any:
+        """開一條連線、探新舊版、讀工具清單。探過是舊版記在 backend.era（下一條直接 initialize）；
+        記著舊版卻失敗了（伺服器可能換成新版）就忘掉，下一次重新探。"""
+        era = backend.era
+        try:
+            try:
+                session, listed = connect(user, ctx, era)
+            except McpError as e:
+                if not (e.probe and backend.legacy_after_probe_death):
+                    raise
+                logging.info("[MCP] %s: server exited on server/discover; retrying with initialize", m.name)
+                era = "legacy"
+                session, listed = connect(user, ctx, era)
+        except McpError as e:
+            backend.era = None
             raise McpError(f"{backend.start_failed}：{e.message}", fatal=True)
+        backend.era = None if session.modern else "legacy"
         learned(listed)
         return session
 

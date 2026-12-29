@@ -67,10 +67,15 @@ def install(app, config, vault=None, *, pack_dirs=None, config_path: Optional[st
     return ui
 
 
-def issue_owner_link(config) -> str:
-    """精靈最後一頁用：bot 還沒開起來也能產生擁有者的登入連結（寫進 data/web_tokens.json）。"""
-    from synox.web.tokens import LoginTokens
-    tokens = LoginTokens(os.path.join(config.data_dir, "web_tokens.json"))
+def issue_owner_link(config, ttl: Optional[float] = None) -> str:
+    """精靈最後一頁、web-login、托盤用：bot 還沒開起來也能產生擁有者的登入連結（寫進 data/web_tokens.json）。
+    ttl：這一個連結的效期（秒）；**只能比預設（tokens.TOKEN_TTL）短**，給更長的一律當預設（托盤用 120 秒，ADR 0070）。
+    效期逐筆存在檔裡，在確認頁按「登入」那一刻檢查。"""
+    from synox.web.tokens import TOKEN_TTL, LoginTokens
+    life = TOKEN_TTL if ttl is None else min(float(ttl), TOKEN_TTL)
+    if life <= 0:
+        raise ValueError("ttl must be positive")
+    tokens = LoginTokens(os.path.join(config.data_dir, "web_tokens.json"), ttl=life)
     return login_link(config, tokens.issue(config.owner_id))
 
 

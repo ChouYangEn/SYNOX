@@ -36,7 +36,7 @@
     claude_failed         = '打不開安裝 Claude Code 的視窗：{0}。之後可以在設定精靈的 AI 那一頁按「一鍵安裝（PowerShell）」。'
     all_tools_later       = '「全部工具都裝」這一項還在做，這次先不裝。之後可以在 SYNOX 網頁的工具頁自己挑。'
     autostart_on          = '已設定開機自動啟動：{0}'
-    autostart_failed      = '開機自動啟動沒設定成功（不影響安裝）。'
+    autostart_failed      = '開機自動啟動沒有設定（不影響安裝）：先用桌面的 SYNOX 捷徑手動開；照上面的說明修好之後，可以執行 .venv\Scripts\python.exe -m synox autostart on 再開一次。'
     system_python         = '你選了 -UseSystemPython：用這台電腦已經裝的 Python（進階用法）。'
     system_python_warning = '注意：每台電腦的 Python（Conda、Microsoft Store、各種版本）都不一樣，出問題比較難查；沒有 Python 時還會用 winget 安裝（會改這台電腦的設定）。Microsoft Store 的 python 捷徑一定不會被選。要換回 SYNOX 自己的 Python：Uninstall.bat env，再雙擊 Setup.bat。'
     venv_outside          = '現在的 .venv 是用 SYNOX 資料夾以外的 Python 建的（{0}），照樣使用。要換成 SYNOX 自己的 Python：Uninstall.bat env，再雙擊 Setup.bat。'

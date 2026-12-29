@@ -477,6 +477,12 @@ def web_login_link_when_ready(config_path: str, timeout: float = 60.0, sleep=Non
 INSTALLER_CHOICES = "installer-choices.json"
 
 
+def data_dir_of(folder: str, cfg) -> str:
+    """config.json 所在的資料夾＋cfg 的 data_dir（相對的接在 folder 後面；沒寫＝data）。精靈完成頁的自動啟動檢查用。"""
+    raw = str((cfg or {}).get("data_dir") or "data") if isinstance(cfg, dict) else "data"
+    return raw if os.path.isabs(raw) else os.path.join(folder, raw)
+
+
 def installer_choices(root: str) -> dict:
     """SYNOX 資料夾裡安裝程式留下的選擇；沒有、讀不了、格式不對都回 {}（＝不是 .exe 裝的）。"""
     data = read_existing(os.path.join(root, INSTALLER_CHOICES))

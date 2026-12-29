@@ -1,5 +1,5 @@
 """
-kind=mcp、mcp.transport=http（SDK P4b）：遠端 MCP 伺服器，Streamable HTTP（MCP 2025-06-18）。
+kind=mcp、mcp.transport=http（SDK P4b）：遠端 MCP 伺服器，Streamable HTTP（MCP 2026-07-28 與 2025-06-18 兩代，ADR 0072）。
 
     pack.json  "kind": "mcp", "capabilities": ["network"],
                "auth": {"type": "token", "fields": [{"name": "token", "label": "API token", "secret": true}]},
@@ -10,6 +10,9 @@ kind=mcp、mcp.transport=http（SDK P4b）：遠端 MCP 伺服器，Streamable H
 每個 JSON-RPC 訊息 POST 到 mcp.url（Accept: application/json, text/event-stream）。回應可以是
 application/json（一個物件），或 text/event-stream——**只讀這一次 POST 的回應串流、找到自己那個 id 的回應就停**；
 串流裡夾的通知、伺服器反問（sampling、roots…）不處理；不開 GET 的長連線、不做續傳（Last-Event-ID）。
+**新舊兩代**：先 POST server/discover（新版的請求）；成功或回新版規格的錯誤（-32020～-32022）＝新版：每個請求的 _meta 帶版本，
+標頭帶 MCP-Protocol-Version、Mcp-Method、Mcp-Name（tools/call 的工具名）、Mcp-Param-*（工具 inputSchema 的 x-mcp-header，
+值照規格編碼；標得不合規的工具照規格從清單拿掉）；沒有 session、不送 DELETE。4xx 沒有新版錯誤＝舊版，照下面：
 initialize 的回應有 Mcp-Session-Id 就記住，之後每個請求都帶；也帶 MCP-Protocol-Version（協商出來的版本）。
 帶了 Mcp-Session-Id 卻回 404＝伺服器那邊的連線過期了 → 丟掉、重新 initialize、再試一次（只一次）。
 收掉時（閒置 10 分鐘、bot 關閉）送 DELETE 結束那個 session（盡力，失敗不管）。
@@ -39,12 +42,15 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from synox.packs.mcp import DEFAULT_TIMEOUT, MAX_LINE, Backend, McpError, McpPool, _snip, missing_secrets
+from synox.packs import mcp_version
+from synox.packs.mcp import (DEFAULT_TIMEOUT, MAX_LINE, Backend, McpError, McpPool, _client_info, _snip,
+                             missing_secrets, rpc_error)
 
 CONNECT_TIMEOUT = 10.0
 CLOSE_TIMEOUT = 5.0
 MAX_BODY = MAX_LINE                     # 一次回應最多 4 MB（跟 stdio 一行的上限一樣）
 SESSION_ID_MAX = 256
+ERROR_BODY_MAX = 64 * 1024              # 4xx 的錯誤內容最多讀這麼多（只為了看是不是新版的 JSON-RPC 錯誤）
 ACCEPT = "application/json, text/event-stream"
 
 
@@ -103,6 +109,8 @@ class HttpSession:
         self.server_info: dict = {}
         self.session_id: Optional[str] = None
         self.protocol: Optional[str] = None
+        self.modern = False                         # True＝新版（2026-07-28）：沒有 session、每個請求帶 _meta 與標頭
+        self.mirrors_params = True                  # 新版 HTTP：x-mcp-header 標的參數要鏡射到標頭（handshake 用）
         self.dead: Optional[str] = None
         self.busy = 0
         self._ids = itertools.count(1)
@@ -115,15 +123,36 @@ class HttpSession:
     def alive(self) -> bool:
         return self.dead is None
 
-    def _headers(self) -> Dict[str, str]:
+    def _headers(self, msg: Optional[dict] = None) -> Dict[str, str]:
         from synox import __version__
         h = {"Accept": ACCEPT, "Content-Type": "application/json", "User-Agent": f"synox/{__version__}"}
         if self._token:
             h["Authorization"] = f"Bearer {self._token}"
+        if self.modern:                            # 新版：版本、方法、名字、x-mcp-header 的參數鏡射到標頭；沒有 session
+            if self.protocol:
+                h["MCP-Protocol-Version"] = self.protocol
+            if msg is not None:
+                h.update(self._mirror(msg))
+            return h
         if self.session_id:
             h["Mcp-Session-Id"] = self.session_id
         if self.protocol:
             h["MCP-Protocol-Version"] = self.protocol
+        return h
+
+    def _mirror(self, msg: dict) -> Dict[str, str]:
+        method = msg.get("method")
+        if not isinstance(method, str):
+            return {}
+        h = {"Mcp-Method": mcp_version.header_value(method)}
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        key = mcp_version.NAMED_METHODS.get(method)
+        if key and isinstance(params.get(key), str):
+            h["Mcp-Name"] = mcp_version.header_value(params[key])
+        if method == "tools/call":
+            spec = self.tools.get(params.get("name")) if isinstance(params.get("name"), str) else None
+            if isinstance(spec, dict):
+                h.update(mcp_version.param_headers(spec.get("inputSchema"), params.get("arguments")))
         return h
 
     def _die(self, message: str, *, retry: bool = False) -> McpError:
@@ -137,7 +166,7 @@ class HttpSession:
             raise self._die("連線的網址跟 pack.json 宣告的不一樣，拒絕")
         data = json.dumps(msg, ensure_ascii=False).encode("utf-8")
         try:
-            r = self.http.post(self.url, data=data, headers=self._headers(), timeout=(CONNECT_TIMEOUT, timeout),
+            r = self.http.post(self.url, data=data, headers=self._headers(msg), timeout=(CONNECT_TIMEOUT, timeout),
                                allow_redirects=False, stream=True)
         except requests.Timeout:
             raise self._die(f"超過 {timeout:g} 秒沒有回應（{msg.get('method')}）")
@@ -163,10 +192,31 @@ class HttpSession:
             _close(r)
             raise McpError(f"遠端 MCP 說太頻繁了，{_snip(wait, 10)} 秒後再試")
         if code >= 400 or code < 200:
-            _close(r)
-            raise self._die(f"遠端 MCP 回了 HTTP {code}") if code >= 500 or code < 200 else \
-                McpError(f"遠端 MCP 不收這個請求（HTTP {code}）")
+            if code >= 500 or code < 200:
+                _close(r)
+                raise self._die(f"遠端 MCP 回了 HTTP {code}")
+            err = self._error_body(r)                # 新版的 400／404 帶 JSON-RPC 錯誤（版本不合…），探測要看代碼
+            raise McpError(f"遠端 MCP 不收這個請求（HTTP {code}）", code=err.get("code"), data=err.get("data"))
         return r
+
+    def _error_body(self, r) -> dict:
+        """4xx 的內容如果是一個 JSON-RPC 錯誤，回它的 error（最多讀 ERROR_BODY_MAX）；不是就回 {}。讀失敗不管。"""
+        chunks, size = [], 0
+        try:
+            for chunk in r.iter_content(8192):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > ERROR_BODY_MAX:
+                    return {}
+                chunks.append(chunk)
+            msg = json.loads(b"".join(chunks).decode("utf-8", "replace") or "null")
+        except (requests.RequestException, ValueError):
+            return {}
+        finally:
+            _close(r)
+        err = msg.get("error") if isinstance(msg, dict) else None
+        return err if isinstance(err, dict) and isinstance(err.get("code"), int) else {}
 
     def _body(self, r) -> str:
         chunks, size = [], 0
@@ -212,9 +262,14 @@ class HttpSession:
             msg["params"] = params
         _close(self._post(msg, DEFAULT_TIMEOUT))     # 202 Accepted，沒有內容
 
-    def request(self, method: str, params: Optional[dict] = None, timeout: float = DEFAULT_TIMEOUT) -> dict:
+    def request(self, method: str, params: Optional[dict] = None, timeout: float = DEFAULT_TIMEOUT,
+                probe: bool = False) -> dict:
+        """新版（self.modern）：params 自動蓋上 _meta。probe＝探新舊版的 server/discover（HTTP 一定有回應，
+        跟一般請求一樣；只差在「不支援這個版本」不要求重連）。"""
         if self.dead is not None:
             raise McpError(self.dead, fatal=True)
+        if self.modern:
+            params = mcp_version.stamp(params, self.protocol or mcp_version.MODERN_VERSIONS[0], _client_info())
         rid = next(self._ids)
         msg: Dict[str, Any] = {"jsonrpc": "2.0", "id": rid, "method": method}
         if params is not None:
@@ -222,7 +277,12 @@ class HttpSession:
         with self._lock:
             self.busy += 1
         try:
-            r = self._post(msg, timeout)
+            try:
+                r = self._post(msg, timeout)
+            except McpError as e:
+                if self.modern and not probe and e.code == mcp_version.UNSUPPORTED_VERSION:
+                    raise McpError(e.message, code=e.code, data=e.data, retry=True)   # 伺服器換版了：重新探測再試一次
+                raise
             if method == "initialize":
                 sid = r.headers.get("Mcp-Session-Id")
                 if sid is not None:
@@ -245,11 +305,14 @@ class HttpSession:
         if reply is None:
             raise self._die(f"遠端 MCP 的回應裡沒有 {method} 的結果")
         if isinstance(reply.get("error"), dict):
-            err = reply["error"]
-            raise McpError(f"工具伺服器回了錯誤：{_snip(err.get('message') or '沒有說明', 200)}（代碼 {err.get('code')}）")
+            raise rpc_error(self, reply["error"], probe)
         result = reply.get("result")
         if not isinstance(result, dict):
             raise McpError("工具伺服器回的結果不是物件")
+        if self.modern:
+            problem = mcp_version.result_problem(result)
+            if problem:
+                raise McpError(problem)
         if method == "initialize" and isinstance(result.get("protocolVersion"), str) and \
                 _visible_ascii(result["protocolVersion"]):
             self.protocol = result["protocolVersion"]

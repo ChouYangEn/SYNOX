@@ -173,6 +173,14 @@ SYNOX 沒開的時候，它照同一份提醒資料到點就跳視窗、送 Tele
 
 作者怎麼寫：[sdk.md「摘要卡」](sdk.md#摘要卡webglance讓你的工具出現在--面板)。
 
+## 收件夾：別的程式丟來的紙條（ADR 0068）
+
+別的程式可以丟一張 JSON 紙條到這台電腦的收件夾（`%LOCALAPPDATA%\SYNOX\inbox\<名字>\new\`，格式見 [tool-protocol.md](tool-protocol.md)「紙條」）。runtime 任務 `system.notify.inbox` 每 15 秒看一次（`notify/inbox.py`），把它放進擁有者的通知清單：`kind: "inbox"`、開頭「📮 來源未驗證：自稱是「名字」」、純文字、**沒有按鈕**。**不經 `Hub.notify`**（所以不送 Telegram／Discord）、不跳電腦提醒視窗、不給 AI。
+
+- 只收擁有者在這台電腦開的名字：`python -m synox inbox allow <名字>`／`deny <名字>`／`list`（存在 `data/inbox.json`）。
+- SYNOX 以系統管理員身分（或系統服務）在跑時整個不讀；伺服器版沒有。
+- 先把紙條搬進 SYNOX 自己的處理區再檢查（不收連結、硬連結、超過 16 KB、檔名不對、超過一天的）；每個名字每分鐘最多 3 則、全部 10 則，多的合併成一則「還有 N 張略過了」。
+
 ## 網頁 API（`synox/notify/web_api.py`）
 
 | 方法與路徑 | 做什麼 |

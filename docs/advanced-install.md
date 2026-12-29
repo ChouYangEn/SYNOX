@@ -181,7 +181,7 @@ docker compose up -d        # 資料在 volume，不受影響
 |---|---|---|
 | 沒有螢幕的機器（SSH／VPS／NAS） | ✅ | 文字版 `synox init`、`synox run --no-browser`（環境變數 `SYNOX_NO_BROWSER=1` 也行）、`synox open` 印連結。網頁只綁 `127.0.0.1`；從別台用要自己架反向代理＋TLS 並設 `web.public_url`（[security.md](security.md)「網頁介面」），**不要**把 8830 直接開出去 |
 | 伺服器版（一群人用） | ✅ | `config.json` 的 `"mode": "server"`（`init --mode server` 或精靈第一頁）。這是「誰能用」的模式，跟有沒有螢幕無關：訪客／成員／管理員、每人一份資料、成員的 AI 月額度。營運者看得到所有人的資料，見 [security.md](security.md)「伺服器版」 |
-| 哨兵模式（SYNOX Link：一台當主控台派任務，其他電腦當哨兵執行） | ⏳ | 實驗中，**在另一個分支，還沒合進 `dev`**；這一版的 `synox` 沒有 `link` 子指令，`config.json` 寫 `link` 也不會生效 |
+| 哨兵模式（SYNOX Link：一台當主控台派任務，其他電腦當哨兵執行） | ⏳ | 實驗中，**在另一個分支，還沒合進 `dev`**；`config.json` 寫 `link` 不會生效。注意：這一版的 `synox link` 是「連接這台電腦上的本機服務」（[pack-format.md](pack-format.md)「連接的本機服務」，ADR 0039／0067），**不是**哨兵模式 |
 
 ---
 
@@ -189,7 +189,7 @@ docker compose up -d        # 資料在 volume，不受影響
 
 | 平台 | 狀態 | 怎麼做 |
 |---|---|---|
-| Windows：登入後自動開 | ✅ | 精靈勾「開機自動啟動」→ 在啟動資料夾（`shell:startup`）放 `SYNOX.cmd`（路徑有中文時是 `SYNOX.lnk`），內容是 `Start.bat --no-browser`（[`src/synox/wizard/shortcuts.py`](../src/synox/wizard/shortcuts.py)）。刪掉那個檔就不會自動開。這是「使用者登入後」開一個最小化視窗，**不是** Windows 服務 |
+| Windows：登入後自動開 | ✅ | 精靈勾「開機自動啟動」（或 `synox autostart on`）→ Windows 工作排程器的「登入時」工作，以一般權限開監工，當掉會自己重開（[docs/autostart.md](autostart.md)、[ADR 0070](adr/0070-autostart-supervisor-tray.md)）。這是「使用者登入後」才跑，**不是** Windows 服務。以前的做法（啟動資料夾的 `SYNOX.cmd`）已經不再建立 |
 | Windows 服務（不用登入就跑） | ⏳ | 沒有做 |
 | Docker | 🧪 | compose 已設 `restart: unless-stopped`＋健康檢查；宿主開機時 Docker 起來就會跟著起來 |
 | Linux systemd | 🧪 | repo **沒有附** unit 檔（測試裡的 systemd 是工具沙盒的 `systemd-run`，不是服務）。前景的 `synox run` 在 Linux 跑得起來，可以自己寫一個，下面是範例（沒有實際用 systemd 跑過） |

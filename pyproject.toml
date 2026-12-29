@@ -20,6 +20,9 @@ llm = ["ntu_easy_llm @ https://github.com/ChouYangEn/ntu_easy_llm/releases/downl
 # LLOP (LocalLLMOutsiderProvider) as a model source, through ntu_easy_llm: its [llop] extra pins the LLOP SDK by
 # its release wheel URL. SYNOX itself never imports llmop.
 llop = ["ntu_easy_llm[llop] @ https://github.com/ChouYangEn/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
+# Tray icon for the sign-in autostart (docs/adr/0070): optional; without it SYNOX works the same, just no tray icon.
+# pystray is LGPL-3.0, used as an unmodified pip package. Install: python -m synox deps sync --add tray
+tray = ["pystray==0.19.5", "Pillow>=10"]
 
 [project.scripts]
 synox = "synox.__main__:main"

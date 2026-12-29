@@ -169,6 +169,12 @@ function Remove-Runtime {
 }
 
 function Stop-Synox {
+    if (Test-Path -LiteralPath $VenvPy) {
+        # 登入時自動啟動（docs/adr/0070）：刪掉這一份的排程工作；監工與托盤也停掉（--for-update＝等到真的結束，.venv 才刪得掉）
+        $env:PYTHONIOENCODING = 'utf-8'
+        try { & $VenvPy -m synox -q autostart off | Out-Null } catch { }
+        try { & $VenvPy -m synox -q stop --for-update | Out-Null } catch { }
+    }
     $p = Running-Pid
     if (-not $p) { return }
     Say (Tr 'stopping' $p)

@@ -63,7 +63,7 @@ from isdtelekit.core.registry import DANGER, READ, WRITE, Field
 from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
-from synox.packs import envs, kit, packwarn, render
+from synox.packs import envs, kit, link_jobs, packwarn, quiet_jobs, render
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -166,15 +166,22 @@ class Pack:
     app_exports: Dict[str, Callable] = field(default_factory=dict, repr=False)
     # 額度查詢（ADR 0066；SDK 0.2.7）：pack.json quota 宣告、install 裡 pack.quota_oracle(fn) 登記的函式（重新載入＝新的 Pack，自然清空）
     quota_fn: Optional[Callable] = field(default=None, repr=False)
+    # 連接的本機服務（ADR 0039、0067；packs/link.py）：packs.lock 那一筆的 link 區塊（綁定、寫入權…）；不是連接的＝None
+    link: Optional[dict] = field(default=None, repr=False)
 
     def tampered_since_load(self) -> List[str]:
-        """載入之後檔案被改過嗎（審查 B #D）：有鎖的 pack 每次叫 cli／開 mcp stdio 子程序之前問；[]＝對得上（或沒鎖：只有出廠的會這樣載入）。"""
-        if self.live is None:
-            return []
-        try:
-            return self.live.changes()
-        except Exception as e:                   # 對不了就不能說它沒被改
-            return [f"檢查失敗：{type(e).__name__}: {e}"]
+        """載入之後檔案被改過嗎（審查 B #D）：有鎖的 pack 每次叫 cli／開 mcp stdio 子程序之前問；[]＝對得上（或沒鎖：只有出廠的會這樣載入）。
+        連接的本機服務另外對綁定（解析後的直譯器、外部程式、資料夾的真實路徑；ADR 0067 決定 3）。"""
+        out: List[str] = []
+        if self.live is not None:
+            try:
+                out = list(self.live.changes())
+            except Exception as e:               # 對不了就不能說它沒被改
+                out = [f"檢查失敗：{type(e).__name__}: {e}"]
+        if self.link is not None:
+            from synox.packs import link as pack_link
+            out += pack_link.binding_changes({"link": self.link}, self.manifest)
+        return out
 
     def secret(self, name: str, user=None) -> Optional[str]:
         """使用者在 Web UI「連接」填的值（pack.json auth.fields 的 name）；沒填回 None。
@@ -337,10 +344,11 @@ class PackStatus:
     folder: str
     status: str                 # loaded｜connector｜disabled｜invalid｜missing｜incompatible｜error｜tampered｜rejected｜unapproved
     #                             ｜unaccepted（標記警告還沒確認，ADR 0041）
+    #                             ｜changed｜blocked-elevated（連接的本機服務，ADR 0039、0067；packs/link.py）
     detail: str = ""
     kind: str = ""
     version: str = ""
-    lock: str = ""              # locked｜unlocked｜tampered（packs.lock，第 3 關）
+    lock: str = ""              # locked｜unlocked｜tampered｜changed（packs.lock，第 3 關；changed＝連接的本機服務）
     scan: str = ""              # 相容用，永遠是 ""（以前伺服器版沒鎖的 pack 載入時補掃；現在沒鎖＝unapproved、不載入）
     # pack.json 的標記警告（ADR 0041，packwarn.for_agent 的形狀）；不管有沒有載入都帶著（設定頁、doctor 顯示）
     warnings: List[dict] = field(default_factory=list)
@@ -664,6 +672,12 @@ def _caller_kind() -> str:
     return origin.current().kind
 
 
+def _caller_local() -> str:
+    """"1"＝這台電腦送來的（Origin.local：終端機，或過了 guard.web_api.is_local 的網頁）；其他一律 "0"。"""
+    from synox.guard import origin
+    return "1" if origin.current().local else "0"
+
+
 def context_env(m: Manifest, config, values: Dict[str, str], secret_fields=()) -> Dict[str, str]:
     """synox_sdk 的 context()／secret() 讀的環境變數（每次呼叫照下令的人；蓋過 pack 自己寫的同名變數）：
     SYNOX_USER_DATA_DIR、SYNOX_TG_ID、SYNOX_MODE（personal｜server）、SYNOX_PACK_DIR、SYNOX_PACK_NAME，
@@ -673,6 +687,8 @@ def context_env(m: Manifest, config, values: Dict[str, str], secret_fields=()) -
            "SYNOX_PACK_DIR": values.get("pack_dir") or m.folder, "SYNOX_PACK_NAME": m.name,
            # 誰叫的（ADR 0025 §2；synox_sdk 的 caller()／require_human() 讀）：只有種類，看得到、改不了
            "SYNOX_CALLER": _caller_kind(),
+           # 是不是這台電腦送來的（ADR 0067「本機的請求」；synox_sdk 的 caller().local 讀）：經中繼／對外網址的網頁是 "0"
+           "SYNOX_CALLER_LOCAL": _caller_local(),
            # P7：packs.lock 鎖每一個檔（含 __pycache__）；子程序的 python 不准在 pack 資料夾裡寫 .pyc
            "PYTHONDONTWRITEBYTECODE": "1",
            # 審查 C #C2：子程序的 python 不讀使用者層的 site-packages（%APPDATA%\Python、~/.local 裡的 .pth 會在
@@ -729,7 +745,10 @@ def _install_cli(app, pack: Pack) -> None:
         box = sandbox.box_for(config, m)
         return box, sandbox.view_for(box, ph)
 
-    def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None) -> "JsonCli":
+    def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None,
+                 runtime_max: Optional[float] = None, quiet: str = "") -> "JsonCli":
+        # quiet：指令名（"log": false 的連接服務指令；packs/quiet_jobs.py）——輸出不留在 job_logs、錯誤訊息不帶輸出
+        # runtime_max：長工作的硬上限（packs/link_jobs.py）——沙盒的 RuntimeMaxSec 要等於它，不是閒置秒數
         # 運行空間（synox/sandbox.py，PERM-7；選了容器＝ContainerSandbox，S1）：照宣告算範圍，交給後端包一層（none＝原樣）
         box, view = box_view or boxed(ph)
         cwd = os.path.normpath(os.path.join(m.folder, substitute(m.cli.get("cwd") or ".", ph)))   # 本機的（引擎用戶端也在這裡跑）
@@ -737,17 +756,33 @@ def _install_cli(app, pack: Pack) -> None:
         env.update(context_env(m, config, view, pack.secret_fields))
         env.update(tool_confirm.env_for(confirmed))      # 「已確認」只有這裡給（蓋過 cli.env）
         env.update(runtime.peer_env(app))                # SYNOX_PEER_STATUS：別人的狀態（只有 state 與時間）
+        if view.get("cancel_file"):                      # 長工作：程式看這個檔出現就該收尾（link_jobs.CANCEL_ENV）
+            env[link_jobs.CANCEL_ENV] = view["cancel_file"]
         if pack.secret_fields and pack.secrets is not None:
             # auth.fields 有寫 env 的 secret：只走子程序環境（keep_env 放行這個名字），永遠不進 argv
             env.update(pack.secrets.env_for(m.name, pack.secret_fields, user))
-        grants = sandbox.grants_for(m, config, ph, pass_env=keep_env)          # 本機的路徑（要掛哪些資料夾）
+        grants = sandbox.grants_for(m, config, ph, pass_env=keep_env,          # 本機的路徑（要掛哪些資料夾）
+                                    runtime_max=runtime_max)
         if box.name != "none":
             for folder in grants.write:            # 要掛進去的可寫資料夾得先存在
                 os.makedirs(folder, exist_ok=True)
         prefix, env = box.wrap(cli_prefix(m, view), env, cwd, grants)
-        return JsonCli(app.jobs, prefix, cwd=cwd, name=m.name,
-                       timeout=float(m.cli.get("timeout", 120)), json_flag=m.cli.get("json_flag", "--json"),
+        options = dict(cwd=cwd, name=m.name,
+                       # 逾時一律不超過 SYNOX 的天花板（4 小時；ADR 0067「長工作」）
+                       timeout=min(float(m.cli.get("timeout", 120)), link_jobs.HARD_MAX_S),
+                       json_flag=m.cli.get("json_flag", "--json"),
                        env_extra=env or None, keep_env=keep_env)
+        if quiet:
+            return quiet_jobs.QuietCli(app.jobs, prefix, data_dir=config.data_dir, label=f"{m.name}.{quiet}",
+                                       **options)
+        return JsonCli(app.jobs, prefix, **options)
+
+    def quiet_name(c: Optional[dict]) -> str:
+        """這個指令宣告了 "log": false、而且是連接的本機服務 → 指令名；其他（含裝進來的工具）＝""（照舊留紀錄）。"""
+        return str(c.get("name") or "") if pack.link is not None and quiet_jobs.is_quiet(c) else ""
+
+    if pack.link is not None and any(quiet_jobs.is_quiet(c) for c in m.commands):
+        quiet_jobs.purge(config.data_dir)          # 上次當掉或刪不掉留下來的輸出（正在跑的不碰）
 
     def not_connected(user) -> str:
         """必填的 secret 還沒填：回一句話（空字串＝可以跑）。"""
@@ -768,11 +803,16 @@ def _install_cli(app, pack: Pack) -> None:
             logging.exception("[PACKS] reply to %s failed", chat_id)
 
     def changed_files() -> str:
-        """載入之後 pack 的檔案被換過（跟 packs.lock 對不上）：回一句人話、通知擁有者一次（空字串＝可以跑）。"""
+        """載入之後 pack 的檔案被換過（跟 packs.lock 對不上）：回一句人話、通知擁有者一次（空字串＝可以跑）。
+        連接的本機服務（宣告或綁定變了）＝changed：同樣不執行、通知一次、說要在這台電腦重新核准。"""
         changes = pack.tampered_since_load()
         if not changes:
             return ""
         logging.error("[PACKS] %s changed after load, refusing to run: %s", m.name, changes)
+        if pack.link is not None:
+            from synox.packs import link as pack_link
+            pack_link.notice_changed(app, config, m, changes)
+            return pack_link.changed_text(m)
         _tamper_notice(app, config, m, changes)
         return tampered_text(m, changes)
 
@@ -850,16 +890,27 @@ def _install_cli(app, pack: Pack) -> None:
                 if uses_prefs else ""
             if prefs_path:
                 ph = dict(ph, prefs_file=prefs_path)
+            # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
+            # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
+            long_spec = (by_name.get(cmd.name) or {}) if pack.link is not None else {}
+            long_job = link_jobs.is_long(long_spec)
+            cancel_file = ""
             try:
+                if long_job:
+                    cancel_file = link_jobs.new_cancel_file(config.data_dir)
+                    ph = dict(ph, cancel_file=cancel_file)
                 box_view = boxed(ph)
-                cli = make_cli(ph, user, confirmed, box_view)
+                cli = make_cli(ph, user, confirmed, box_view,
+                               runtime_max=link_jobs.limits_of(long_spec)[1] if long_job else None,
+                               quiet=quiet_name(by_name.get(cmd.name)))
                 view = box_view[1]                      # 容器裡跑：{user_data_dir} 這些是容器裡的路徑
                 argv = build_argv(cmd.argv, {**values, **view})
-                timeout = {"timeout": cmd.timeout} if cmd.timeout else {}
+                timeout = {"timeout": min(float(cmd.timeout), link_jobs.HARD_MAX_S)} if cmd.timeout else {}
                 if stdin_template:
                     timeout["stdin"] = substitute(stdin_template, {**values, **view})
             except Exception:
                 habits.remove_prefs_file(prefs_path)
+                link_jobs.drop_cancel_file(cancel_file)
                 raise
             done = bridge._started()
 
@@ -892,15 +943,45 @@ def _install_cli(app, pack: Pack) -> None:
                     habits.remove_prefs_file(prefs_path)
                     done.set()
 
+            # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
+            serial = pack.link is not None and cmd.effect in (WRITE, DANGER)
+
             def call_and_finish():
                 try:
-                    reply = cli.call(*argv, **timeout)
+                    if serial:
+                        from synox.packs import link as pack_link
+                        busy = link_jobs.manager(app).busy_text(m.name, m.group)
+                        if busy:                         # 長工作占著寫入：直接說，不排隊等好幾個小時
+                            habits.remove_prefs_file(prefs_path)
+                            say(api, chat_id, busy)
+                            done.set()
+                            return
+                        with pack_link.lock_for(pack):
+                            reply = cli.call(*argv, **timeout)
+                    else:
+                        reply = cli.call(*argv, **timeout)
                 except Exception:
                     habits.remove_prefs_file(prefs_path)
                     raise
                 finish(reply)
 
             try:
+                if long_job:
+                    from synox.packs import link as pack_link
+
+                    def cleanup():
+                        habits.remove_prefs_file(prefs_path)
+                        done.set()
+                    _job, text = link_jobs.manager(app).start(
+                        pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
+                        spec=long_spec, api=api, chat_id=chat_id, user=user, finish=finish, cleanup=cleanup,
+                        write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file)
+                    say(api, chat_id, text)
+                    return
+                if cmd.background and serial:
+                    say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
+                    app.tasks.run(call_and_finish, name=f"pack-{m.name}-{cmd.name}")
+                    return
                 if cmd.background:
                     say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
                     cli.start(*argv, on_done=finish, **timeout)
@@ -929,7 +1010,8 @@ def _install_cli(app, pack: Pack) -> None:
             box_view = boxed(ph)
             # timeout：摘要卡（ADR 0060）給一個短的期限，子程序到了就被 JobRunner 收掉；面板照舊用 cli.timeout
             limit = {} if timeout is None else {"timeout": float(timeout)}
-            reply = make_cli(ph, user, None, box_view).call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
+            cli = make_cli(ph, user, None, box_view, quiet=quiet_name(c))
+            reply = cli.call(*build_argv(c.get("argv") or [], box_view[1]), **limit)
             return reply.data if reply.ok else {"ok": False, "error": reply.error}
         fn.synox_takes_timeout = True          # web/glance.py 看到這個才傳 timeout（python pack 的 fn 只收 user）
         return fn
@@ -976,6 +1058,8 @@ def _install_cli(app, pack: Pack) -> None:
                            # 網頁工具頁的表單說明（pack.json fields[].help；只給人看，不進 AI 的 schema）
                            "help": {f["name"]: f["help"] for f in c.get("fields") or []
                                     if isinstance(f.get("help"), str) and f["help"].strip()}}
+    if pack.link is not None and any(link_jobs.is_long(c) for c in m.commands):
+        link_jobs.install_leaves(app, pack)        # /<群組>_jobs、/<群組>_cancel_job（ADR 0067「長工作」）
 
 
 def tampered_text(m: Manifest, changes: List[str]) -> str:
@@ -1141,7 +1225,7 @@ def data_upgrade_problem(config, m: Manifest, vault=None, lock_state: str = "", 
     from synox.datastore import packdata
     locked = None
     if lock_state == pack_lock.LOCKED:
-        locked = dict((pack_lock.entry(config.data_dir, m.name) or {}).get("files") or {})
+        locked = pack_lock.files_of(pack_lock.entry(config.data_dir, m.name))
     result = packdata.ensure(m, config, vault, locked=locked, runner=runner)
     if result.action == "upgraded":
         logging.info("[PACKS] %s: data upgraded %s -> %s", m.name, result.before, result.after)
@@ -1177,6 +1261,15 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
                             m.name)
             _unapproved_notice(app, config, m, folder)
             continue
+        record = pack_lock.entry(config.data_dir, m.name)
+        linked = pack_lock.is_linked(record)
+        if linked:
+            # 連接的本機服務（ADR 0039、0067）：提權、收緊表、宣告資料夾或綁定變了（changed）＝不載入
+            from synox.packs import link as pack_link
+            gate = pack_link.load_gate(app, config, m, folder, record, item.lock, changes)
+            if gate:
+                item.status, item.detail = gate
+                continue
         too_old = synox_problem(m)                 # requires.synox：版本不合就不載入
         if too_old:
             item.status, item.detail = "incompatible", too_old
@@ -1233,9 +1326,11 @@ def load_all(app, config, vault=None, dirs=PACK_DIRS) -> LoadReport:
         pack = Pack(m, store, app, config.data_dir, config=config,
                     secret_fields=pack_secrets.managed_fields(m), secrets=secret_store)
         if item.lock == pack_lock.LOCKED:
-            record = pack_lock.entry(config.data_dir, m.name) or {}
-            pack.locked_files = dict(record.get("files") or {})
+            record = record or {}
+            pack.locked_files = pack_lock.files_of(record)
             pack.live = pack_lock.live_check(record, folder)
+            if linked:
+                pack.link = dict(record["link"])
         group_rules = {**pack_group_policy(app, config, m, server), **surface_policy(m)}
         boxed_out = sandbox.restricted_reason(config, m)   # 要沙盒卻沒有真隔離 → 只給擁有者（PERM-7）
         boxed_out = boxed_out or trust_reason(config, m)   # 伺服器版第三方 python pack → 只給擁有者（PERM-8）

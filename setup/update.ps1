@@ -172,13 +172,18 @@ function Get-InstalledVersion {
 
 function Stop-Synox {
     Say (T 'stopping')
-    try { & $VenvPy -m synox -q stop | Out-Host } catch { }
+    # --for-update（docs/adr/0070）：先寫更新記號，監工不會把 SYNOX 開回來；連托盤一起停，等到真的結束才回來（.venv 不被鎖）
+    try { & $VenvPy -m synox -q stop --for-update | Out-Host } catch { }
     Start-Sleep -Seconds 3                                   # 讓 Windows 放開檔案
 }
 
 function Start-Synox {
+    # 清掉更新記號；有設「登入時自動啟動」（docs/adr/0070）就請工作排程器開監工（它開 SYNOX 與托盤），回 0；沒有設回 3
+    $resumed = $false
+    try { & $VenvPy -m synox -q autostart resume | Out-Host; $resumed = ($LASTEXITCODE -eq 0) } catch { }
     if (-not (Test-Path -LiteralPath (Join-Path $Root 'config.json'))) { return }
     Say (T 'starting')
+    if ($resumed) { return }
     try {
         if ($FromWeb) {
             # 網頁開著、會自己接回來（問 /alive）：不要再多開一個瀏覽器分頁
