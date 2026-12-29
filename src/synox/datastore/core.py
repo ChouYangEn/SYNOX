@@ -10,6 +10,7 @@ SYNOX 核心自己的持久化資料：登記了哪些檔、各自目前的版�
     config.json            頂層 "schema_version"（新加；0→1 只補版本號）
     data/packs.lock        頂層 "version"（早就有，沿用；0→1 補上 packs 物件；1→2 連接的本機服務的 link.writer，ADR 0067）
     data/pack_data.json    頂層 "schema_version"（新檔：工具資料的版本登記表，packdata.py）
+    data/cards.json        頂層 "schema_version"（新檔：摘要卡放在哪一則訊息，synox/cards.py、ADR 0077）
 
 **改這些檔的格式＝在這裡加一個遷移步驟（current+1、@X.step(舊版)）＋測試**（AGENTS.md）。
 寫這些檔的程式一律先過 X.upgrade_data(data)：寫出去的永遠是目前的格式與版本號；檔案比較新就拒絕寫。
@@ -77,9 +78,22 @@ def _inbox_0_to_1(data: dict) -> dict:
     return data
 
 
+# data/cards.json（新檔，ADR 0077）：每張摘要卡現在放在哪一則訊息（synox/cards.py）。只有雜湊過的鍵、通道名、聊天與訊息編號、
+# 時間——沒有卡的內容。頂層 "schema_version"；0→1 補上 places 物件
+CARDS = Chain("cards.json", current=1, title="摘要卡放在哪一則 cards.json")
+
+
+@CARDS.step(0)
+def _cards_0_to_1(data: dict) -> dict:
+    if not isinstance(data.get("places"), dict):
+        data["places"] = {}
+    return data
+
+
 # 每個檔用原本寫它的程式的縮排（config.json：wizard.write_config；packs.lock：SDK 的 jsonstore）
 CONFIG_CODEC = JsonCodec(indent=2)
-DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON))
+DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON),
+              ("cards.json", CARDS, JSON))
 
 
 def upgrade_config(path: str, *, dry_run: bool = False) -> Outcome:
