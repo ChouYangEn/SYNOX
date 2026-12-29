@@ -185,6 +185,7 @@ def _l1(rep: Report, res: dict, at: int, total_lines: int, exit_code: Optional[i
             rep.problems.append("\"failure\" 要是 {\"v\": 1, …}")
         elif res.get("code") not in author.FAILURE_CODES:
             rep.problems.append(f"失敗信封 v1 的 code {res.get('code')!r} 不在固定的類別碼裡（SYNOX 當 unclassified）")
+    _card(rep, res)
     for key in ("message", "error"):
         if key in res and not isinstance(res[key], str):
             rep.problems.append(f"結果的 \"{key}\" 要是字串")
@@ -207,6 +208,18 @@ def _l1(rep: Report, res: dict, at: int, total_lines: int, exit_code: Optional[i
                               "記得 L3 只給已經在跑的服務（start 自己開的背景程序會被 SYNOX 收掉）")
     elif state in TASK_STATES and isinstance(state, str) and "job_id" not in res:
         rep.notes.append("有 status 卻沒有 job_id：L3 的回覆要兩個都有")
+
+
+def _card(rep: Report, res: dict) -> None:
+    """結果信封的 "card"（聊天裡的摘要卡，ADR 0077）：照 SYNOX 同一份規則（packs/cards.problems）看形狀。"""
+    if "card" not in res:
+        return
+    from synox.packs import cards as pack_cards
+    if res.get("ok") is False:
+        rep.notes.append("失敗的結果帶 card：SYNOX 不會畫（只有成功的結果才畫卡）")
+    rep.problems.extend(f"card：{p}" for p in pack_cards.problems(res.get("card")))
+    rep.notes.append("有 card：pack.json 那個指令要寫 \"card\": true，SYNOX 才畫；按鈕的指令要列在 \"cards\": {\"actions\": [...]}"
+                     "（synox-sdk check <資料夾> 會對照）")
 
 
 def _l2(rep: Report, lines: List[str], event_after_result: bool) -> None:
