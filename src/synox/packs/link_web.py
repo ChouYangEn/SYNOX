@@ -9,6 +9,7 @@
     POST /api/packs/link/reapprove    {"name", "publisher", "accept_warnings"}：重新核准（寫入權退回關）→ 重新載入
     POST /api/packs/link/unlink       {"name"}：取消連接（服務的檔一個都不動）→ 重新載入
     POST /api/packs/link/writer       {"name", "on": true|false}：寫入權（馬上生效，不用重新載入）
+    POST /api/packs/link/output_alive {"name", "on": true|false}：「舊程式有在印東西就算活著」（暫定；下一個長工作起生效）
 
 規則（tests/test_pack_link_web.py）：
 - 都要登入；POST 都要 CSRF／Origin（server.route 先擋過）。**只有擁有者**。
@@ -40,7 +41,7 @@ STAGE_TTL_S = 900
 MAX_FOUND = 10
 MAX_STAGED = 20
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-ACTIONS = ("stage", "confirm", "reapprove", "unlink", "writer")
+ACTIONS = ("stage", "confirm", "reapprove", "unlink", "writer", "output_alive")
 TEXT = {
     "owner": "只有擁有者能做這件事。",
     "not_here": "這件事只能在跑 SYNOX 的這台電腦上做（打開這台電腦上的 SYNOX 網頁，或用終端機 python -m synox link）。",
@@ -284,7 +285,7 @@ def route(ui, user, session, method: str, path: str, headers, body: bytes):
         return _err(400, TEXT["bad_body"], "bad_body")
     try:
         return {"stage": stage, "confirm": confirm, "reapprove": reapprove, "unlink": unlink,
-                "writer": writer}[action](ui, user, session, data)
+                "writer": writer, "output_alive": output_alive}[action](ui, user, session, data)
     except pack_link.LinkError as e:
         return _refused(e)
 
@@ -439,6 +440,18 @@ def writer(ui, user, session, data: dict):
                                  unlock=unlock_of(ui, user) if on else None)
     return _json(200, {"ok": True, "name": name, "writer": block.get("on") is True,
                        "writer_text": pack_link.WRITER_TEXT[block.get("on") is True]})
+
+
+def output_alive(ui, user, session, data: dict):
+    """「舊程式有在印東西就算活著」開關（ADR 0067，暫定；跟寫入權一樣只在這台電腦、開要解鎖）。"""
+    name = _name(data)
+    on = data.get("on")
+    if not name or not isinstance(on, bool):
+        return _err(400, TEXT["bad_body"])
+    block = pack_link.set_output_alive(ui.config.data_dir, name, on, by=user.tg_id, via=VIA,
+                                       unlock=unlock_of(ui, user) if on else None)
+    return _json(200, {"ok": True, "name": name, "output_alive": block.get("on") is True,
+                       "output_alive_text": pack_link.OUTPUT_ALIVE_TEXT[block.get("on") is True]})
 
 
 __all__ = ["route", "handles", "list_view", "is_here", "unlock_of"]

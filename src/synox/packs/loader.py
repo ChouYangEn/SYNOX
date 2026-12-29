@@ -1013,7 +1013,8 @@ def _install_cli(app, pack: Pack) -> None:
                     _job, text = link_jobs.manager(app).start(
                         pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
                         spec=long_spec, api=api, chat_id=chat_id, user=user, finish=finish, cleanup=cleanup,
-                        write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file)
+                        write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file,
+                        output_alive=pack_link.output_alive_on(config.data_dir, m.name))
                     say(api, chat_id, text)
                     return
                 if cmd.background and serial:

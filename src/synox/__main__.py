@@ -23,7 +23,7 @@ python -m synox <指令>
             ｜packs rollback <name>（_removed 裡最近一份舊版搬回、鎖改回）
             ｜packs env rebuild <name>（重建 runtime.python／node = auto 的環境，data/envs/<name>/）
   link      link <資料夾> [--yes] [--trust-publisher NAME]：連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關。
-            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off]
+            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off｜output-alive <名字> on|off]
   filetype  filetype register｜unregister｜status：.synoxpack 的檔案關聯（圖示、點兩下＝Install-Pack.bat；HKCU，
             Setup.bat／Uninstall.bat 叫；印出動了哪些機碼）
   connect   connect <pack> [--user ID] [--clear]：把 pack 要的帳號存進保管箱（密碼用 getpass，不經聊天）
@@ -1755,8 +1755,10 @@ def main(argv=None) -> int:
     p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
     p = sub.add_parser("unlink", help="取消連接一個本機服務（不碰服務的任何檔）")
     p.add_argument("name", help="名字（python -m synox links 看得到）")
-    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off")
-    p.add_argument("links_cmd", nargs="?", default="status", choices=["status", "show", "reapprove", "writer"])
+    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off｜"
+                                     "output-alive <名字> on|off")
+    p.add_argument("links_cmd", nargs="?", default="status",
+                   choices=["status", "show", "reapprove", "writer", "output-alive"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("state", nargs="?", default=None, choices=["on", "off"])
     p.add_argument("--trust-publisher", default=None, metavar="NAME", help="reapprove：一字不差輸入 pack.json 的 publisher")

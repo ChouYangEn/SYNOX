@@ -15,6 +15,8 @@
   · 硬上限＝JobRunner 的 timeout（process.wait 到時間就收整棵樹；**沒有任何方法延長**，程式印什麼都一樣）。
   · 閒置上限＝JobRunner 的 deadline；看到「有進度」的事件就用 extend() 把 deadline 推到「現在＋閒置上限」。
     多久沒有新進度＝deadline 到了＝JobRunner 收整棵樹。
+- 「舊程式有在印東西就算活著」（擁有者 2026-12-29 決定、**暫定**；ADR 0067）：那個服務在設定裡開了
+  （`link.output_alive_on`，預設關），長工作**任何新的輸出**（不只進度事件）都讓閒置計時重來；硬上限照舊延不了。
 - 同一個服務一次一個長工作；長工作只能放在寫入類指令（link.tighten_problems 擋），跑的時候占著那個服務的寫入
   （ADR 0067 決定 6）：同一個服務的其他寫入直接回「正在做長工作」，不會排隊等好幾個小時。
 - 取消（人下的、SYNOX 關掉）：先建一個「取消檔」——每個長工作開始時用環境變數 SYNOX_CANCEL_FILE 告訴程式這個路徑
@@ -168,6 +170,7 @@ class LongJob:
     finished_at: Optional[datetime] = None
     quiet: bool = False                   # 宣告了 "log": false（packs/quiet_jobs.py）：失敗訊息不帶輸出
     group: str = ""                       # 聊天指令的群組（/<群組>_jobs；「在等你的」總表說去哪裡看，ADR 0075）
+    output_alive: bool = False            # 這個服務開了「有在印東西就算活著」（link.output_alive_on；只動閒置，硬上限照舊）
     _offset: int = field(default=0, repr=False)
     _buf: bytes = field(default=b"", repr=False)
     _mu: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -264,10 +267,12 @@ class LongJobs:
     # 開
     def start(self, *, pack: str, group: str, command: str, cli, args: List[str], stdin: Optional[str], spec: dict,
               api, chat_id, user, finish: Callable[[Any], None], cleanup: Callable[[], None],
-              write_lock: Optional[threading.Lock] = None, cancel_file: str = "") -> Tuple[Optional[LongJob], str]:
+              write_lock: Optional[threading.Lock] = None, cancel_file: str = "",
+              output_alive: bool = False) -> Tuple[Optional[LongJob], str]:
         """開一個長工作。回 (工作, 給人看的一句)；沒開成＝(None, 原因)（cleanup 已經叫過）。
         finish(reply)：結束（含閒置／硬上限收掉）時呼叫；取消的（人下的、SYNOX 關掉）不叫 finish、只叫 cleanup。
-        cancel_file：new_cancel_file() 給的路徑（loader 已經用 SYNOX_CANCEL_FILE 放進子程序的環境）。"""
+        cancel_file：new_cancel_file() 給的路徑（loader 已經用 SYNOX_CANCEL_FILE 放進子程序的環境）。
+        output_alive：這個服務開了「有在印東西就算活著」（任何新輸出都讓閒置重來；硬上限照舊）。"""
         idle, hard = limits_of(spec)
         runner = cli._jobs
         clock = getattr(runner, "_now", datetime.now)
@@ -286,7 +291,7 @@ class LongJobs:
                 return None, f"⏳ {pack} 正在寫別的東西，同一個服務一次只寫一件；等一下再叫。"
             job = LongJob(str(next(self._ids)), pack, command, chat_id, getattr(user, "tg_id", None),
                           idle, hard, clock(), grace=grace_of(spec), cancel_file=cancel_file, runner=runner,
-                          quiet=getattr(cli, "quiet", False) is True, group=group)
+                          quiet=getattr(cli, "quiet", False) is True, group=group, output_alive=output_alive is True)
             self._jobs[job.id] = job
             self._trim()
 
@@ -361,7 +366,8 @@ class LongJobs:
 
     # 讀輸出、算閒置
     def pump(self, job: LongJob) -> int:
-        """讀新的輸出、認事件；有進度就把閒置 deadline 推到「現在＋閒置上限」。回這次認到幾個事件。"""
+        """讀新的輸出、認事件；有進度（或開了 output_alive 時有任何新輸出）就把閒置 deadline 推到「現在＋閒置上限」。
+        回這次認到幾個事件。"""
         rj = job.runner_job
         if rj is None:
             return 0
@@ -386,6 +392,8 @@ class LongJobs:
                 if seen > MAX_EVENTS_PER_READ:
                     continue
                 moved = job.tracker.feed(event) or moved
+            if job.output_alive and chunk.strip():           # 開了「有在印東西就算活著」：任何新輸出都算（只動閒置）
+                moved = True
             working = job.state == WORKING
         if moved and working:
             self._touch(job)

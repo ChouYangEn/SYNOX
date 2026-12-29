@@ -562,3 +562,82 @@ def test_writer_off_means_no_long_job(tmp_path, make_bot):
     bot.say(OWNER_ID, "/ledger_note")
     bot.app.tasks.wait(5)
     assert runner.started == [] and any("只能讀" in t for t in bot.texts(OWNER_ID))
+
+
+# ── 舊程式的輸出當心跳（擁有者 2026-12-29 決定、暫定；每個服務一個開關、預設關）──────────────
+
+def test_plain_output_only_counts_when_the_service_turned_output_alive_on(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
+    job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 120})
+    assert job.output_alive is False
+    rj = job.runner_job
+    first = rj.deadline
+    runner.advance(100)
+    runner.write(rj.id, "舊程式印的一般文字")
+    jobs.pump(job)
+    assert rj.deadline == first                                     # 預設關：一般輸出不算
+    runner.procs[rj.id].exit(0)
+
+    runner2, jobs2 = FakeRunner(tmp_path / "b"), link_jobs.LongJobs()
+    run = Run()
+    job2, _t = jobs2.start(pack="svc", group="svc", command="note", cli=FakeCli(runner2), args=["note"], stdin=None,
+                           spec={"events": True, "idle_timeout": 120, "max_runtime": 600}, api=Api(), chat_id=1,
+                           user=None, finish=run.finish, cleanup=run.cleanup, output_alive=True)
+    rj2 = job2.runner_job
+    for _ in range(10):                                             # 每 100 秒印一行字：跑了 1000 秒都沒因閒置被收
+        runner2.advance(100)
+        runner2.write(rj2.id, "還在跑…")
+        jobs2.pump(job2)
+        assert rj2.deadline == runner2.now + timedelta(seconds=120)
+        runner2.check_deadlines()
+        assert not rj2.done.is_set()
+    assert rj2.timeout == 600                                       # 硬上限照舊：輸出只動閒置
+    runner2.advance(100)
+    runner2.write(rj2.id, "   \n")                                  # 只有空白不算
+    jobs2.pump(job2)
+    assert rj2.deadline < runner2.now + timedelta(seconds=120)
+    runner2.procs[rj2.id].exit(0)
+
+
+def test_output_alive_switch_is_local_only_needs_long_commands_and_resets_on_reapprove(tmp_path):
+    raw = manifest()
+    raw["cli"]["commands"].append(NOTE)
+    folder, data, _cfg, _ = do_link(tmp_path, tmp_path / "svc", raw=raw)
+    assert link.output_alive_on(data, "ledger") is False             # 預設關
+    with pytest.raises(link.LinkError):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="telegram", unlock=unlocked())   # 不是這台電腦
+    with pytest.raises(link.LinkError, match="解鎖"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked(enrolled=True))
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    assert link.output_alive_on(data, "ledger") is True
+    item = [i for i in link.links(data) if i["name"] == "ledger"][0]
+    assert item["long"] is True and item["output_alive"] is True
+    link.set_output_alive(data, "ledger", False, by=OWNER_ID, via="console")
+    assert link.output_alive_on(data, "ledger") is False
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    with open(os.path.join(folder, "run.py"), "a", encoding="utf-8") as f:
+        f.write("# edit\n")
+    with pytest.raises(link.LinkError, match="changed"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    link.reapprove("ledger", data, approved_by=OWNER_ID, via="console", publisher=manifest()["publisher"],
+                   unlock=unlocked())
+    assert link.output_alive_on(data, "ledger") is False             # 重新核准之後退回關
+
+
+def test_output_alive_needs_a_long_command(tmp_path):
+    _folder, data, _cfg, _ = do_link(tmp_path, tmp_path / "svc")
+    with pytest.raises(link.LinkError, match="長工作"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    assert [i for i in link.links(data) if i["name"] == "ledger"][0]["long"] is False
+
+
+def test_loader_passes_the_switch_to_the_long_job(tmp_path, make_bot, monkeypatch):
+    from isdtelekit.jobs import cli as jobs_cli
+    monkeypatch.setattr(jobs_cli.JsonCli, "call", lambda self, *a, **k: jobs_cli.CliReply(0, {"ok": True}))
+    bot, runner, data = _linked_bot(tmp_path, make_bot)
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    bot.say(OWNER_ID, "/ledger_note")
+    bot.app.tasks.wait(5)
+    job = link_jobs.manager(bot.app).list("ledger")[0]
+    assert job.output_alive is True
+    link_jobs.manager(bot.app).cancel(job.id)

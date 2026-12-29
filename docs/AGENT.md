@@ -404,7 +404,9 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     **長工作**（`commands[].events: true`；`packs/link_jobs.py`＋`packs/cli_events.py`，ADR 0067「長工作」）：硬上限是 JobRunner 的 `timeout`，
     **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`（600 秒）／`HARD_MAX_S`（6 小時，擁有者 2026-12-29 決定）只能往嚴改，要再放寬先問擁有者；
     沙盒的 `RuntimeMaxSec` 要等於硬上限；每個長工作要在 `procs` 帳本（SYNOX 關掉一起收，不活過重開）；讀輸出是 runtime 任務 `link.jobs`；
-    事件的文字不進 AI；只有宣告了 `events` 的指令才解析事件行。測試用假的 JobRunner（`tests/test_link_jobs.py`）。
+    事件的文字不進 AI；只有宣告了 `events` 的指令才解析事件行。
+    「有在印東西就算活著」（`link.output_alive`／`set_output_alive`，擁有者 2026-12-29 決定、**暫定**）：每個服務一個開關、預設關、只在這台電腦＋要解鎖＋核准有效、
+    重新核准退回關；開了也**只動閒置**（`pump` 的 `moved`），不准讓它碰硬上限、不准變成全域開關或預設開、不准套到沒宣告 `events` 的指令。測試用假的 JobRunner（`tests/test_link_jobs.py`）。
     **不留紀錄**（`commands[].log: false`；`packs/quiet_jobs.py`，ADR 0067 P1–P5）：只對連接的服務生效（`loader.quiet_name` 看 `pack.link`），
     輸出放 `data/job_quiet/`、讀完結果就 `scrub`（`job_logs` 只留摘要、錯誤不附輸出）；新增叫子程序的路（面板、背景、長工作以外的）也要走
     `make_cli(…, quiet=…)`，不要直接 `JsonCli(app.jobs, …)` 繞過。**本機的請求**（`Origin.local`，P6–P7）：只有 `console` 與過了
