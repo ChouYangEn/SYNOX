@@ -539,6 +539,7 @@ src/synox/tour/tours/basics.json
 src/synox/tray/__init__.py
 src/synox/tray/app.py
 src/synox/tray/logic.py
+src/synox/tray/notices.py
 src/synox/tutorials.py
 src/synox/update/__init__.py
 src/synox/update/check.py

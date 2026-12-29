@@ -413,7 +413,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     `guard.web_api.is_local` 的 `web` 是 true（`web/server.web_origin`）；不要用來源位址判斷、不要讓其他種類變成 true。測試 `tests/test_link_quiet.py`。
 39. **收件夾的紙條與進度事件只是資料**（[adr/0068](adr/0068-tool-protocol-and-inbox.md)，`notify/inbox.py`、`sdk/author.py`、`sdk/notes.py`、`sdk/protocol.py`）：
     紙條只進擁有者的通知清單（`hub.store.add`，`kind: "inbox"`、`actions=[]`、開頭「來源未驗證：自稱是…」）；**不經 `Hub.notify`**（不轉 Telegram／Discord）、
-    不跳電腦視窗、不交給 AI、不觸發任何動作。只收 `data/inbox.json` 裡擁有者開的名字；**SYNOX 提權（或查不出來）時整個不讀、不建**；
+    不跳提醒視窗、不交給 AI、不觸發任何動作；電腦提醒只有托盤的桌面通知，**只給寄件的名字**（`Inbox.desktop`→`tray/notices.put`，擁有者 2026-12-29 決定；不准把內文、按鈕、連結放進去）。只收 `data/inbox.json` 裡擁有者開的名字；**SYNOX 提權（或查不出來）時整個不讀、不建**；
     處理一律「先 rename 進 `inbox-work` 再 lstat（一般檔、不是 reparse point、`st_nlink == 1`、檔名白名單）→ 最多讀 16 KB＋1 → 刪（不跟連結）」，
     不要改成先檢查再搬、不要用 `open` 直接讀 `new/` 裡的檔。掃描只能是 runtime 任務 `system.notify.inbox`。上限（每名字每分鐘 3、全部 10）只能加嚴。
     進度事件行只能讓閒置計時重來與顯示文字；之後要加會改狀態的事件，走環境變數指定的檔，不走 stdout。結果＝最後一個**不是事件**的 JSON 行。
