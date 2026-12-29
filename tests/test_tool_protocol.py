@@ -133,6 +133,9 @@ def test_notify_writes_tmp_then_renames_into_new(tmp_path, monkeypatch):
     real_replace = os.replace
 
     def spy(src, dst):
+        # os.replace 是整個 os 模組的：別的測試留下的背景執行緒（例如提醒存檔）這時也可能叫到。只記這個收件夾裡的
+        if not os.path.abspath(str(src)).startswith(str(root)):
+            return real_replace(src, dst)
         seen["src"], seen["dst"] = src, dst
         with open(src, "rb") as f:                     # 改名的那一刻，暫存檔已經完整寫好
             seen["blob"] = f.read()
