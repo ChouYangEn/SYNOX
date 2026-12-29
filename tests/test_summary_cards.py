@@ -483,6 +483,21 @@ def test_ai_only_gets_a_fixed_line(meal):
     assert any("秘密的標題" in m.text for m in bot.api.sent)                    # 人看得到
 
 
+def test_ai_turn_with_outbox_sends_the_card_at_turn_end(meal):
+    """開著狀態卡（ADR 0050）的那一輪：卡跟 cli 工具的面板一樣排到輪結束、不響。"""
+    from synox.agent.capture import CaptureApi
+    from synox.agent.turnout import TurnOutbox
+    bot = meal()
+    pack = next(p for p in bot.app.extras["synox_packs"] if p.name == "meal")
+    box = TurnOutbox()
+    capture = CaptureApi(bot.api, OWNER_ID, outbox=box)
+    user = bot.app.users.get_or_create(OWNER_ID)
+    assert cards_mod.show(bot.app, capture, OWNER_ID, user, pack, {"card": 1, "key": "k", "title": "排著的卡"}) == []
+    assert not bot.api.sent and len(box) == 1
+    box.flush()
+    assert [m.text.splitlines()[0] for m in bot.api.sent] == ["🗂 排著的卡"]
+
+
 def test_cards_file_has_no_content_and_survives_a_restart(meal, tmp_path, caplog):
     import logging
     caplog.set_level(logging.INFO)

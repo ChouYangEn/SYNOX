@@ -94,16 +94,21 @@ def _message_id(out):
     return None
 
 
-def unwrap(api, chat_id) -> Tuple[Any, Optional[Callable[[str], None]]]:
-    """(真的送訊息的管子, 給 AI 那一份的記一行)。CaptureApi（經 AI、核准卡之後、排程）：卡直接走裡面那一支，
-    AI 那一份只記一行固定的字（不給內容）。MultiHome：照收件人挑 Telegram 或 Discord 那一支（改卡要同一支）。"""
+def unwrap(api, chat_id) -> Tuple[Any, Optional[Callable[[str], None]], Any]:
+    """(真的送訊息的管子, 給 AI 那一份的記一行, 這一輪的送出匣或 None)。CaptureApi（經 AI、核准卡之後、排程）：卡直接走裡面那一支，
+    AI 那一份只記一行固定的字（不給內容）；開著狀態卡（ADR 0050）的那一輪有送出匣＝卡排到輪結束、不響（跟 cli 工具的面板一樣）。
+    MultiHome：照收件人挑 Telegram 或 Discord 那一支（改卡要同一支）。"""
     note = None
+    outbox = None
     from synox.agent.capture import CaptureApi
     seen = 0
     while isinstance(api, CaptureApi) and seen < 4:
         if note is None:
             capture = api
             note = lambda line, _c=capture: _c._note(chat_id, line)          # noqa: E731
+            box = getattr(capture, "_outbox", None)
+            if box is not None and getattr(capture, "_open", False) and getattr(capture, "_chat", None) == chat_id:
+                outbox = box
         api = api._real
         seen += 1
     if getattr(api, "channel_name", "") == "multi":
@@ -113,7 +118,7 @@ def unwrap(api, chat_id) -> Tuple[Any, Optional[Callable[[str], None]]]:
                 api = pick(api, chat_id)
             except Exception:
                 pass
-    return api, note
+    return api, note, outbox
 
 
 def surface_of(api) -> str:
@@ -238,11 +243,20 @@ class CardDesk:
         if card["state"] != pack_cards.OK:
             logging.info("[CARDS] %s: card not shown (%s)", pack.name, card.get("why", card["state"]))
             return [TEXT["too_new" if card["state"] == pack_cards.TOO_NEW else "bad"].format(tool=tool)]
-        real, note = unwrap(api, chat_id)
+        real, note, outbox = unwrap(api, chat_id)
         surface = surface_of(real)
         if surface not in SHOW_SURFACES:
             logging.info("[CARDS] %s: card not shown on surface %r", pack.name, surface or "?")
             return [TEXT["surface"]]
+        if note is not None:
+            note(TEXT["ai_note"])
+        if outbox is not None:                       # AI 的一輪開著送出匣：排到輪結束、不響（ADR 0050 的順序）
+            from synox.agent import turnout
+            outbox.add(turnout.PANEL, lambda quiet: self._draw(real, surface, chat_id, user, pack, card, tool, quiet))
+            return []
+        return self._draw(real, surface, chat_id, user, pack, card, tool, False)
+
+    def _draw(self, real, surface: str, chat_id, user, pack, card: dict, tool: str, quiet: bool) -> List[str]:
         eid = entry_id(user.tg_id, pack.name, card["key"])
         with self._entry_lock(eid):
             buttons = []
@@ -254,21 +268,20 @@ class CardDesk:
                 buttons.append((b["label"], self._mint(eid, user.tg_id, chat_id, pack.name, b)))
             text = pack_cards.render_text(card, tool)
             markup = pack_cards.markup([(label, f"{PREFIX}p:{tok}") for label, tok in buttons])
-            shown = self._place(eid, real, surface, chat_id, text, markup if buttons else None)
+            shown = self._place(eid, real, surface, chat_id, text, markup if buttons else None, quiet=quiet)
             if not shown:                                       # 沒送出去：這次的代號不要（舊卡的照舊）
                 for _l, tok in buttons:
                     self._drop(tok)
                 logging.info("[CARDS] %s: card could not be sent", pack.name)
                 return [TEXT["failed"]]
             self._revoke(eid, keep=[tok for _l, tok in buttons])
-        if note is not None:
-            note(TEXT["ai_note"])
         return []
 
     def _allowed(self, pack) -> List[str]:
         return list((getattr(pack.manifest, "cards", None) or {}).get("actions") or [])
 
-    def _place(self, eid: str, api, surface: str, chat_id, text: str, markup: Optional[dict]) -> bool:
+    def _place(self, eid: str, api, surface: str, chat_id, text: str, markup: Optional[dict], *,
+               quiet: bool = False) -> bool:
         """改那一則或另送。回有沒有成功顯示。呼叫的人拿著這張卡的鎖。"""
         place = self.places.get(eid) if surface in EDIT_SURFACES else None
         clear = {"inline_keyboard": []}
@@ -290,7 +303,11 @@ class CardDesk:
             if old is not None:
                 self._clear_buttons(old, place["chat"], place["mid"])
         try:
-            out = api.send_message(chat_id, text, reply_markup=markup) if markup else api.send_message(chat_id, text)
+            if quiet:
+                from synox.agent import turnout
+                out = turnout.quiet_send(self.app, api, chat_id, text, markup)
+            else:
+                out = api.send_message(chat_id, text, reply_markup=markup) if markup else api.send_message(chat_id, text)
         except Exception as e:
             logging.info("[CARDS] send failed: %s", type(e).__name__)
             return False
