@@ -101,7 +101,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
    （`data/users/<id>/<pack>/files/`，擋 `..`）；全部人共用的檔案經 `pack.path()`（伺服器版 `data: user` 的 pack 呼叫丟 `PackPathError`）。
    共用的放 `synox`（例如 `synox.packs.kit`）。
 4. **安裝不需要使用者打任何指令**：Setup.bat 之後全部在視窗裡點。
-5. **沒有隱藏的背景程式**：Start.bat 開看得到的（最小化）視窗；開機自啟是使用者在精靈裡勾的。登入時常駐（[adr/0070](adr/0070-autostart-supervisor-tray.md)）只能本人在電腦前 `synox autostart on`、工作排程器裡看得到（不設 Hidden）；有托盤＝狀態在托盤，沒裝托盤＝監工把 SYNOX 開在最小化的視窗（關掉＝停止）。
+5. **沒有隱藏的背景程式**：Start.bat 開看得到的（最小化）視窗；開機自啟是使用者在精靈裡勾的。登入時常駐（[adr/0070](adr/0070-autostart-supervisor-tray.md)）只能本人在電腦前 `synox autostart on`、工作排程器裡看得到（不設 Hidden）；有托盤＝狀態在托盤，沒裝托盤＝監工把 SYNOX 開在最小化的視窗（關掉＝停止）。開機服務（[adr/0073](adr/0073-boot-service-low-privilege.md)）只能本人在電腦前 `synox service install`（打 yes＋一次 UAC），在 Windows「服務」裡看得到、托盤看得到。
 6. **.bat 只用 ASCII＋CRLF；.ps1 UTF-8 有 BOM＋CRLF；requirements.txt 只用 ASCII**。`.gitattributes` 的萬用規則放第一行（後面的規則才蓋得過它）。
 7. **測試不綁埠、不連網、不開 Telegram、不開 `claude`**；requests 用假的 session，`claude` 用假的 runner/which；
    Web UI 測 `WebUI.handle()`／`route()`，不開 `ThreadingHTTPServer`。
@@ -400,6 +400,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     同一個服務的寫入用 `link.lock_for(pack)` 排隊。不要加讓連接的服務繞過這些的捷徑（自動重核准、只改說明自動放行、聊天裡核准、提權照載入）；
     要放寬任何一條先寫 ADR、由維護者決定。測試一律換掉 `link._probe`（提權）與 `JsonCli.call`（不執行外部程式）。
     **提權的判斷只有一份**：`osident.elevated_reason`（本條、39 的收件夾、41 的登入時常駐、42 的外部入口共用；任何一項看出提權或查不出來就算提權），不要在別處另寫一份。
+    session 0 的唯一例外是 `osident.service_identity`（50）：不要加別的例外、不要從設定檔或環境變數讀「哪個 SID 可以放行」。
     **長工作**（`commands[].events: true`；`packs/link_jobs.py`＋`packs/cli_events.py`，ADR 0067「長工作」）：硬上限是 JobRunner 的 `timeout`，
     **不要做任何讓程式輸出延長硬上限的路**（事件只能 `extend()` 閒置的 `deadline`）；上限 `IDLE_MAX_S`／`HARD_MAX_S` 只能往嚴改；
     沙盒的 `RuntimeMaxSec` 要等於硬上限；每個長工作要在 `procs` 帳本（SYNOX 關掉一起收，不活過重開）；讀輸出是 runtime 任務 `link.jobs`；
@@ -436,6 +437,7 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
 47. **排程指令的限定星期與自動暫停、`schedule.json` 的版本**（[adr/0076](adr/0076-schedule-days-and-auto-pause.md)，`schedule/days.py`、`schedule/store.py`、`schedule/runner.py`）：清單只經 `ScheduleStore` 讀寫（`_load`／`_save`）；寫的一律是 1 版物件 `{"schema_version": 1, "items"}`，**不准再寫回清單**；改格式＝`SCHEDULE` 鏈加一步＋舊格式假資料的測試。比程式新的檔讀寫都丟 `TooNewError`（不准當成空的再蓋過去）。排程指令的新欄位一律**選填、沒有＝舊行為**（每天、沒暫停）。失敗只算 dispatcher 的 `denied`／`unknown_command` 與例外；暫停中的不到點跑、不算錯過。恢復只有 `ScheduleStore.resume` 一條路，入口（`/schedule_resume`、〔▶ 恢復〕、總表 `resume`）各自先過 `schedule.resume` 節點的權限（按鈕＝`bind_callback`，handler 只找按的人自己的清單）。`days.PAUSE_AFTER` 只能往嚴改要先問擁有者；工具宣告的排程最短 15 分鐘（`packs/automation.MIN_INTERVAL_MIN`）不在這條、不准放寬。
 48. **「在等你的」總表只看不做事**（[adr/0075](adr/0075-waiting-board-and-process-list.md)，`runtime/waiting.py`、`agent/approve.py`、`agent/ask.py`）：`/api/waiting` 只有 GET、網頁卡沒有按鈕；**不准在這張表（或 `/pending`）加任何核准、執行、刪除、恢復的路**。叫回只能把**同一張卡／同一題**（同一個 token 的按鈕）再送一次（`ApprovalDesk.recall` 只送到卡主人的私訊；`AskDesk.recall` 只在同一個聊天＋通道），按了走原本的 `on_button`。表上只用 token 的雜湊當代號，不給 token、參數、選項、紙條內文；不是這台電腦的請求（`_local_request` 為假）只給 `PUBLIC_KEYS`（名字與狀態）。`/pending` 是 `ai=False`＋`scope.restrict(callers=human)`＋只在私訊。新增一種「在等你的」＝在 `waiting.py` 加一個只讀的來源 adapter。
 49. **外部程式清單只碰子程序帳本**（[adr/0075](adr/0075-waiting-board-and-process-list.md)，`procs.listing／stop`、`web/procs_api.py`）：列與停的對象只有 `procs.track()` 登記過的（用帳本號碼指定），**不准**加讀系統程序清單、用 pid 或名字找程式、停帳本以外的程式。停只收擁有者＋`guard.web_api.is_local`＋body `{"confirm": true}`，路徑留在 `/api/settings/` 底下（stepup 預設擋）；每一次寫 `proc_stop` 安全紀錄（不寫標籤）。不加聊天指令。測試只登記假的帳本項目，不開程序。
+50. **開機服務**（[adr/0073](adr/0073-boot-service-low-privilege.md)，`service.py`、`setup/service.ps1`、`osident.service_identity`、`vault/keyring.load_service_key`）：身分**只有**虛擬帳號 `NT SERVICE\SYNOX-<資料夾雜湊>`——不准改成 LocalSystem、LocalService、NetworkService、使用者本人的帳號、任何要存密碼的帳號。`service_identity` 的條件（SID＝從資料夾算的虛擬帳號 SID、不在 Administrators（含只拒絕）、`TokenElevation` 否、`IsUserAnAdmin` 否、不是系統帳號；任何一項讀不到＝否）只能往嚴改。NSSM 不自動下載、只接受 `NSSM_EXE_SHA256`／`NSSM_ZIP_SHA256` 釘的檔；`service.ps1` 先複製到 `%ProgramFiles%` 再驗雜湊才執行，兩邊的雜湊要一致（有測試）。`service install` 一定先過 `check_can_install`（本人在主控台打 yes 或精靈完成頁親手勾、`blocked()` 為 None、資料夾權限、NSSM 雜湊），不准加略過檢查的參數，也不准從網頁、聊天開；網頁不停服務。`synox run` 開頭一定經 `service.run_guard`（不讓兩個帳號同時跑）；服務讀保管箱只用自己的 `.synox.key.svc` 或交棒檔，**不產生新金鑰**。跟 SCM 說話一律經 `service.ServiceControl`、提權經 `service.default_elevate`；測試由 conftest 的 `_no_real_windows_service` 換成假的。
 
 另外：
 - **本地模型（kind=local，[adr/0007](adr/0007-local-llm-platform.md)）**：`llm.timeout` 是**無進展**逾時（每次 socket 讀取；

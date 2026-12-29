@@ -8,7 +8,9 @@ r"""
                                   資料夾 → 拒絕（osident.py）。開好之後收掉舊的「啟動」資料夾 SYNOX.cmd／.lnk（不要兩個都開）
     synox autostart off           刪掉這一份的工作（不需要確認：只會變少）
     enable_from_setup / disable_from_setup   安裝精靈與 Setup.bat 的「開機自動啟動」勾選（同一套檢查；舊的「啟動」資料夾收掉）
-    synox autostart resume        （Update.bat 用）清掉更新記號；有登記工作就請排程器開它（回 0），沒有回 3（照舊 Start.bat）
+    synox autostart resume        （Update.bat 用）清掉更新記號；裝成開機服務就請 Windows 開服務（回 0）；有登記工作就請
+                                  排程器開它（回 0），都沒有回 3（照舊 Start.bat）
+跟「開機服務」（service.py，ADR 0073）二選一：這一份裝成服務時 `on` 拒絕。
 
 工作的設定（task_xml，純函式；測試逐欄位驗）：LogonTrigger＋UserId＝本人 SID、InteractiveToken、LeastPrivilege、
 ExecutionTimeLimit=PT0S（預設 72 小時會被停）、IgnoreNew、電池不擋、RestartOnFailure 3 次、**不隱藏**（使用者在工作排程器
@@ -329,6 +331,10 @@ def check_can_enable(root: str, data_dir: str, *, ident=None, acl_api=None,
         interactive = bool(sys.stdin) and sys.stdin.isatty()
     if not interactive:
         raise Refused("這個開關只能由你本人在這台電腦前、在命令列視窗裡開（要打字確認）。")
+    from synox import service
+    if service.service_state(root) is not None:          # 二選一（ADR 0073 決定 5）
+        raise Refused(f"這一份 SYNOX 已經裝成開機服務（{service.service_name(root)}）了；兩個只能開一個。"
+                      "要改回登入時常駐：先 synox service uninstall，再 synox autostart on。")
     bad = osident.folder_problems(root, data_dir, ident.sid, api=acl_api)
     if bad:
         detail = "\n".join(f"  • {p}：{', '.join(osident.who(s) if s != '?' else '讀不到權限' for s in sids)}"
@@ -378,6 +384,18 @@ def resume(root: str, data_dir: str, *, scheduler: Optional[Scheduler] = None) -
     supervise.clear_mark(data_dir, supervise.UPDATE_MARK)
     if not _is_windows():
         return 3
+    from synox import service
+    if service.service_state(root) is not None:          # 開機服務模式：請 Windows 把服務開回來（ADR 0073）
+        try:
+            service.start(root)
+        except service.ControlError:
+            return 3
+        try:                                             # 托盤更新時讓位了：服務模式沒有監工幫忙開，這裡開回來
+            if service.read_state(data_dir).get("tray_entry"):
+                supervise.start_tray_detached(root, data_dir, "")
+        except OSError:
+            pass
+        return 0
     sch = scheduler or default_scheduler()
     try:
         if sch.query_xml(task_name(root)) is None:

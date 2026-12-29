@@ -8,7 +8,7 @@
   README.txt      這是什麼、怎麼還原
   data.zip.enc    data/ 的 zip，經 Vault.encrypt_bytes（Fernet＋scrypt，金鑰＝保管箱主金鑰）
 
-不放進去的：主金鑰檔本身（.synox.key：DPAPI 包著，換電腦本來就解不開；而且備份不該帶著自己的鑰匙）、
+不放進去的：主金鑰檔本身（.synox.key、開機服務的 .synox.key.svc 與交棒檔：DPAPI 包著，換電腦本來就解不開；而且備份不該帶著自己的鑰匙）、
 host.lock、暫存檔、網頁登入的 token／session、上傳暫存。
 **主金鑰綁這台電腦、這個 Windows 帳號**（DPAPI）：這份備份只能在同一個帳號還原，見 docs/security.md。
 """
@@ -21,7 +21,8 @@ import time
 import zipfile
 from typing import Iterable
 
-SKIP_FILES = {".synox.key", "host.lock", "web_tokens.json", "web_sessions.json", "last_update_id"}
+SKIP_FILES = {".synox.key", ".synox.key.svc", "service-handoff.key", "host.lock", "web_tokens.json", "web_sessions.json",
+              "last_update_id"}
 SKIP_DIRS = {"web_uploads", "job_logs", "job_quiet", "tool_out", "claude_workspace", "envs"}   # envs：pack 的 venv／node_modules，可以重建；job_quiet：跑的時候暫放、讀完就刪的輸出
 MAX_BYTES = 512 * 1024 * 1024
 

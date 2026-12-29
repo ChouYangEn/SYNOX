@@ -13,6 +13,16 @@
 - [ ] 2026-12-29 · 經 AI 叫回檔的工具 · 在 Telegram 用一句話請 AI 用上面那個指令畫圖 · 你收到照片；AI 的回覆只說「已經傳了」，沒有描述圖的內容、沒有出現本機路徑
 - [ ] 2026-12-29 · 群組裡不送檔（ADR 0074）· 如果有把 bot 加進群組：在群組叫會回檔的指令（工具要允許群組）· 群組裡只有文字、一句「檔案只在私訊裡傳」，沒有照片
 - [ ] 2026-12-29 · `/web` 的登入連結 10 分鐘（ADR 0074 決定 13）· 在 Telegram 打 `/web`，等 11 分鐘再點；再打一次馬上點 · 第一次是「這個連結用過了、過期了（聊天或捷徑拿的連結 10 分鐘內有效…）」；第二次正常登入，登入後隔天打開網頁還是登入狀態；托盤「打開網頁介面」照舊能用
+- [ ] 2026-12-29 · 開機服務：準備 NSSM 與安裝（ADR 0073，分支 feat/service-nssm，還沒合併；**沙盒 VM 或別台電腦**）· 把官方 `nssm-2.24-101-g897c7ad.zip` 放到 SYNOX 的 `tools\nssm\`；一般命令列（不要系統管理員）跑 `.venv\Scripts\python.exe -m synox service install`，打 yes，UAC 按「是」· 只跳一次 UAC；`sc qc SYNOX-…` 的 `SERVICE_START_NAME` 是 `NT SERVICE\SYNOX-…`、`START_TYPE` 是延遲自動；`%ProgramFiles%\SYNOX Service\nssm-2.24-101\nssm.exe` 在；`synox service status` 說裝好了、running；`data\logs\service-install.log` 沒有 `[X]`
+- [ ] 2026-12-29 · 開機服務：身分真的低權限 · 上一項裝好後，工作管理員「詳細資料」看那支 python.exe 的「使用者名稱」與「已提高權限」欄；網頁設定頁的卡片看「這個 SYNOX 的權限」· 使用者是 `SYNOX-…`（虛擬帳號）、已提高權限＝否；卡片寫「一般權限、開機服務的專用身分」；連接的本機服務、收件夾**沒有**顯示「以系統管理員身分在跑，不載入」
+- [ ] 2026-12-29 · 開機服務：重開機不登入 · 重開機，停在登入畫面 3 分鐘，用手機跟 bot 講話；再登入 · 沒登入時 Telegram 有回；登入後右下角出現「S」並變綠；點兩下打開網頁、能登入
+- [ ] 2026-12-29 · 開機服務：保管箱金鑰交棒 · 裝好、服務第一次啟動之後看 `data\` · `service-handoff.key` 不見了、`.synox.key.svc` 在；網頁看得到原本存的設定（Telegram、AI 金鑰）；本人的命令列 `synox doctor` 也讀得到
+- [ ] 2026-12-29 · 開機服務：不會兩支一起跑 · 服務在跑時雙擊桌面的 SYNOX 捷徑；再在命令列跑 `synox run` · 捷徑只打開網頁、沒有第二個 SYNOX 視窗；`synox run` 說「SYNOX 正以開機服務…在跑，不開第二支」
+- [ ] 2026-12-29 · 開機服務：停止、啟動、重開不跳 UAC · 托盤「停止」→「啟動」→「重新啟動」；命令列 `synox service stop`、`start`；網頁「🔄 重新啟動」；網頁的「停止」· 都不跳 UAC；停止後不會自己再開；網頁重開約 10～40 秒後回來；網頁沒有「停止」鈕（或按了說要用托盤）
+- [ ] 2026-12-29 · 開機服務：一鍵更新 · 網頁按更新 · 服務停、換檔沒有「檔案使用中」、服務回來、托盤回來、版本變了；服務沒回來時 `synox service repair`（UAC「是」）之後回來
+- [ ] 2026-12-29 · 開機服務：移除與回退 · `synox service uninstall`（UAC「是」）；再 `synox autostart on` · 服務不見（`sc query SYNOX-…` 說 1060）；`icacls <SYNOX 資料夾>` 沒有 `SYNOX-…`；`%ProgramFiles%\SYNOX Service` 沒了（這台沒有別的 SYNOX 服務時）；「啟動」資料夾的 `SYNOX-tray.cmd` 沒了；登入時常駐開得起來
+- [ ] 2026-12-29 · 開機服務：拒絕條件 · (a) NSSM 換成別的版本；(b) 用「以系統管理員身分執行」的命令列跑 install；(c) SYNOX 放在 `C:\SYNOX`；(d) 已開登入時常駐時從精靈勾服務 · (a) 說 SHA-256 對不上、沒跳 UAC；(b) 說拿著系統管理員權限；(c) 說別的帳號寫得進去；(d) 先關掉登入時常駐再裝
+- [ ] 2026-12-29 · 開機服務：Uninstall.bat · 服務裝著時跑 Uninstall.bat · 先跳一次 UAC 移除服務，之後照常刪檔；服務清單沒有 `SYNOX-…`
 - [ ] 2026-12-24 · 連接一個真的本機命令列程式（ADR 0067 S1，分支 feat/local-service-link，還沒合併）· 在一個自己的小程式資料夾放 `skills/<名字>/pack.json`＋`SKILL.md`（格式照 docs/pack-format.md「連接的本機服務」），跑 `python -m synox link <資料夾>`，輸入發行者 → 重開 SYNOX → Telegram 叫它的 READ 指令、再叫 WRITE 指令 · READ 有結果；WRITE 回「只能讀」；`python -m synox links writer <名字> on` 之後 WRITE 才會跑；`links` 顯示寫入權開
 - [ ] 2026-12-24 · 連接的服務改了就停（ADR 0067）· 上一項連好之後改一個字的 SKILL.md；或把它用的 Python 環境資料夾改名 · 不載入、Telegram 收到一則「連接的本機服務改過了」；`python -m synox links show <名字>` 說改了什麼；`links reapprove` 之後恢復、寫入權回到關
 - [ ] 2026-12-24 · 以系統管理員身分開 SYNOX 時不載入連接的服務（ADR 0067 決定 5）· 用「以系統管理員身分執行」開終端機跑 `python -m synox run`（或 doctor）· 連接的服務狀態是「SYNOX 以系統管理員身分在跑，不載入」；`data/security_audit.jsonl` 有 `link_blocked`；一般權限再開就載入

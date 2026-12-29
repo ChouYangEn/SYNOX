@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ No se pudo guardar la configuración: {e}",
     "note_desktop": "Acceso directo en el escritorio",
     "note_autostart": "Inicio al iniciar sesión",
+    "note_service": "Servicio de arranque",
+    "finish_service": "Instalar en su lugar como servicio de arranque (NSSM, avanzado): se ejecuta al arrancar sin iniciar sesión; necesita primero el NSSM oficial y Windows pide permiso una vez",
     "note_packs": "Instalación de .synoxpack con doble clic",
     "note_web_later": "La interfaz web se abre en unos segundos (envía /web en Telegram más tarde para un nuevo enlace de acceso)",
     "page_error": "Esta página falló: {error}\n\nLo más probable es que los paquetes de Python de SYNOX estén dañados (un paquete se reemplazó a medias). Cierre esta ventana y todas las de SYNOX y haga doble clic en Setup.bat: primero revisa y repara los paquetes. Si sigue fallando: Uninstall.bat, elija \"2\" (quitar el entorno) y luego Setup.bat (se conservan ajustes y datos).",

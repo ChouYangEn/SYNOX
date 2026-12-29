@@ -19,6 +19,13 @@
 - 資料格式：`data/schedule.json(.enc)`（提醒與排程）有了資料版本 1：第一次讀到時自動升級、先備份到 `data/_migration_backups/`；內容不變。升級後退回舊版 SYNOX 會看不到提醒與排程（要退回先把備份複製回去）。
 - **新：「📥 在等你的」一張表**（[ADR 0075](docs/adr/0075-waiting-board-and-process-list.md)、[說明](docs/waiting.md)）：確認卡、AI 問你的、排程裡在等你的（響了的提醒、自動暫停的排程）、等重跑的、在跑的長工作、收件夾沒讀的紙條，聊天打 `/pending` 或看網頁「主控」最上面那張卡。這張表只看不做事；`/pending <編號>` 會把原本那張確認卡或那一題再送一次（按了跟原本一樣），其他的告訴你去哪裡處理。手機經中繼只看得到名字與狀態。
 - **新：網頁「主控」看得到 SYNOX 開了哪些外部程式**（AI 來源、MCP 工具伺服器、長工作、手機通道），只列 SYNOX 自己開的。可以停掉其中一個：只有在這台電腦上的瀏覽器按得到、會先問你（開了解鎖保護要先解鎖）；手機只能看。
+- **（提案 [ADR 0073](docs/adr/0073-boot-service-low-privilege.md)）可以裝成 Windows 開機服務：開機就跑、不用登入**：
+  `python -m synox service install`（本人在電腦前打 yes，Windows 問一次「是否允許」）。服務用 Windows 自己管的**專用低權限帳號**
+  （`NT SERVICE\SYNOX-…`：不是系統管理員、沒有密碼），不用你自己的帳號、不用系統帳號。要先自己把官方 NSSM 2.24-101 的 zip 放到
+  `tools\nssm\`（SYNOX 不會自己下載，會比對官方的 SHA-256）。跟「登入時常駐」二選一；安裝精靈最後一頁也能勾。
+  `service status|start|stop|uninstall`；托盤、`Stop.bat`、一鍵更新、網頁設定頁都認得它。限制：服務沒有桌面（提醒視窗做不到）、
+  AI 的 Claude 訂閱登入讀不到（請用 API 金鑰）。說明在 [docs/service.md](docs/service.md)。
+- 資料格式：新增 `data/service.json`（第 1 版）；開機服務自己的保管箱金鑰 `data/.synox.key.svc`（同一把金鑰，服務帳號包的；不進備份）。
 
 ## 0.3.0-alpha.8（2026-12-29）
 

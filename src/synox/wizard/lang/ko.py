@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ 설정을 저장하지 못했습니다: {e}",
     "note_desktop": "바탕 화면 바로 가기",
     "note_autostart": "로그인 시 시작",
+    "note_service": "부팅 서비스",
+    "finish_service": "대신 부팅 서비스로 설치(NSSM, 고급): 로그인 없이 부팅 시 실행됩니다. 공식 NSSM을 먼저 준비해야 하며, 완료를 누르면 Windows가 한 번 허용을 묻습니다",
     "note_packs": ".synoxpack 더블클릭 설치",
     "note_web_later": "몇 초 후 웹 화면이 열립니다(나중에 Telegram에서 /web을 보내면 새 로그인 링크를 받을 수 있습니다)",
     "page_error": "이 페이지에서 오류가 났습니다: {error}\n\nSYNOX의 Python 패키지가 손상되었을 가능성이 큽니다(교체가 중간에 멈춤). 이 창과 모든 SYNOX 창을 닫고 Setup.bat을 더블클릭하세요. 먼저 패키지를 확인하고 고칩니다. 그래도 안 되면 Uninstall.bat에서 \"2\"(환경 제거)를 고른 뒤 Setup.bat을 실행하세요(설정과 데이터는 유지됩니다).",

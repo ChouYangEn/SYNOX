@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0074；0073 保留給系統服務那條線；下一份是 **0075**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0077，下一份是 **0078**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -102,6 +102,7 @@
 | [0070](0070-autostart-supervisor-tray.md) | 登入時常駐：工作排程器「登入時、一般權限」＋監工（當掉退避重開）＋選裝托盤；只能本人在電腦前開，SYNOX 資料夾別人寫得進去就拒絕；程序間只用 `data/` 的記號檔（停止、重開、更新中），不開埠；托盤的登入連結 120 秒；不用 NSSM、不做服務；修訂 0067 決定 5、invariant 5 | 已採用（2026-12-29），0.3.0-alpha.8 起（真機待實測） |
 | [0071](0071-cli-hub-external-callers.md) | 外部入口（hub）：命令列與其他 AI 用 SYNOX——`synox call`（直接執行工具，不經 AI）、`synox do`／`synox task`（交辦給 SYNOX 的 AI、背景做、網頁有專屬的任務對話）、`synox mcp`（MCP stdio 伺服器，新舊兩代都收）；連到正在跑的 SYNOX 走使用者資料夾裡的收發資料夾（不開埠）、新的來源 `hub`（不是人，權限＝`ai_decision`）、危險與寫入出核准卡到這台電腦的網頁、私人工具不給、預設關且只在這台電腦的網頁開、30 天到期、提權不讀；設計稿 [design/20261229-cli-hub.md](../design/20261229-cli-hub.md) | 已採用（2026-12-29），0.3.0-alpha.8 起（照較嚴的選項實作） |
 | [0072](0072-mcp-client-dual-era.md) | MCP 用戶端新舊兩代都能連：先 `server/discover` 探 2026-07-28，認得的新版錯誤照它列的版本挑、其他錯誤或不回＝退回 `initialize`（2025-11-25 以前）；新版每個請求 `_meta` 帶版本、`clientCapabilities` 空的、HTTP 鏡射標頭（`x-mcp-header`）、`input_required` 不支援；判定只記在記憶體；權限與核准不變（0068–0071 由其他分支保留） | 已採用（2026-12-29），0.3.0-alpha.8 起（真的新版伺服器待實測） |
+| [0073](0073-boot-service-low-privilege.md) | 開機服務（NSSM）：只用虛擬帳號 `NT SERVICE\SYNOX-<雜湊>`（不准 LocalSystem、本人帳號、Administrators 成員、存密碼）；session 0 只放行「從這個資料夾算出來的服務 SID＋不在 Administrators＋沒提權」；NSSM 不自動下載、釘 SHA-256、複製到 Program Files 之後再驗才執行；保管箱金鑰交棒給服務自己的 DPAPI；`synox run` 不讓兩個帳號同時跑；跟登入時常駐二選一；修訂 0070、0067 決定 5 | 提案（分支 `feat/service-nssm`；真機待實測） |
 | [0074](0074-tool-return-files.md) | 命令列工具把檔案與圖片回傳到對話：宣告 `commands[].files: true` 才給每次專用的輸出資料夾 `SYNOX_OUT_DIR`；結果的 `files` 只能是那個資料夾正下方的名字；先把資料夾改名再檢查（不是連結、不是硬連結、打開後同一個檔）、白名單類型且內容對得上、個數與大小上限；只送給叫的人、只在私訊、不給 AI、log 不記檔名、用完就刪；網頁下載一律當附件；SDK 0.2.9 `out_file()`；`/web` 登入連結縮成 10 分鐘 | 提案 |
 | [0075](0075-waiting-board-and-process-list.md) | 「在等你的」總表：核准卡、AI 的提問、排程裡在等的、AI 重跑、長工作、收件夾（只給張數）收成 `/pending` 與網頁一張卡（`GET /api/waiting`），**只顯示**；`/pending <n>` 叫回＝同一張卡／同一題再送一次（走原本的流程）；不是這台電腦只給名字與狀態。SYNOX 開的外部程式清單（只列子程序帳本）、停只在這台電腦＋`{"confirm": true}`＋解鎖、記安全紀錄 | 已實作（分支 `feat/sched-pending`；真機待測） |
 | [0076](0076-schedule-days-and-auto-pause.md) | 排程指令限定星期（`days=平日｜週末｜mon,wed,fri`）、連續 3 次跑不成自動暫停（通知附〔▶ 恢復〕，綁 `schedule.resume`；`/schedule_resume`、總表 `resume`）；`schedule.json(.enc)` 接上 ADR 0044（0 版清單 → 1 版 `{schema_version, items}`，新欄位選填、第一次讀時 `upgrade_file`）；工具宣告的排程不變 | 已實作（分支 `feat/sched-pending`；真機待測） |
