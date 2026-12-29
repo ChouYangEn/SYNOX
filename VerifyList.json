@@ -421,7 +421,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_schedule_days_pause.py", "tests/test_schedule.py", "tests/test_remind_catchup.py", "tests/test_agenda.py"],
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5855 過；只剩 dev 本來就壞的 test_check_version_consistency::test_this_repo）"
     },
     {
       "id": "waiting-board-and-procs",
@@ -429,7 +429,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_waiting_procs.py", "tests/test_review_a.py", "tests/test_ask_buttons.py", "tests/test_process_lifecycle.py"],
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5855 過；只剩 dev 本來就壞的 test_check_version_consistency::test_this_repo）"
     }
   ]
 }
