@@ -472,6 +472,22 @@
   .tabs a[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 650; border-color: var(--line);
                                   box-shadow: var(--shadow-sm), var(--highlight); }
   #set-notowner:not(.hidden) { margin-bottom: 16px; }
+  /* 🔗 接本機服務（static/links.js）：報告的字照終端機的一行一行排；改過了的細節、確認區 */
+  .links-new { display: flex; gap: 8px; flex-wrap: wrap; }
+  .links-new input { flex: 1 1 280px; }
+  .links-found { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r);
+                 background: var(--surface-2); display: grid; gap: 8px; }
+  .links-found h3 { font-size: 15px; color: var(--text); margin: 0; }
+  .links-report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; margin: 0;
+                  padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); color: var(--text-2);
+                  max-height: 24em; overflow: auto; }
+  .links-report .alert { display: block; }
+  .links-ask { display: grid; gap: 6px; }
+  .links-ask input[type="text"] { max-width: 360px; }
+  .links-detail td { background: var(--surface-2); }
+  .links-detail ul { margin: 4px 0 8px; padding-left: 18px; }
+  #links-rows button + button { margin-left: 6px; }
+  .hub-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }   /* static/hub.js */
   /* 安裝：待核准清單＋步驟（檢查 → 看報告 → 確認 → 安裝 → 完成） */
   .staged { margin-top: 14px; }
   .staged h3 { font-size: 15px; color: var(--text); }
@@ -1028,6 +1044,32 @@
         </div>
       </div>
 
+      <!-- 🔁 登入時常駐（docs/adr/0070、web/autostart_api.py）：狀態每個擁有者都看得到；「停止」「重新啟動」只有這台電腦上的網頁能按
+           （手機、經過中繼的只能看）；開啟只給終端機的指令：網頁、聊天都開不了（故意的） -->
+      <div id="set-autostart" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">🔁</span>
+          <div class="txt"><h2>登入時常駐</h2>
+            <p class="sub">登入 Windows 就自己開 SYNOX、當掉會自己重開；裝了托盤的話右下角有小圖示。用 Windows 內建的工作排程器，以你的一般權限執行，不存密碼、不開任何網路埠。</p></div></div>
+        <ul id="as-lines" class="plain-list"></ul>
+        <div id="as-folder" class="note-line hidden" role="status"></div>
+        <div id="as-how" class="note-line hidden"></div>
+        <p id="as-legacy" class="note-line hidden"></p>
+        <p id="as-remote" class="muted hidden"></p>
+        <div class="row">
+          <button id="as-stop" class="hidden" type="button">停止常駐的 SYNOX</button>
+          <button id="as-restart" class="hidden" type="button">重新啟動 SYNOX</button>
+          <button id="as-refresh" type="button">重新檢查</button>
+          <span id="as-msg" class="muted" role="status"></span>
+        </div>
+        <div id="as-ask" class="note-line hidden" role="alertdialog" aria-labelledby="as-ask-text">
+          <p id="as-ask-text"></p>
+          <div class="row">
+            <button id="as-ask-ok" class="primary" type="button">確定</button>
+            <button id="as-ask-cancel" type="button">先不要</button>
+          </div>
+        </div>
+      </div>
+
       <div id="set-data" class="card hidden">
         <div class="card-head"><span class="tile" aria-hidden="true">🗂️</span>
           <div class="txt"><h2>資料版本</h2>
@@ -1138,6 +1180,29 @@
         <p id="install-msg" class="msgline" role="status"></p>
       </div>
 
+      <!-- 🔗 接本機服務（ADR 0039 §5、ADR 0067）：動作在 static/links.js、API 在 packs/link_web.py。
+           連接、重新核准、取消、寫入權只有「這台電腦」做得了；手機（經中繼）打開只能看清單 -->
+      <div id="set-links" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">🔗</span>
+          <div class="txt"><h2>接本機服務</h2><p class="sub">把這台電腦上已經有的程式接進 SYNOX（那個資料夾裡要有 pack.json）。
+            不複製檔案；SYNOX 只鎖宣告的那個小資料夾。接好之後先「只能讀」，要讓它改資料再打開寫入權。</p></div></div>
+        <p id="links-remote" class="note-line hidden" role="status"></p>
+        <div id="links-add">
+          <label class="f" for="links-path">連接新的：貼上資料夾的完整路徑</label>
+          <div class="links-new">
+            <input id="links-path" type="text" autocomplete="off" spellcheck="false" maxlength="1024"
+                   placeholder="例如 D:\tools\my-service">
+            <button id="links-check" class="primary" type="button">檢查</button>
+          </div>
+          <p class="muted">瀏覽器拿不到資料夾的完整路徑，請從檔案總管的網址列複製貼上。按「檢查」只會讀檔、給你看報告，不會連接。</p>
+        </div>
+        <div id="links-review"></div>
+        <p id="links-msg" class="msgline" role="status"></p>
+        <div class="tablewrap"><table><thead><tr><th>名字</th><th>狀態</th><th>寫入權</th><th></th></tr></thead>
+          <tbody id="links-rows"></tbody></table></div>
+        <p id="links-empty" class="muted hidden"></p>
+      </div>
+
       <div id="set-packs" class="card hidden" data-tour="settings.packs.installed">
         <div class="card-head"><span class="tile" aria-hidden="true">🧩</span>
           <div class="txt"><h2>裝好的功能</h2><p class="sub">這裡列出裝了哪些功能，和它們現在能不能用。按「移除」只是把它收到旁邊，不會真的刪掉。</p></div></div>
@@ -1177,6 +1242,13 @@
         <div class="card-head"><span class="tile" aria-hidden="true">🔐</span>
           <div class="txt"><h2>手機驗證器（兩步驗證）</h2><p class="sub">重要的動作多一道手機上的 6 位數。</p></div></div>
         <div id="set-security-body"></div>
+      </div>
+      <!-- 📨 命令列與外部 AI（ADR 0071）：只有擁有者；動作在 static/hub.js、API 在 hub/web.py。打開只能在這台電腦上 -->
+      <div id="set-hub" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">📨</span>
+          <div class="txt"><h2>命令列與外部 AI</h2><p class="sub">讓這台電腦上的程式（終端機、Claude Code、Codex…）用 SYNOX：
+            直接執行工具，或把事情交給 SYNOX 的 AI。預設關。</p></div></div>
+        <div id="set-hub-body"></div>
       </div>
       </div>
 
@@ -1349,6 +1421,8 @@
 <script nonce="{{NONCE}}">/*{{INCLUDE:control.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:report.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:security.js}}*/</script>
+<script nonce="{{NONCE}}">/*{{INCLUDE:links.js}}*/</script>
+<script nonce="{{NONCE}}">/*{{INCLUDE:hub.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:apps.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:glance.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:notify.js}}*/</script>
@@ -1451,6 +1525,7 @@
     if (v === "settings") { pickTab(tab); }
     show(VIEWS.indexOf(v) > 0 ? v : "chat");
     if (v === "chat" && parts[1] === "mother" && me) { openChat("mother"); }
+    else if (v === "chat" && /^c\d{1,6}$/.test(parts[1] || "") && me) { openChat(parts[1]); }   // 外部交辦的那一段（static/hub.js）
   }
   function showLogin() {
     me = null;
@@ -1937,7 +2012,7 @@
       var ver = d.version || {};                 // SYNOX 核心版本（synox.__version__）＋工具 SDK 版本
       $("set-version").textContent = ver.core ? "SYNOX 核心版本 " + ver.core + (ver.sdk ? " · 工具 SDK " + ver.sdk : "") : "";
       $("set-version").classList.toggle("hidden", !ver.core);
-      ["set-llm", "set-usage", "set-channels", "set-library", "set-skills", "set-install", "set-packs",
+      ["set-llm", "set-usage", "set-channels", "set-library", "set-skills", "set-install", "set-links", "set-packs",
         "set-sandbox", "set-backup"].forEach(function (id) { $(id).classList.toggle("hidden", !d.owner); });
       $("set-accounts").classList.toggle("hidden", !d.accounts);
       tabsOn = TABS.filter(function (t) {        // 遇到問題？、🔐 安全、外觀、我的指令＝每個人
@@ -1949,9 +2024,11 @@
         "這個月的 AI 額度：用了約 US$" + d.ai_budget.used.toFixed(2) + "／US$" + Number(d.ai_budget.limit).toFixed(2) : "";
       $("my-budget").classList.toggle("hidden", !d.ai_budget);
       if (d.owner) { loadUsage(); fillLlm(d); fillPacks(d.packs || []); loadChannels(); loadAwake(); loadStaged(); loadUpdate(); }
+      if (d.owner && window.SynoxLinks) { window.SynoxLinks.load(); }      // 🔗 接本機服務（static/links.js）
       else { $("set-awake").classList.add("hidden"); $("set-update").classList.add("hidden"); }
       if (d.accounts) { loadAccounts(); }
-      if (d.owner) { loadDataVersions(); } else { $("set-data").classList.add("hidden"); }
+      if (d.owner) { loadDataVersions(); loadAutostart(); }
+      else { $("set-data").classList.add("hidden"); $("set-autostart").classList.add("hidden"); }
       loadLook();
     }).catch(function (e) { toast(e.message); });
   }
@@ -3122,6 +3199,91 @@
   function loadDataVersions() {
     api("GET", "/api/settings/data").then(drawDataVersions).catch(function () { $("set-data").classList.add("hidden"); });
   }
+  // 🔁 登入時常駐（ADR 0070；web/autostart_api.py）：只看＋本機才能按的「停止」「重新啟動」；開啟只給終端機指令
+  var asAsk = null;                     // 現在要確認的動作（"stop"｜"restart"）
+  function asLine(list, text) { list.appendChild(el("li", "", text)); }
+  function asWhen(sec) {
+    try { return new Date(sec * 1000).toLocaleString(); } catch (e) { return ""; }
+  }
+  function drawAutostart(d) {
+    var list = $("as-lines");
+    clear(list);
+    $("as-ask").classList.add("hidden");
+    asAsk = null;
+    if (!d.supported) {
+      asLine(list, d.not_supported || "登入時常駐目前只支援 Windows。");
+      ["as-folder", "as-how", "as-legacy", "as-remote", "as-stop", "as-restart"].forEach(function (id) { $(id).classList.add("hidden"); });
+      $("set-autostart").classList.remove("hidden");
+      return;
+    }
+    asLine(list, "登入時自動啟動：" + (d.registered ? "✅ 開著" : d.registered_elsewhere ? "⚠️ 有同名的工作，但指著別的地方"
+      : d.scheduler_error ? "⚠️ 讀不到工作排程器" : "沒有開"));
+    if (d.others) { asLine(list, "⚠️ 這台電腦還有別份 SYNOX 的登入時自動啟動（" + d.others + " 個）：在這一份開的時候會刪掉它們。"); }
+    asLine(list, "監工：" + (d.supervisor ? "在跑" : "沒在跑") + (d.updating ? "（正在更新）" : ""));
+    asLine(list, "托盤小圖示：" + (d.tray ? "在跑" : d.tray_installed ? "沒在跑" : "沒裝（選裝）"));
+    if (d.last_text) { asLine(list, "上次：" + d.last_text); }
+    asLine(list, "上次當掉、被自動重開：" + (d.last_crash_at ? asWhen(d.last_crash_at) : "沒有紀錄")
+      + (d.crashes_last_hour ? "（最近一小時 " + d.crashes_last_hour + " 次）" : ""));
+    asLine(list, "這個 SYNOX 的權限：" + d.identity + (d.identity_ok ? "" : "　⚠️ " + d.identity_problem));
+    asLine(list, "SYNOX 資料夾的權限：" + (!d.folder_checked ? "讀不到（看不出來）" : d.folder_ok ? "✅ 只有你寫得進去" : "⚠️ 別的帳號也寫得進去（看下面）"));
+    var folder = $("as-folder");
+    clear(folder);
+    if (d.folder_problems && d.folder_problems.length) {
+      d.folder_problems.forEach(function (p) { folder.appendChild(el("p", "", "• " + p.place + "：" + p.who.join("、"))); });
+      String(d.folder_fix || "").split("\n").forEach(function (line) { if (line) { folder.appendChild(el("p", "", line)); } });
+    }
+    folder.classList.toggle("hidden", !folder.firstChild);
+    var how = $("as-how");
+    clear(how);
+    if (d.registered) {
+      how.appendChild(el("p", "", d.off_text));
+    } else {
+      how.appendChild(el("p", "", d.can_enable_here ? "要開：在這台電腦的 SYNOX 資料夾開一般的命令列視窗（不要用「以系統管理員身分執行」），執行下面這一行，看完說明輸入 yes："
+        : "現在還不能開：先照上面的說明修好，再在這台電腦的命令列視窗執行："));
+      how.appendChild(el("code", "", d.on_command));
+      how.appendChild(el("p", "muted", "只能由你本人在這台電腦前、在命令列打字確認；網頁、手機、聊天都開不了（這是故意的）。"));
+    }
+    if (!d.tray_installed) {
+      how.appendChild(el("p", "muted", "托盤小圖示是選裝的，要的話執行："));
+      how.appendChild(el("code", "", d.tray_command));
+    }
+    how.classList.remove("hidden");
+    $("as-legacy").textContent = d.legacy_text || "";
+    $("as-legacy").classList.toggle("hidden", !d.legacy_text);
+    $("as-remote").textContent = d.not_here || "";
+    $("as-remote").classList.toggle("hidden", !d.not_here);
+    $("as-stop").classList.toggle("hidden", !d.can_stop);
+    $("as-restart").classList.toggle("hidden", !d.can_restart);
+    $("set-autostart").classList.remove("hidden");
+  }
+  function loadAutostart() {
+    api("GET", "/api/settings/autostart").then(drawAutostart).catch(function () { $("set-autostart").classList.add("hidden"); });
+  }
+  function askAutostart(action) {
+    asAsk = action;
+    $("as-ask-text").textContent = action === "stop"
+      ? "停止 SYNOX？監工不會再把它開回來，這一頁會斷線。要再開：托盤的「啟動」、桌面的 SYNOX 捷徑，或下次登入 Windows。"
+      : "重新啟動 SYNOX？會先關掉再自己開起來（大約 10～30 秒），這段時間 bot 不會回訊息。";
+    $("as-ask").classList.remove("hidden");
+    $("as-ask-ok").focus();
+  }
+  $("as-stop").addEventListener("click", function () { askAutostart("stop"); });
+  $("as-restart").addEventListener("click", function () { askAutostart("restart"); });
+  $("as-refresh").addEventListener("click", function () { $("as-msg").textContent = ""; loadAutostart(); });
+  $("as-ask-cancel").addEventListener("click", function () { $("as-ask").classList.add("hidden"); asAsk = null; });
+  $("as-ask-ok").addEventListener("click", function () {
+    var action = asAsk;
+    if (!action) { return; }
+    $("as-ask").classList.add("hidden");
+    asAsk = null;
+    $("as-msg").textContent = "送出中…";
+    api("POST", "/api/settings/autostart", { action: action, confirm: true }).then(function (r) {
+      $("as-msg").textContent = r.message || "";
+      $("as-stop").classList.add("hidden");
+      $("as-restart").classList.add("hidden");
+      if (action === "restart" && window.SynoxUserMenu && window.SynoxUserMenu.watch) { window.SynoxUserMenu.watch(r.boot); }
+    }).catch(function (e) { $("as-msg").textContent = "❌ " + e.message; });
+  });
   $("upd-check").addEventListener("click", function () {
     $("upd-msg").textContent = "問 GitHub 中…";
     api("POST", "/api/settings/update/check", {}).then(function (d) { $("upd-msg").textContent = ""; drawUpdate(d); })
@@ -4366,6 +4528,8 @@
     }
     if (window.SynoxReport) { window.SynoxReport.init({ api: api, toast: toast }); }   // 遇到問題？（static/report.js）
     if (window.SynoxStepUp) { window.SynoxStepUp.init({ api: api, toast: toast }); }   // 🔐 安全（static/security.js）
+    if (window.SynoxLinks) { window.SynoxLinks.init({ api: api, toast: toast, changed: loadSettings }); }   // 🔗 接本機服務（static/links.js）
+    if (window.SynoxHub) { window.SynoxHub.init({ api: api, toast: toast, me: d }); }  // 📨 命令列與外部 AI（static/hub.js）
     if (window.SynoxApps) {                                                             // 工具服務（static/apps.js）
       window.SynoxApps.init({ api: api, toast: toast, csrf: function () { return me ? me.csrf : ""; } });
     }

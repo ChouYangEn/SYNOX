@@ -20,6 +20,11 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/appearance            設定 → 外觀：裝了哪些外觀包、這個人選了什麼、自己貼的（synox/theme/appearance.py）
     POST /api/appearance            {"theme", "mode", "reset"}；POST /api/appearance/custom {"slot", "text", "preview"}
     GET  /tutorials/<name>/         圖文教學 docs/tutorials/<name>/index.html（公開文件，不用登入；synox/tutorials.py）
+    GET  /api/packs/link            擁有者：連接的本機服務（狀態、寫入權）；不是這台電腦的請求只給名字與狀態（packs/link_web.py）
+    POST /api/packs/link/<動作>      stage｜confirm｜reapprove｜unlink｜writer：擁有者＋這台電腦（guard.web_api.is_local）＋解鎖
+                                    （ADR 0039 §5、ADR 0067；每一次都記安全紀錄）
+    GET  /api/hub                   擁有者：外部入口（命令列與其他 AI，ADR 0071）開著沒、最近的任務（hub/web.py）
+    POST /api/hub/settings|cancel   打開（這台電腦＋要時先解鎖）、關掉、直接寫入的開關、取消任務；每次都記安全紀錄
     POST /api/packs/adopt           {"name"}：擁有者按「送去安裝頁檢查」：沒有經過安裝頁的 pack（狀態 unapproved）
                                     原地打包 → 跟上傳同一條路的報告；按確認＝/api/packs/install 帶 adopt: true（packs/adopt.py）
     GET  /api/pack-staged/<token>   `python -m synox install` 暫存好的 pack 的檢查報告（擁有者；網頁 ?pack=<token>#settings:packs）
@@ -94,7 +99,8 @@ from synox.web.channel import WEB, WebChannel
 from synox.agent.quote import quote_plain, reply_quote
 from synox.web.chats import MOTHER_CHAT, TOOLS_CHAT, ChatStore, excerpt
 from synox.web.paneltickets import PanelTickets
-from synox.web.tokens import LoginTokens, Session, Sessions, digest
+from synox.tray.logic import LINK_TTL as TRAY_LINK_TTL
+from synox.web.tokens import TOKEN_TTL, LoginTokens, Session, Sessions, digest
 
 
 _UNLOCK_LINE = re.compile(r"^(/(?:unlock|sudo)(?:_on)?)(?:@\w+)?\s+\S.*$", re.IGNORECASE | re.DOTALL)
@@ -122,9 +128,20 @@ def in_container(environ=None, exists=os.path.exists) -> bool:
     return str(environ.get(CONTAINER_ENV, "")).strip() == "1" or any(exists(p) for p in CONTAINER_MARKERS)
 
 
-def web_origin(session: Session) -> "guard_origin.Origin":
-    """主機台的來源：surface＝"web:"＋這個登入的代號（防偽造 token 的雜湊前 16 碼；兩個登入不一樣，不洩漏 cookie）。"""
-    return guard_origin.Origin("web", int(session.tg_id), surface="web:" + digest(session.csrf)[:16])
+def web_origin(session: Session, local: bool = False) -> "guard_origin.Origin":
+    """主機台的來源：surface＝"web:"＋這個登入的代號（防偽造 token 的雜湊前 16 碼；兩個登入不一樣，不洩漏 cookie）。
+    local：這個請求過了 guard.web_api.is_local（這台電腦的瀏覽器；工具用 kit.caller().local／SYNOX_CALLER_LOCAL 看得到）。"""
+    return guard_origin.Origin("web", int(session.tg_id), surface="web:" + digest(session.csrf)[:16], local=bool(local))
+
+
+def _local_request(ui, headers) -> bool:
+    """這個請求是不是這台電腦的瀏覽器（沿用 guard.web_api.is_local；不看「來源是 127.0.0.1」）。出錯＝不是。"""
+    from synox.guard.web_api import is_local
+    try:
+        return bool(is_local(ui, headers))
+    except Exception:
+        logging.exception("[WEB] is_local failed (treated as not local)")
+        return False
 
 HOST = "127.0.0.1"                    # 只綁這個；要對外由營運者自己架反向代理＋TLS（docs/security.md）。
 #                                       唯一的例外是 SYNOX 自己的容器（bind_host，docs/docker.md「為什麼容器裡綁 0.0.0.0 是安全的」）
@@ -147,7 +164,9 @@ LOGIN_FORM_TTL = 600.0
 LOGIN_FORMS_MAX = 200
 LOGIN_HOW = ("在跑 SYNOX 的這台電腦上雙擊桌面的「SYNOX」捷徑（或 SYNOX 資料夾裡的 Open-SYNOX.bat）會打開新的登入連結；"
              "有接 Telegram／Discord 的話，也可以跟 bot 打 /web。")
-LOGIN_BAD = "這個連結用過了、過期了（7 天），或打錯了。" + LOGIN_HOW
+# 效期依發連結的地方不同（聊天、捷徑：TOKEN_TTL；托盤：tray/logic.LINK_TTL，ADR 0070）：兌換時已經看不出是哪一種，兩種都說
+LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {days} 天內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
+             .format(days=int(TOKEN_TTL // 86400), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
 CSRF_HEADER = "x-synox-csrf"
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 MAX_BODY = 256 * 1024
@@ -477,7 +496,7 @@ class WebUI:
         """認出登入之後，這個請求裡做的每件事來源都是 web（ADR 0025 §2）；surface 分得出是哪一個登入。"""
         if session is None:
             return self._route(method, target, headers, body, session)
-        with guard_origin.using(web_origin(session)):
+        with guard_origin.using(web_origin(session, _local_request(self, headers))):
             return self._route(method, target, headers, body, session)
 
     def _route(self, method: str, target: str, headers: Dict[str, str], body: bytes,
@@ -515,7 +534,7 @@ class WebUI:
                 return self.login_post(headers, body)
             m = PANEL_RE.match(path)
             if m and method == "GET":                   # 隔開的面板：只認票、不看 cookie（所以在 /api/ 的檢查之前）
-                return self.panel_ticketed(m.group(1), m.group(2), m.group(3))
+                return self.panel_ticketed(m.group(1), m.group(2), m.group(3), headers)
             m = re.match(r"^/tutorials/([a-z][a-z0-9_-]{0,31})/?$", path)
             if m and method == "GET":
                 return self.tutorial(m.group(1))
@@ -758,7 +777,7 @@ class WebUI:
             return None
         return self.app.users.get_or_create(found.tg_id), session
 
-    def panel_ticketed(self, name: str, ticket: str, route: Optional[str]) -> Resp:
+    def panel_ticketed(self, name: str, ticket: str, route: Optional[str], headers=None) -> Resp:
         nothing = _page(404, "找不到", "沒有這一頁。")        # 票不對、過期、別的 pack 的：一律一樣的 404，不說為什麼
         found = self._panel_session(name, ticket)
         if found is None:
@@ -776,7 +795,7 @@ class WebUI:
         fn = pack.web_routes.get(route)
         if route not in pack.manifest.web.get("api", []) or fn is None:
             return _err(404, "沒有這個資料。")
-        with guard_origin.using(web_origin(session)):          # 跟 /api/packs/<name>/<route> 一樣算「網頁、這個登入」
+        with guard_origin.using(web_origin(session, _local_request(self, headers or {}))):   # 跟 /api/packs/<name>/<route> 一樣算「網頁、這個登入」
             data = fn(user)
         # 標頭：面板是 opaque origin，fetch 送出的 Origin 是 "null"、不帶 cookie（我們也不要 cookie）。
         # - Access-Control-Allow-Origin: null＋Vary: Origin：讓面板讀得到回應；不給 Allow-Credentials（票就是唯一的憑證）。
@@ -891,6 +910,12 @@ class WebUI:
         m = re.match(r"^/api/packs/([a-z][a-z0-9_-]{0,31})/panel-ticket$", path)
         if m and method == "POST":          # 面板的票：只是「讓這個人看自己看得到的面板」，不改東西，所以排在手機驗證之前
             return self.panel_ticket(user, m.group(1), headers)        # （/api/packs/ 底下預設都算敏感；CSRF 前面驗過了）
+        from synox.packs import link_web
+        if link_web.handles(method, path):     # 🔗 接本機服務（ADR 0039 §5、0067）：擁有者＋這台電腦＋（POST）解鎖都在裡面查，
+            return link_web.route(self, user, session, method, path, headers, body)   # 被擋的也記安全紀錄（packs/link_web.py）
+        from synox.hub import web as hub_web
+        if hub_web.handles(method, path):      # 📨 命令列與外部 AI（ADR 0071）：擁有者；打開只收這台電腦＋要時先解鎖（hub/web.py）
+            return hub_web.route(self, user, session, method, path, headers, body)
         if stepup_sensitive(method, path):                             # 開了開關就要先解鎖的敏感動作（K5；預設就擋）
             from synox import guard
             g = guard.of(self.app)
@@ -915,6 +940,9 @@ class WebUI:
         if path == "/api/settings/data":               # 資料版本（只看；ADR 0044，synox/datastore/web_api.py）
             from synox.datastore import web_api as data_api
             return data_api.route(self, user, method, path, body)
+        if path == "/api/settings/autostart":          # 🔁 登入時常駐卡（只有擁有者；停止／重開只收這台電腦上的；ADR 0070）
+            from synox.web import autostart_api
+            return autostart_api.route(self, user, method, path, headers, body)
         if path == "/api/settings/restart":            # 🔄 重新啟動 SYNOX（只有擁有者；web/restart.py）
             return restart_api.route(self, user, method, path, body)
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）
@@ -2737,7 +2765,9 @@ class WebUI:
 
     def _reload(self):
         from synox.packs.admin import reload
+        from synox.packs import link_web
         self._stop_apps("reload")                  # 工具服務：重新載入、移除、升級之前全部關（ADR 0024）
+        link_web.sync_linked_dirs(self)            # 終端機剛連好的本機服務（config.json 有、記憶體還沒有）也讀得到
         return reload(self.app, self.config, self.vault, self.pack_dirs)
 
     def pack_reload(self, user) -> Resp:

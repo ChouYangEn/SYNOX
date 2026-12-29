@@ -70,6 +70,7 @@ SENSITIVE = {
     "/api/settings/update/rollback": "退回上一版 SYNOX",
     "/api/settings/update/deps": "補裝 SYNOX 的套件",
     "/api/settings/restart": "重新啟動 SYNOX",
+    "/api/settings/autostart": "停止或重新啟動常駐的 SYNOX",         # docs/adr/0070：登入時常駐卡
 }
 
 # 預設就擋（deny-by-default）：這幾個前綴底下的非 GET 都算敏感（改設定、裝工具、金鑰、背景任務、帳號、備份），

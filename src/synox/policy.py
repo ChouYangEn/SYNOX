@@ -5,6 +5,7 @@
          ∧ pack.capabilities ⊆ ceiling(role(user))        ← 這一版加的（擁有者不受限）
          ∧ node 所屬 pack ∈ bot.packs、effect ≤ bot.max_effect   ← PERM-4（bot：收到這則訊息的 Discord bot）
          ∧ 頻道型 bot：pack.surfaces ∋ channel ∧ pack.data ≠ user；effect < DANGER；WRITE 只限 data=shared 且角色 ≥ 成員  ← PERM-5
+         ∧ 連接的本機服務：WRITE／DANGER 要寫入權開著；DANGER 的排程要 callers 明寫 schedule  ← ADR 0067（link_check）
 
 - **能力上限是「可見性」，不是攔 syscall**：角色的上限裝不下 pack 宣告的 capabilities → 那個 pack 對這個角色整組不存在
   （/help、選單、網頁、AI 工具清單都沒有；打了跟 owner_only 被拒一樣）。做法有兩層：
@@ -416,12 +417,29 @@ def decide(app, user, node: Node, *, via: str, chat_id: Optional[int] = None, bo
     blocked = channel_write(app, user, node, bot)
     if blocked is not None:
         return blocked
-    if not capability_ok(app, user, pack_of(app, node)):
+    pack = pack_of(app, node)
+    if not capability_ok(app, user, pack):
         return Decision(False, "capability")
+    blocked = link_check(pack, node, via)
+    if blocked is not None:
+        return blocked
     blocked = guard_check(app, user, node, via)
     if blocked is not None:
         return blocked
     return _sdk_authorize(registry)(user, node, via, chat_id)
+
+
+def link_check(pack, node: Node, via: str) -> Optional[Decision]:
+    """連接的本機服務（ADR 0067 決定 2、4；packs/link.py）：寫入權關著＝WRITE／DANGER 不給（人打了回固定的一句、
+    AI 的工具清單沒有、排程建立與到點都拒）；DANGER 沒有在 pack.json 的 callers 明寫 schedule＝排程不給。
+    不是連接的服務＝None（照舊）。寫入權每次都讀 packs.lock（關了馬上生效，不靠記憶體裡的值）。"""
+    if pack is None or getattr(pack, "link", None) is None:
+        return None
+    from synox.packs import link as pack_link
+    refused = pack_link.policy_refusal(pack, node, via)
+    if refused is None:
+        return None
+    return Decision(False, refused[0], refused[1])
 
 
 def guard_check(app, user, node: Node, via: str) -> Optional[Decision]:

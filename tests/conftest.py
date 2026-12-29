@@ -73,6 +73,12 @@ def make_bot(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hub_dir(monkeypatch, tmp_path_factory):
+    """外部入口（ADR 0071）的收發資料夾一律在暫存資料夾（不碰這台的 %LOCALAPPDATA%）。"""
+    monkeypatch.setenv("SYNOX_HUB_DIR", str(tmp_path_factory.mktemp("hubspool")))
+
+
+@pytest.fixture(autouse=True)
 def _test_pack_dirs(monkeypatch):
     from synox.packs import loader
     monkeypatch.setattr(loader, "PACK_DIRS", DEFAULT_PACK_DIRS)
@@ -113,6 +119,49 @@ def _no_real_startup_folder(monkeypatch, tmp_path_factory):
         return made[0]
 
     monkeypatch.setattr(shortcuts, "startup_dir", folder)
+
+
+class FakeScheduler:
+    """假的工作排程器（autostart.Scheduler）：工作只存在這個物件裡。refuse＝建立／執行一律拒絕（autouse 的預設）。"""
+
+    def __init__(self, tasks=None, refuse=False):
+        self.tasks = dict(tasks or {})
+        self.refuse = refuse
+        self.calls = []
+
+    def _guard(self, what):
+        self.calls.append(what)
+        if self.refuse:
+            raise AssertionError(f"tests must not {what} a real scheduled task (pass a FakeScheduler)")
+
+    def create(self, name, xml_text):
+        self._guard("create")
+        self.tasks[name] = xml_text
+
+    def delete(self, name):
+        self._guard("delete")
+        self.tasks.pop(name, None)
+
+    def query_xml(self, name):
+        self.calls.append("query")
+        return self.tasks.get(name)
+
+    def names(self):
+        self.calls.append("names")
+        return list(self.tasks)
+
+    def run(self, name):
+        self._guard("run")
+        self.calls.append("run:" + name)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_task_scheduler(monkeypatch):
+    """Windows 工作排程器（synox/autostart.default_scheduler → schtasks.exe）在測試裡換成空的假排程器：
+    doctor、install-here、autostart status 讀得到「沒有工作」，任何建立／刪除／執行都會讓測試失敗（ADR 0070）。
+    要測建立的測試自己傳 FakeScheduler。"""
+    from synox import autostart
+    monkeypatch.setattr(autostart, "default_scheduler", lambda: FakeScheduler(refuse=True))
 
 
 @pytest.fixture(autouse=True)

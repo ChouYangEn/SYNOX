@@ -636,6 +636,8 @@ def consider(loop, ctx, st, error) -> Optional[Job]:
         return None
     if getattr(ctx, "rerun", ""):
         return None
+    if getattr(ctx.api, "hub_task", None):          # 外部入口的輪不排（ADR 0071）：晚點重跑時來源不是 hub，寫入就不出卡了
+        return None
     ok, wait = aicall.retryable(error)
     if not ok:
         return None
@@ -702,6 +704,8 @@ def later_for(loop, api, chat_id: int, user, ctx, st, error) -> Optional[Callabl
     channel = str(getattr(api, "channel_name", "") or "")
     person = int(ctx.user_id or 0)
     if int(chat_id) < 0 or not person or channel not in CHANNELS:
+        return None
+    if getattr(api, "hub_task", None):              # 外部交辦的那一輪（ADR 0071）：不給〔⏰ 恢復後自動重跑〕
         return None
     key, text, kind = key_name(ctx.key, person), st.text or "", aicall.kind_of(error)
     wait = getattr(error, "retry_after", None)

@@ -134,6 +134,8 @@ ACCESS = ("owner", "member", "everyone")
 SURFACES = ("dm", "channel")
 DATA_SCOPES = ("none", "user", "shared")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+# 個人版 data=user 的工具可寫 <data_dir>/<name>/：跟 SYNOX 自己放東西的資料夾同名的不准（新裝的才擋；docs/adr/0069）
+RESERVED_NAMES = ("agents",)
 GROUP_RE = re.compile(r"^[a-z][a-z0-9]{0,15}$")
 WEB_ROUTE_RE = re.compile(r"^GET /([a-z0-9][a-z0-9_-]{0,31})$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$")
@@ -755,6 +757,13 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
             problems += ai_problems(c["ai"], where)
         if "confirm" in c and not isinstance(c["confirm"], bool):
             problems.append(f"{where} 的 confirm 要是 true 或 false")
+        # events／idle_timeout／max_runtime／cancel／grace：長工作（只對連接的本機服務生效；packs/link_jobs.py、ADR 0067「長工作」）
+        from synox.packs import link_jobs
+        if any(k in c for k in link_jobs.FIELDS):
+            problems += link_jobs.field_problems(c, where)
+        # log: false＝輸出不留在工作紀錄（只對連接的本機服務生效；packs/quiet_jobs.py、ADR 0067「不留紀錄的指令」）
+        from synox.packs import quiet_jobs
+        problems += quiet_jobs.field_problems(c, where)
         if install and "summary" in c:
             problem = one_line_problem(c["summary"], f"{where} 的 summary")
             if problem:
@@ -1615,6 +1624,8 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
     name = str(raw.get("name", ""))
     if name and not NAME_RE.match(name):
         problems.append(f"name {name!r} 只能用小寫英數字、-、_（32 字內）")
+    if strict and name in RESERVED_NAMES:     # 個人版 data=user 會寫 <data_dir>/<name>/：不能是 SYNOX 自己的資料夾
+        problems.append(f"name {name!r} 是 SYNOX 保留的名字（跟 SYNOX 自己的資料夾同名），換一個")
     version = str(raw.get("version", ""))
     if version and not VERSION_RE.match(version):
         problems.append(f"version {version!r} 要像 0.1.0")

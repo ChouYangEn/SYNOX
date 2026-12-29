@@ -586,7 +586,10 @@ class Wizard:
         weekly = tk.BooleanVar(value=logic.weekly_updates_default(self.existing))   # 預設不勾（ADR 0023 決定 U2）
         if not choices:
             ttk.Checkbutton(self.body, text=t("finish_desktop"), variable=desk).pack(anchor=self.west, pady=4)
-            ttk.Checkbutton(self.body, text=t("finish_autostart"), variable=auto).pack(anchor=self.west)
+        # 開機自動啟動＝工作排程器「登入時」＋監工（ADR 0070）：兩種安裝方式都在這裡勾（.exe 安裝程式不再自己放「啟動」資料夾捷徑），
+        # 使用者在這台電腦的桌面上親手勾、按完成＝本人確認（取代命令列的打 yes）；身分與資料夾權限檢查照舊
+        ttk.Checkbutton(self.body, text=t("finish_autostart"), variable=auto).pack(anchor=self.west)
+        if not choices:
             ttk.Checkbutton(self.body, text=t("finish_packs"), variable=packs).pack(anchor=self.west, pady=4)
         ttk.Checkbutton(self.body, text=t("finish_launch"), variable=launch).pack(anchor=self.west)
         ttk.Checkbutton(self.body, text=t("finish_updates"), variable=weekly).pack(anchor=self.west, pady=4)
@@ -621,18 +624,11 @@ class Wizard:
                 status.configure(text=t("finish_save_failed", e=e))
                 return
             notes = []
-            if not choices:                                   # .exe 裝的：桌面捷徑、開機啟動安裝程式已經照使用者選的做了
+            if not choices:                                   # .exe 裝的：桌面捷徑安裝程式已經照使用者選的做了
                 if desk.get():
                     err = shortcuts.create_desktop_shortcut(ROOT)
                     notes.append(t("note_desktop") + " " + ("✅" if not err else f"❌ {err}"))
-                try:
-                    if auto.get():
-                        shortcuts.enable_autostart(ROOT)
-                        notes.append(t("note_autostart") + " ✅")
-                    else:
-                        shortcuts.disable_autostart()
-                except OSError as e:
-                    notes.append(f"{t('note_autostart')} ❌ {e}")
+            notes.extend(apply_autostart(auto.get(), ROOT, logic.data_dir_of(folder, cfg)))
             if packs.get():
                 try:
                     shortcuts.register_synoxpack(ROOT)
@@ -701,6 +697,22 @@ class Wizard:
             self.set_next(t("close"), self.close)
 
         self.set_next(t("finish_go"), finish)
+
+
+def apply_autostart(wanted: bool, root: str, data_dir: str) -> list:
+    """完成頁的「開機自動啟動」（ADR 0070）：勾了＝autostart.enable_from_setup（工作排程器「登入時」＋監工；身分、資料夾權限
+    檢查不過就不開，說清楚原因、請使用者先手動開）；沒勾＝拿掉。兩種都收掉舊的「啟動」資料夾捷徑。回完成頁要顯示的幾行。"""
+    from synox import autostart
+    try:
+        if not wanted:
+            autostart.disable_from_setup(root)
+            return []
+        ok, lines = autostart.enable_from_setup(root, data_dir)
+    except Exception as e:                                    # noqa: BLE001 — 自動啟動沒設好不擋完成頁
+        return [f"{t('note_autostart')} ❌ {type(e).__name__}: {e}"]
+    if ok:
+        return [t("note_autostart") + " ✅"]
+    return [f"{t('note_autostart')} ❌ " + "\n".join(lines)]
 
 
 def main(config_path: str = CONFIG_PATH, lang=None) -> int:

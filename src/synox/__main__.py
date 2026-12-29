@@ -5,7 +5,12 @@ python -m synox <指令>
   console   不連 Telegram，在終端機用擁有者的身分跟 bot 講話（Console.bat）；沒有 config.json 時用示範設定
   wizard    安裝精靈（tkinter 視窗；Setup.bat 最後一步）
   doctor    健康檢查（--offline 不實際打 AI）
-  stop      停掉正在跑的 bot（Stop.bat）
+  stop      停掉正在跑的 bot（Stop.bat）；監工（登入時常駐）在跑就先寫停止記號，它不會再開回來
+            （--for-update：Update.bat 用，連托盤一起停、等到真的結束才回來，換檔不會被鎖住；docs/adr/0070）
+  autostart autostart status｜on｜off｜resume：登入 Windows 時自動開 SYNOX（工作排程器、一般權限、當掉會重開；
+            on 只能本人在電腦前打字確認；docs/adr/0070）
+  supervise 監工（登入時的工作排程器開它；開 run、當掉退避重開、看 data/ 的記號檔）
+  tray      系統匣小圖示（選裝：deps sync --add tray）：打開網頁、啟動／停止／重新啟動
   open      在這台電腦上打開網頁介面（好記的名字；跟 web-login 一樣）
   web-login 在這台電腦上打開網頁介面：發一個擁有者的一次性登入連結並打開（Open-SYNOX.bat、桌面捷徑；沒在跑就先開）
   about     版本、授權、裝在哪裡
@@ -15,6 +20,8 @@ python -m synox <指令>
   packs     packs status（每個 pack 的鎖定狀態）｜packs lock --approve <name>（工程師：重跑 1、2 關、寫 packs.lock）
             ｜packs rollback <name>（_removed 裡最近一份舊版搬回、鎖改回）
             ｜packs env rebuild <name>（重建 runtime.python／node = auto 的環境，data/envs/<name>/）
+  link      link <資料夾> [--yes] [--trust-publisher NAME]：連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關。
+            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off]
   filetype  filetype register｜unregister｜status：.synoxpack 的檔案關聯（圖示、點兩下＝Install-Pack.bat；HKCU，
             Setup.bat／Uninstall.bat 叫；印出動了哪些機碼）
   connect   connect <pack> [--user ID] [--clear]：把 pack 要的帳號存進保管箱（密碼用 getpass，不經聊天）
@@ -30,6 +37,7 @@ python -m synox <指令>
             自動補，失敗照常啟動。docs/adr/0047）
   sentinel  提醒哨兵（登入 Windows 時自動啟動；SYNOX 沒開時照樣跳提醒視窗、送 Telegram；開著時讓位。docs/notifications.md）
   remind-window  打開電腦提醒視窗（--demo 跳一張試看看的卡；平常由 SYNOX／哨兵自己開）
+  inbox     inbox [list]｜allow <名字>｜deny <名字>：收件夾開給哪些名字（別的程式丟的紙條＝網頁 🔔 的純文字通知；ADR 0068）
 
 `synox`（沒參數）、run、open、wizard、doctor、about 開頭會印歡迎畫面（src/synox/brand.py）；只在互動終端機印，
 --quiet／SYNOX_NO_BANNER／管線就不印。
@@ -67,6 +75,7 @@ def cmd_run(args) -> int:
         print(f"❌ {e}")
         return 2
     _deps_at_start(config)
+    _console_title()
     from synox.app import build
     app = build(config, config_path=os.path.abspath(args.config or CONFIG_PATH))
     if config.discord_enabled and "discord" not in app.extras:
@@ -86,6 +95,17 @@ def cmd_run(args) -> int:
             app.on_start.append(lambda _app: _web_only_started(_app, config, failed, open_browser=_wants_browser(args)))
     app.run(channels)
     return 2 if failed else 0
+
+
+def _console_title() -> None:
+    """監工開的、看得到的 SYNOX 視窗（沒裝托盤時，docs/adr/0070）標題叫 SYNOX，跟 Start.bat 開的一樣好認。"""
+    if os.name != "nt" or os.environ.get("SYNOX_LAUNCHER") != "supervisor":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW("SYNOX")
+    except Exception:                                    # noqa: BLE001 — 沒有主控台（有托盤時）就算了
+        pass
 
 
 def _deps_at_start(config, sync=None) -> None:
@@ -419,6 +439,12 @@ def cmd_doctor(args) -> int:
     return doctor.run(offline=args.offline, config_path=args.config or "")
 
 
+def cmd_workers(args) -> int:
+    """`workers`：有名字的工作者（agent/workers_cli.py；docs/adr/0069）。核准只在這台電腦的終端機、要親手打名字。"""
+    from synox.agent import workers_cli
+    return workers_cli.run(_data_dir(_config_quiet(args.config)), args.workers_cmd, args.name or "")
+
+
 def cmd_data(args, *, running=None) -> int:
     """`data status`：每份資料的版本、要不要升級（只看）；`data upgrade [--dry-run]`：現在就升（SYNOX 開著時不跑：
     開著的那支手上是舊的資料；平常不用跑，SYNOX 啟動、工具載入時會自己升）。ADR 0044、docs/data-migrations.md。"""
@@ -455,14 +481,24 @@ def cmd_data(args, *, running=None) -> int:
     return 1 if data_report.problems(collected) else 0
 
 
-def cmd_stop(args) -> int:
+def cmd_stop(args, *, request=None) -> int:
     from isdtelekit.core.jsonstore import load_json
+    from synox import supervise
     try:
         config = SynoxConfig.load(args.config, require_token=False)
         lock = config.path("host.lock")
+        data_dir = config.data_dir
     except ConfigError:
         from synox.config import ROOT
-        lock = os.path.join(ROOT, "data", "host.lock")
+        data_dir = os.path.join(ROOT, "data")
+        lock = os.path.join(data_dir, "host.lock")
+    for_update = bool(getattr(args, "for_update", False))
+    if for_update or supervise.supervisor_pid(data_dir):
+        # 監工（登入時常駐，docs/adr/0070）在跑、或要換檔：先寫記號再停，監工才不會把它開回來
+        for line in (request or supervise.request_stop)(data_dir, by="update" if for_update else "stop",
+                                                        for_update=for_update):
+            print(line)
+        return 0
     held = load_json(lock, {})
     pid = held.get("pid") if isinstance(held, dict) else None
     if not pid:
@@ -720,6 +756,89 @@ def cmd_install_here(args) -> int:
     for line in instances.install_here(root, _data_dir(config)):
         print(f"[SYNOX] {line}")
     return 0
+
+
+def _root_and_data(args):
+    from synox.config import ROOT
+    config = _config_quiet(args.config or CONFIG_PATH)
+    root = os.path.abspath(getattr(config, "root", "") or ROOT) if config is not None else ROOT
+    return config, root, _data_dir(config)
+
+
+def cmd_autostart(args, *, scheduler=None, ident=None, acl_api=None, interactive=None, confirm=None) -> int:
+    """`synox autostart status|on|off|resume`（synox/autostart.py；docs/adr/0070）。"""
+    from synox import autostart, osident, supervise
+    config, root, data_dir = _root_and_data(args)
+    action = args.autostart_action
+    if action == "resume":
+        return autostart.resume(root, data_dir, scheduler=scheduler)
+    if action == "off":
+        try:
+            for line in autostart.disable(root, scheduler=scheduler):
+                print(line)
+        except autostart.SchedulerError as e:
+            print(f"❌ 關不掉（工作排程器說：{e}）。可以自己打開「工作排程器」刪掉「{autostart.task_name(root)}」。")
+            return 2
+        return 0
+    if action == "on":
+        try:
+            lines = autostart.enable(root, data_dir, scheduler=scheduler, ident=ident, acl_api=acl_api,
+                                     interactive=interactive, confirm=confirm)
+        except autostart.Refused as e:
+            print(f"❌ 沒有開：{e}")
+            return 2
+        except autostart.SchedulerError as e:
+            print(f"❌ 工作排程器沒有建好（{e}）。")
+            return 2
+        if not lines:
+            print("沒有動。")
+            return 1
+        for line in lines:
+            print(line)
+        if not supervise.tray_available():
+            print("（托盤小圖示是選裝的：要的話執行 .venv\\Scripts\\python.exe -m synox deps sync --add tray）")
+        print("下次登入 Windows 就會生效；現在要開可以登出再登入，或雙擊桌面的 SYNOX 捷徑。")
+        return 0
+    st = autostart.status(root, scheduler)
+    sup = supervise.status(data_dir)
+    me = ident if ident is not None else osident.probe()
+    print("🔁 登入時自動啟動（常駐）")
+    if not st["supported"]:
+        print("  這台不是 Windows：目前不支援。")
+        return 0
+    if st["error"]:
+        print(f"  ⚠️ 讀不到工作排程器：{st['error']}")
+    print("  工作排程器：" + ("✅ 開著（" + str(st["name"]) + "）" if st["registered"] and st["here"] else
+                          "⚠️ 有同名的工作，但指著別的地方" if st["registered"] else "沒有設（synox autostart on 開）"))
+    for name, folder in st["others"]:
+        print(f"  ⚠️ 這台還有別份 SYNOX 的登入時自動啟動：{folder or name}（在這一份跑 install-here 或 autostart on 會刪掉它）")
+    print("  監工：" + (f"在跑（pid {sup['supervisor']}）" if sup["supervisor"] else "沒在跑")
+          + ("；上次放棄了（一直當掉）" if sup["gave_up"] else ""))
+    print("  托盤：" + (f"在跑（pid {sup['tray']}）" if sup["tray"] else
+                     "沒在跑" if supervise.tray_available() else "沒裝（選裝：deps sync --add tray）"))
+    print("  這個程序的身分：" + osident.describe(me))
+    return 0
+
+
+def cmd_supervise(args) -> int:
+    from synox import supervise
+    config, root, data_dir = _root_and_data(args)
+
+    def envcheck() -> None:
+        subprocess.run([supervise.console_python(), "-m", "synox.envcheck"], cwd=root, capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=900)
+    tray = supervise.tray_available()
+    sup = supervise.Supervisor(root, data_dir, config_path=args.config or "",
+                               start_tray=(lambda: supervise.start_tray_detached(root, data_dir, args.config or ""))
+                               if tray else None,
+                               envcheck=envcheck, visible=not tray)
+    # 沒裝托盤：SYNOX 開最小化的視窗（看得到、關掉＝停止）；有托盤：不開視窗，狀態在托盤，訊息寫 data/logs/（ADR 0070）
+    return sup.run()
+
+
+def cmd_tray(args) -> int:
+    from synox.tray import app
+    return app.main(args.config or None)
 
 
 def cmd_open(args, **kw) -> int:
@@ -1046,7 +1165,8 @@ def cmd_packs(args, *, jobs=None) -> int:
         return 0
     if args.packs_cmd == "runtime":
         return cmd_packs_runtime(args, found, data_dir, config)
-    marks = {pack_lock.LOCKED: "🔒 鎖定", pack_lock.UNLOCKED: "⛔ 沒有經過安裝頁", pack_lock.TAMPERED: "⚠️ 被改過"}
+    marks = {pack_lock.LOCKED: "🔒 鎖定", pack_lock.UNLOCKED: "⛔ 沒有經過安裝頁", pack_lock.TAMPERED: "⚠️ 被改過",
+             pack_lock.CHANGED: "🔗 連接的服務改過了（python -m synox links show <名字>）"}
     from synox.packs import loader as pack_loader
     from synox.packs.manifest import synox_problem
     status_dirs = args.dirs or default_dirs
@@ -1352,6 +1472,12 @@ def cmd_sentinel(args) -> int:
     return sentinel.main(args.config or "")
 
 
+def cmd_inbox(args) -> int:
+    """收件夾開給哪些名字（ADR 0068；notify/inbox.py）。只在這台電腦的終端機做。"""
+    from synox.notify import inbox
+    return inbox.cli(args.inbox_cmd, args.name, _data_dir(_config_quiet(args.config or CONFIG_PATH)))
+
+
 def cmd_remind_window(args) -> int:
     """打開電腦提醒視窗。--demo：在暫存資料夾放一張試跳的卡（不碰 SYNOX 的資料、不用提醒引擎）。"""
     from synox.notify import desk
@@ -1371,6 +1497,21 @@ def cmd_remind_window(args) -> int:
 
 ACCEPT_WARNING_HELP = ("pack.json 標了警告（warnings，ADR 0041）：看過報告、決定要用，就明確確認那一個 code 才啟用"
                        "（可以重複：--accept-warning a --accept-warning b）")
+
+
+def _link_command(fn):
+    """link／unlink／links：讀設定（不要 token），交給 packs/link_cli.py（這台電腦的終端機＝via console）。"""
+    def run(args, *, console=None) -> int:
+        from synox.packs import link_cli
+        path = args.config or CONFIG_PATH
+        config = _config_quiet(path)
+        return getattr(link_cli, fn)(args, config, path, console or link_cli.Console(config))
+    return run
+
+
+cmd_link = _link_command("cmd_link")
+cmd_unlink = _link_command("cmd_unlink")
+cmd_links = _link_command("cmd_links")
 
 
 def main(argv=None) -> int:
@@ -1420,11 +1561,19 @@ def main(argv=None) -> int:
     p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
     p = sub.add_parser("doctor", help="健康檢查")
     p.add_argument("--offline", action="store_true", help="不實際打 AI")
+    p = sub.add_parser("workers", help="有名字的工作者（子 AI 的角色）：list｜show <名字>｜approve <名字>（在這台電腦親手核准）｜revoke <名字>")
+    p.add_argument("workers_cmd", nargs="?", choices=["list", "show", "approve", "revoke"], default="list")
+    p.add_argument("name", nargs="?", default="")
     p = sub.add_parser("data", help="資料版本：status（每份資料的版本、要不要升級）｜upgrade [--dry-run]（現在就升）")
     p.add_argument("data_cmd", choices=["status", "upgrade"])
     p.add_argument("--dry-run", action="store_true", help="只列出會做什麼，不改任何檔")
     p.add_argument("--json", action="store_true", help="輸出 JSON（給 AI／程式看）")
-    sub.add_parser("stop", help="停掉正在跑的 bot")
+    p = sub.add_parser("stop", help="停掉正在跑的 bot（監工在跑也一起停、不會再開回來）")
+    p.add_argument("--for-update", action="store_true", help="（Update.bat 用）連托盤一起停、等到真的結束，換檔才不會被鎖住")
+    p = sub.add_parser("autostart", help="登入 Windows 時自動開 SYNOX：status（看）｜on（開；本人在電腦前確認）｜off（關）")
+    p.add_argument("autostart_action", nargs="?", choices=["status", "on", "off", "resume"], default="status")
+    sub.add_parser("supervise", help="（登入時的工作排程器用）監工：開 SYNOX、當掉就重開")
+    sub.add_parser("tray", help="系統匣小圖示（選裝：deps sync --add tray）")
     p = sub.add_parser("restart", help="（網頁的「重新啟動 SYNOX」用的）等舊的那支結束，再用 Start.bat 開")
     p.add_argument("--after-pid", required=True, type=int, help=argparse.SUPPRESS)
     p.add_argument("--created", default=None, help=argparse.SUPPRESS)
@@ -1472,6 +1621,22 @@ def main(argv=None) -> int:
     e = esub.add_parser("rebuild", help="重建 data/envs/<name>/（要網路，最多 10 分鐘）")
     e.add_argument("name", help="pack 的名字")
 
+    p = sub.add_parser("link", help="連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關）")
+    p.add_argument("folder", help="服務的資料夾（或它的宣告資料夾）")
+    p.add_argument("--yes", action="store_true", help="看完報告直接在終端機確認")
+    p.add_argument("--trust", choices=["core", "third-party"], default=None, help="信任（預設 third-party）")
+    p.add_argument("--trust-publisher", default=None, metavar="NAME",
+                   help="一字不差輸入 pack.json 的 publisher（連接的服務每次都要；沒給就問）")
+    p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
+    p = sub.add_parser("unlink", help="取消連接一個本機服務（不碰服務的任何檔）")
+    p.add_argument("name", help="名字（python -m synox links 看得到）")
+    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off")
+    p.add_argument("links_cmd", nargs="?", default="status", choices=["status", "show", "reapprove", "writer"])
+    p.add_argument("name", nargs="?", default=None)
+    p.add_argument("state", nargs="?", default=None, choices=["on", "off"])
+    p.add_argument("--trust-publisher", default=None, metavar="NAME", help="reapprove：一字不差輸入 pack.json 的 publisher")
+    p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
+
     p = sub.add_parser("connect", help="在這台電腦上設定一個 pack 的帳號（存進保管箱，密碼不經聊天）")
     p.add_argument("pack", help="pack 的名字，例如 apple-reminders")
     p.add_argument("--user", type=int, default=None, help="伺服器版：替哪個 Telegram id 設定（預設擁有者）")
@@ -1513,17 +1678,24 @@ def main(argv=None) -> int:
     sub.add_parser("sentinel", help="提醒哨兵：SYNOX 沒開時照樣跳提醒（登入 Windows 時自動啟動；開著時讓位）")
     p = sub.add_parser("remind-window", help="打開電腦提醒視窗（平常由 SYNOX／哨兵自己開）")
     p.add_argument("--demo", action="store_true", help="跳一張試看看的卡（不碰 SYNOX 的資料）")
+    p = sub.add_parser("inbox", help="收件夾：list（開給誰）｜allow <名字>（開）｜deny <名字>（關、清掉沒讀的）")
+    p.add_argument("inbox_cmd", nargs="?", default="list", choices=["list", "allow", "deny"])
+    p.add_argument("name", nargs="?", default=None)
+    from synox.hub import cli as hub_cli
+    hub_cli.add_parsers(sub)                     # 外部入口：call、do、task、mcp、hub（ADR 0071；synox/hub/cli.py）
     from synox import brand
     brand.add_quiet_flags(sub, [c for c in brand.BANNER_COMMANDS if c])
     args = parser.parse_args(argv)
-    handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data,
-                "stop": cmd_stop,
+    handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data, "workers": cmd_workers,
+                "stop": cmd_stop, "autostart": cmd_autostart, "supervise": cmd_supervise, "tray": cmd_tray,
                 "restart": cmd_restart,
                 "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,
-                "stepup": cmd_stepup,
+                "stepup": cmd_stepup, "link": cmd_link, "unlink": cmd_unlink, "links": cmd_links,
                 "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
+    handlers["inbox"] = cmd_inbox
+    handlers.update(hub_cli.HANDLERS)
     if args.cmd in brand.BANNER_COMMANDS:
         brand.show_banner(args.cmd, quiet=args.quiet)
     if args.cmd not in handlers:

@@ -7,6 +7,46 @@
 
 ## 待測
 
+- [ ] 2026-12-24 · 連接一個真的本機命令列程式（ADR 0067 S1，分支 feat/local-service-link，還沒合併）· 在一個自己的小程式資料夾放 `skills/<名字>/pack.json`＋`SKILL.md`（格式照 docs/pack-format.md「連接的本機服務」），跑 `python -m synox link <資料夾>`，輸入發行者 → 重開 SYNOX → Telegram 叫它的 READ 指令、再叫 WRITE 指令 · READ 有結果；WRITE 回「只能讀」；`python -m synox links writer <名字> on` 之後 WRITE 才會跑；`links` 顯示寫入權開
+- [ ] 2026-12-24 · 連接的服務改了就停（ADR 0067）· 上一項連好之後改一個字的 SKILL.md；或把它用的 Python 環境資料夾改名 · 不載入、Telegram 收到一則「連接的本機服務改過了」；`python -m synox links show <名字>` 說改了什麼；`links reapprove` 之後恢復、寫入權回到關
+- [ ] 2026-12-24 · 以系統管理員身分開 SYNOX 時不載入連接的服務（ADR 0067 決定 5）· 用「以系統管理員身分執行」開終端機跑 `python -m synox run`（或 doctor）· 連接的服務狀態是「SYNOX 以系統管理員身分在跑，不載入」；`data/security_audit.jsonl` 有 `link_blocked`；一般權限再開就載入
+- [ ] 2026-12-24 · 路徑上有連接點（junction）或網路磁碟機時拒絕連接 · 用 `mklink /J` 做一個指到服務資料夾的連接點，對它跑 `python -m synox link`；再對一個網路磁碟機上的資料夾跑一次 · 兩次都拒絕，說「路徑上有捷徑」／「不收網路磁碟機」
+- [ ] 2026-12-24 · 開寫入權要驗證碼 · 已設定手機驗證器時跑 `python -m synox links writer <名字> on` · 先問 6 位數；打錯不開、打對才開；`off` 不用碼
+- [ ] 2026-12-29 · 長工作跑完整趟（ADR 0067「長工作」，分支 feat/link-progress，還沒合併）· 在一個自己的小程式（假的服務）的宣告裡加一個 `WRITE` 指令，寫 `"events": true, "idle_timeout": 120, "max_runtime": 900`；程式每 30 秒印一行 `{"synox":"progress","progress":N,"total":10,"message":"第 N 段"}`，跑 5 分鐘後最後一行印 `{"ok":true,"message":"好了"}`；連接、開寫入權、在 Telegram 叫它，中途打 `/<名字>_jobs` · 先回「開始了（長工作 #1）」；`_jobs` 看得到 N/10；5 分鐘後收到「結束：✅ 做完了」與「好了」；跑的時候叫同一個服務的另一個寫入指令回「正在做長工作」
+- [ ] 2026-12-29 · 長工作沒進度就停、連同子程序 · 上一項的程式改成印第一行進度之後就 `time.sleep(10000)`，並在裡面再開一個子程序（例如另一支一直睡的 python）；開著工作管理員「詳細資料」 · 大約 2 分鐘（idle_timeout）後收到「逾時：… 沒有新的進度」，兩個 python 都消失
+- [ ] 2026-12-29 · 長工作取消、取消檔、SYNOX 關掉 · 宣告加 `"cancel": "file", "grace": 15`，程式每秒看 `SYNOX_CANCEL_FILE` 那個檔在不在、在就印結果結束；跑起來後打 `/<名字>_cancel_job 1`；再叫一次，這次直接關掉 SYNOX（Stop.bat 或關視窗）· 取消：幾秒內「已取消」、程式自己結束（沒被硬砍）、`data/link_jobs/` 底下沒留資料夾；關 SYNOX：程式跟著消失，重開 SYNOX 後 `_jobs` 說沒有長工作、不會自己重跑
+- [ ] 2026-12-29 · 指令輸出不留紀錄（ADR 0067 P1–P5，分支 feat/link-privacy，還沒合併）· 在自己的假服務宣告加一個 `READ` 指令寫 `"log": false`，程式印一行 `今天的假內文 XYZ-123` 再印 `{"ok":true,"message":"XYZ-123"}`；連接後在 Telegram 與網頁各叫一次；再把程式改成只印 `XYZ-123`、結束碼 1 叫一次；最後在資料夾搜尋 `XYZ-123` · 對話裡看得到 XYZ-123（成功那次）；失敗那次的錯誤訊息沒有 XYZ-123；`data/job_logs` 與 `data/job_quiet` 裡都搜不到 XYZ-123，`job_logs` 當天有小檔寫著 `command: <名字>.<指令>`、`exit: 0`／`exit: 1`、`output_bytes: …`
+- [ ] 2026-12-29 · 工具分得出「這台電腦送來的」（ADR 0067 P6–P7，分支 feat/link-privacy）· 假服務的程式把環境變數 `SYNOX_CALLER`、`SYNOX_CALLER_LOCAL` 印進結果；在這台電腦的瀏覽器、終端機（`python -m synox console`）、Telegram、手機經中繼打開的網頁各叫一次 · 這台電腦的瀏覽器與終端機是 `1`；Telegram 與經中繼的網頁是 `0`
+- [ ] 2026-12-24 · 網頁「🔗 接本機服務」走一遍（ADR 0039 §5，分支 feat/local-service-link-ui，還沒合併）· 這台電腦的瀏覽器打開 SYNOX → 設定 → 功能與安裝；貼上一個有 `skills/<名字>/pack.json` 的資料夾路徑按「檢查」→ 輸入發行者 →「確認連接」；接著在 Telegram 叫它的 READ 指令；回網頁按「打開寫入權」→ 叫 WRITE；再按「關掉寫入權」、「取消連接」· 報告跟 `python -m synox link` 印的一樣；確認鈕在發行者打對之前按不下去；連好之後不用重開就能叫；寫入權開了 WRITE 才跑、關掉馬上不跑；取消之後表上沒有、服務資料夾的檔一個都沒少
+- [ ] 2026-12-24 · 網頁「🔗 接本機服務」的改過了與重新核准 · 上一項連好之後改服務的 SKILL.md 一個字 → 重新整理設定頁 · 那一列是「⚠️ 改過了」、「打開寫入權」按不下去；「看改了什麼」列出 SKILL.md；輸入發行者按「重新核准」之後回到「✅ 核准有效」、寫入權是關
+- [ ] 2026-12-24 · 網頁「🔗 接本機服務」要解鎖時跳出驗證碼框 · 開著「🔐 安全 → 危險的動作也要先解鎖」，在沒解鎖的瀏覽器按「檢查」；另外關掉保護、只設定驗證器時按「打開寫入權」· 兩次都跳出 6 位數的框；打對之後原本的動作自動做完；按取消就什麼都沒做
+- [ ] 2026-12-24 · 網頁「🔗 接本機服務」的樣子：淺色、深色、手機寬度 · 設定 → 功能與安裝，有一個核准有效、一個改過了（可以先開 `docs/ui/preview.html#packs` 看假資料；`?remote=1` 是手機經中繼看的樣子）· 字不擠、不溢出；長路徑會換行；狀態除了顏色還有字；表格在手機寬度可以橫向捲動
+- [ ] 2026-12-24 · 手機經中繼打開設定頁時「🔗 接本機服務」只能看 · 用手機經中繼（或對外網址）登入 SYNOX 網頁 → 設定 → 功能與安裝 · 那一塊寫「要在這台電腦上操作」、沒有貼路徑的欄位、沒有任何按鈕、看不到資料夾路徑
+- [ ] 2026-12-29 · 收件夾在真的 Windows 帳號下只有自己寫得進去（ADR 0068）· 以一般使用者開 SYNOX → `python -m synox inbox allow demo` → 用檔案總管看 `%LOCALAPPDATA%\SYNOX\inbox` 的「內容 → 安全性」；再用另一個 Windows 帳號（或「以其他使用者身分執行」的 PowerShell）試著在 `...\inbox\demo\new\` 建一個檔 · 安全性只列出你自己的帳號（沒有 Users、Everyone、繼承）；另一個帳號建檔被拒（存取被拒）；你自己照樣能建能刪
+- [ ] 2026-12-29 · 紙條真的出現在網頁 🔔、而且不會跑到手機（ADR 0068）· SYNOX 開著、Telegram 有接上；終端機 `python -m synox inbox allow demo` → `python -m synox.sdk notify --to demo "下載好了：測試"` → 等 15 秒看網頁 🔔；再連丟 6 張 · 網頁 🔔 出現「📮 來源未驗證：自稱是「demo」」＋那句話、沒有任何按鈕；Telegram 沒有收到；連丟的只顯示 3 張＋一則「還有 N 張…略過」；`python -m synox inbox deny demo` 之後再丟回「收件夾還沒開」
+- [ ] 2026-12-29 · 以系統管理員身分開 SYNOX 時收件夾不讀（ADR 0068）· 先用一般身分 `inbox allow demo`、丟一張紙條但先關掉 SYNOX → 用「以系統管理員身分執行」開 SYNOX、等 30 秒 · 網頁 🔔 沒有那張紙條、檔案還在 `new\` 裡；log 有一行 `the inbox is not read`；改回一般身分開才出現
+- [ ] 2026-12-29 · 網頁「🔁 登入時常駐」卡（ADR 0070 補記 12）· 別台電腦或沙盒：開好常駐、登入後在這台電腦打開網頁「設定 → 💻 電腦與備份」；看卡片 → 按「重新啟動 SYNOX」→ 等網頁自己回來 → 按「停止常駐的 SYNOX」→ 確定 · 卡片寫「登入時自動啟動：✅ 開著」「監工：在跑」、資料夾權限 ✅；重新啟動後網頁自己重新整理、監工還在；停止後網頁斷線、SYNOX 沒有被開回來、托盤變灰；托盤按「啟動」又回來
+- [ ] 2026-12-29 · 手機／經中繼只能看常駐卡（ADR 0070 補記 12）· 有設對外網址（反向代理）或經中繼的環境：用手機登入網頁看「🔁 登入時常駐」卡 · 狀態看得到；沒有「停止」「重新啟動」鈕、卡上寫只能在這台電腦上按；卡上沒有這台電腦的使用者資料夾路徑
+- [ ] 2026-12-29 · 精靈完成頁勾「開機後自動啟動」改用工作排程器（ADR 0070 補記 13）· 別台電腦或沙盒：(1) SYNOX 解壓在「文件」底下、用 Setup.bat 裝、完成頁保持勾選按完成；(2) 解壓在 `C:\SYNOX` 再裝一次；(3) 用 .exe 安裝程式（建議）裝 · (1) 完成頁寫 ✅、工作排程器有「SYNOX (8 碼)」、「啟動」資料夾沒有 SYNOX.cmd／SYNOX.lnk、登出登入後 SYNOX 自己開；(2) 完成頁寫 ❌ 與原因、修法、請用桌面捷徑手動開，工作排程器沒有新增；(3) 完成頁有那一格且預設勾著，結果同 (1)、「啟動」資料夾沒有 SYNOX 捷徑
+- [ ] 2026-12-29 · Setup.bat 文字版的開機自動啟動（ADR 0070 補記 13）· 沒有視窗可開精靈時（或用 `Setup.bat` 的文字版流程）：選建議 · 在同一個視窗看到 `autostart on` 的說明、要打 yes；打 yes 後說「已設定開機自動啟動」；不打 yes 則說沒有設定、請用桌面捷徑手動開
+- [ ] 2026-12-29 · 標準帳號與系統管理員帳號（UAC 開）各自開登入時常駐（ADR 0070）· 別台電腦或沙盒；SYNOX 放在使用者資料夾；一般方式開 PowerShell → `.venv\Scripts\python.exe -m synox autostart on` → 打 yes；登出再登入 · 不跳 UAC；工作排程器根資料夾有「SYNOX (8 碼)」、沒有隱藏；登入後 SYNOX 自己開起來；`synox doctor` 的「登入時自動啟動」寫「開著」「一般權限」
+- [ ] 2026-12-29 · 不該開的時候會拒絕（ADR 0070）· 別台電腦或沙盒：(1) 用「以系統管理員身分執行」開的 PowerShell 跑 `autostart on`；(2) SYNOX 解壓到 `C:\SYNOX` 再跑；(3) UAC 關掉的電腦跑 · 三種都說「沒有開」並說怎麼修；工作排程器裡沒有新增工作
+- [ ] 2026-12-29 · 當掉會回來、停止不會回來（ADR 0070）· 開好常駐、登入後：工作管理員結束 `python.exe`（SYNOX 本體）→ 等 10 秒；再雙擊 Stop.bat；再登出登入 · 結束本體後約 5 秒自己開回來；Stop.bat 之後不會被開回來（監工也結束）；重新登入又開起來
+- [ ] 2026-12-29 · 沒裝托盤時看得到 SYNOX 視窗、關掉＝停止（ADR 0070）· 沒裝 tray 選裝組；開常駐、登入 · 工作列有一個最小化的「SYNOX」視窗；按 ✕ 關掉後不會被開回來
+- [ ] 2026-12-29 · 托盤（ADR 0070）· `python -m synox deps sync --add tray` 之後登出登入；點兩下圖示、按選單每一項；把顯示比例調到 150%、切深色工作列 · 圖示是 S：在跑綠、停了灰；「打開網頁介面」開瀏覽器到確認頁、按登入進得去；2 分鐘後再用同一個連結＝失效；停止／啟動／重新啟動照做；選單沒有「結束」；高 DPI 與深色看得清楚
+- [ ] 2026-12-29 · 一鍵更新與常駐一起用（ADR 0070）· 開著常駐＋托盤，從網頁一鍵更新（或 Update.bat -FromZip 測試包）· 換檔沒有「檔案被占用」；換完 SYNOX 與托盤由工作排程器自己開回來；`data\update.inprogress` 不見了
+- [ ] 2026-12-29 · 跑很久、拔電源不會被停（ADR 0070）· 筆電開常駐後連續開 3 天以上，中途拔掉電源線 · 工作排程器沒有在 72 小時停掉它；用電池時照樣在跑
+- [ ] 2026-12-29 · 工作排程器在中文 Windows、中文路徑讀得懂（ADR 0070）· SYNOX 放在有中文的資料夾路徑；`autostart on` → `autostart status`；再在另一份 SYNOX 跑 `install-here` · status 寫「開著」；另一份的 install-here 把這份的工作刪掉並說出資料夾
+- [ ] 2026-12-29 · 防毒不報、工作失敗時排程器的重試（ADR 0070）· 開常駐時看 Windows 安全性的通知；用工作管理員結束監工（`pythonw.exe`）· Defender 沒有把建立排程工作當成威脅；記下監工被結束後排程器有沒有自己重開它（RestartOnFailure，只記錄結果）
+- [ ] 2026-12-29 · 命令列直接執行工具與交辦（ADR 0071）· Windows、真的 SYNOX：網頁「⚙ 設定 → 🔐 安全 →📨 命令列與外部 AI」選 7 天按「打開」→ 終端機 `<SYNOX>\.venv\Scripts\python.exe -m synox call` → `… call <一個讀的工具> <動作> --json` → `… do "說一句你好" --wait` · 清單看得到工具；讀的工具 1 秒左右回結果；交辦後網頁多一段「📨 說一句你好」的對話、`--wait` 拿到答案；`synox hub` 顯示開著到哪天
+- [ ] 2026-12-29 · 外部呼叫的寫入要在網頁按卡（ADR 0071）· 外部入口開著、沒勾「直接寫入」：`synox call <一個寫入的工具> <動作> 欄位=值` → exit 5＋任務編號 → 網頁「🔌 外部呼叫」那一段按 ✅ → `synox task <編號> --wait` · 沒按之前沒有寫進去；按了之後任務 completed、資料真的寫進去；按 ❌＝cancelled
+- [ ] 2026-12-29 · Claude Code 用 MCP 接 SYNOX（ADR 0071）· `claude mcp add --transport stdio --scope user synox -- <SYNOX>\.venv\Scripts\python.exe -m synox mcp`；在 Claude Code 裡請它「用 synox 看有哪些工具」、「交給 synox 做一件事並等結果」· `/mcp` 顯示 synox 已連上；它叫得到 synox_tools／synox_do／synox_task；遇到核准卡會叫你去網頁按；記下 Claude Code 送的 MCP 版本（新版 2026-07-28 或舊版 initialize）
+- [ ] 2026-12-29 · Codex、Claude Desktop 接 SYNOX（ADR 0071）· Codex：`codex mcp add synox -- <PY> -m synox mcp`；Claude Desktop：`claude_desktop_config.json` 加 synox · 兩邊都看得到 5 個 synox_ 工具、叫得動；Claude Desktop 的 `mcp-server-synox.log` 沒有錯誤
+- [ ] 2026-12-29 · 外部入口只能在這台電腦打開（ADR 0071）· 用手機經手機入口（或別台電腦）打開 SYNOX 網頁的同一張卡 · 只能看與關掉，按不到「打開」；這台電腦上打開時，開了「危險的動作要先解鎖」會先要你解鎖
+- [ ] 2026-12-29 · 以系統管理員身分跑 SYNOX 時外部入口不收（ADR 0071）· 用「以系統管理員身分執行」開 SYNOX，外部入口開著 → `synox call` · 回 `elevated`（exit 3）；網頁的卡寫「以系統管理員身分在跑」
+- [ ] 2026-12-29 · 收發資料夾的位置與權限（ADR 0071）· 外部入口打開後看 `%LOCALAPPDATA%\SYNOX\hub\` 底下多一個 16 碼的資料夾；右鍵 → 內容 → 安全性 · 只有這個帳號（與 SYSTEM、Administrators）有權限，別的使用者沒有；關掉外部入口後 `state.json` 不見了
+
+- [ ] 2026-12-29 · SYNOX 接得上只講 MCP 2026-07-28 新版的真工具伺服器（ADR 0072）· 等有正式支援 2026-07-28 的官方 SDK 範例伺服器（stdio 一個、遠端 HTTP 一個）後，各做成 kind=mcp 的 pack 裝進 SYNOX，打一次它的指令；再拿一個只講舊版的伺服器打一次 · 兩個新版都回得到結果、`logs` 有「speaking MCP 2026-07-28」；舊版照常；工具的 READ／WRITE／DANGER 與核准卡跟以前一樣
 - [ ] 2026-12-24 · 真的從 GitHub 網頁一鍵更新：0.3.0-alpha.6 → 0.3.0-alpha.7（第一次在真的發佈上走簽章更新）· 0.3.0-alpha.7 簽好、發成 pre-release 之後；Windows、用 ZIP 裝的 0.3.0-alpha.6（不是 git clone、不是 .exe）：網頁「設定 → 💻 電腦與備份」先勾「也提醒我有測試版」→「檢查更新」→「更新到 0.3.0-alpha.7（測試版）」→ 確認 · 卡片寫簽章驗過；SYNOX 關掉換好自己開回來、網頁自己重新整理；`synox about` 是 0.3.0-alpha.7；`config.json`、`data`、`packs` 都在、`_previous` 多一份 0.3.0-alpha.6；沒勾「也提醒我有測試版」時不會出現「更新到」
 - [ ] 2026-12-24 · 0.3.0-alpha.7 的 ZIP 與安裝程式附的工具庫是 v0.7.0-alpha.1、介紹頁的介紹影片還在 · 解開發佈頁的 `SYNOX-0.3.0-alpha.7.zip` 看 `SYNOX\tools\`（或裝好後 `synox tools list`）；網頁工具庫按「重新載入清單」；打開線上介紹頁 · 24 個工具＋28 套外觀，版本跟工具庫 v0.7.0-alpha.1 發佈頁的 `index.json` 一樣；工具庫清單讀得到、沒有簽章錯誤；介紹頁「先看一支介紹影片」播得出來，工具下載連結指 v0.7.0-alpha.1、按了下載得到
 - [ ] 2026-12-24 · 在 Windows 跑完整套測試不會動到真的「啟動」資料夾 · 記下 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 裡的檔案與修改時間 → 在 git clone 裡跑 `python -m pytest -q` → 再看一次 · 沒有新增或被改過的 `SYNOX-remind-sentinel.cmd`（以前 test_discord 的 `app.start()` 會留一支指向測試 config 的）
@@ -140,6 +180,10 @@
 - [ ] 2026-12-04 · LLOP 0.4 的用量上限與停用的 key（SYNOX 顯示的字）· 請服務提供者在 LLOP 管理頁給你的 key 設很小的上限（例如每分鐘 1 次請求），設定頁選 LLOP 後在對話裡連傳兩句；再請他在管理頁把這把 key 停用，再傳一句 · 第二句回「LLOP…：請求太頻繁（429）。請等約 N 秒再試。」（token 上限是「這把金鑰的 token 用量到上限」）；停用後回「這把 API key 已被管理員停用（403）。請聯絡管理員（給你 key 的服務提供者）。」，不是「金鑰不對或已失效」；畫面與紀錄看不到 key 與 API 連結
 - [ ] 2026-12-04 · 安裝教學「接 LLOP」改成 LLOP 0.4 的字 · 用瀏覽器打開 `docs/guide/index.html`，走「接 LLOP」那幾頁（電腦與手機寬度各一次）· 第 1 頁寫「LLOP 沒有帳號密碼」；第 4 頁加密版的小提示是 prepare → add 兩步、兩行指令在手機寬度不會撐破版面；最後一頁多兩個「如果」（太頻繁要等、key 被停用找服務提供者）
 - [ ] 2026-12-04 · LLOP 加密＋明文都通（ntu_easy_llm 0.6.0a5／LLOP SDK 0.4）· 步驟照 `docs/advanced-install.md`「AI 來源：接 LLOP」。請管理員在 LLOP 管理頁建 key，給你「API 網址＋key」。**明文**：`.venv\Scripts\llmop client add-plain --profile plain --api-link <API 網址>`（貼 key）→ 網頁「設定 → AI → 遠端服務 → API 金鑰 → LLOP」，設定檔選 plain（沒看到按重新整理）→ 詳細設定「回覆長度上限（token）」填 4096 以上 →「列出模型」→ 選一個 →「測一下」→「存起來」→ 在對話裡聊一句。**加密**：`.venv\Scripts\llmop client prepare --profile enc` → 把印出的 `public_key` 交給管理員、他建好 key 後給你 key 與 22 字的指紋 → `.venv\Scripts\llmop client add --profile enc --api-link <API 網址> --fingerprint <指紋> --test`（貼 key）→ 網頁改選設定檔 enc，同樣列出模型、測一下、聊一句。再故意把上限改回 1024、請它回答一題要想一下的題目；最後請它寫一篇很長的回答（直連的網址）· 明文與加密兩個設定檔都出現在下拉選單；`add --test` 印「Worker fingerprint matches; pinned」且測試請求成功；兩個都列得出模型、「測一下」是「✅ 通了！」或「接得通，但模型這次沒有回出字」（後者在對話裡要聊得通）、對話有回覆；上限 1024 時若回不出字，對話另有一則「⚠️ AI 來源的提醒」說思考把上限用光、建議 4096 以上（不是「格式看不懂／網址填錯」）；很長的回答約 100 秒時被切斷，畫面是一句錯誤而不是卡住（記下實際看到的字，回報給維護者）；畫面、紀錄、`config.json` 都看不到 key 與 API 網址的秘密路徑
+- [ ] 2026-12-29 · 有名字的工作者（ADR 0069）用真的 AI 派工 · 設定 `agent.subagents: true`；照 docs/workers.md 在 `data/agents/researcher.md` 放一個查資料的工作者（tools 只給查詢類工具），在終端機 `python -m synox workers approve researcher` 核准；聊天叫 AI「派查資料的人去查 X」 · AI 有用 researcher、回答有出處；追蹤檔（`agent.trace`）的子輪結果第一段有「工作者：researcher」
+- [ ] 2026-12-29 · `tools: none` 的工作者做不到寫入 · 放一個 `tools: none` 的工作者並核准，叫 AI 派它記一筆帳 · 它回報做不到或「需要使用者確認」，帳本沒有多一筆
+- [ ] 2026-12-29 · 改過的工作者檔不生效 · 核准 researcher 之後用記事本改一個字，再叫 AI 派工 · AI 的派工選項裡沒有 researcher；`python -m synox workers` 說「核准後被改過」；重新 approve 之後又有了
+- [ ] 2026-12-29 · 核准只能在電腦前親手做 · 在 Windows 的終端機跑 `python -m synox workers approve researcher < nul`（或從別的程式叫）· 顯示「要在這台電腦的終端機親手做」、沒有核准
 
 ## 測過了
 

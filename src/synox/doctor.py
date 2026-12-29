@@ -17,6 +17,26 @@ from synox.brand import latest_hint
 from synox.config import CONFIG_PATH, MODE_LABELS, ROOT, ROOT_SOURCE, SynoxConfig, redacted
 
 
+def _autostart_line(root: str, data_dir: str) -> str:
+    """登入時自動啟動（docs/adr/0070）與這個程序的身分：只讀（工作排程器查詢、權杖），不印 SID。"""
+    try:
+        from synox import autostart, osident, supervise
+        ident = osident.probe()
+        who = osident.describe(ident)
+        if not autostart._is_windows():
+            return f"不支援（不是 Windows）　身分：{who}"
+        st = autostart.status(root)
+        sup = supervise.status(data_dir)
+        on = "開著" if st["registered"] and st["here"] else "沒有設（synox autostart on）"
+        extra = "；監工在跑" if sup["supervisor"] else ""
+        extra += "；⚠️ 監工放棄了（一直當掉）" if sup["gave_up"] else ""
+        extra += f"；⚠️ 還有 {len(st['others'])} 個別份 SYNOX 的工作" if st["others"] else ""
+        warn = "　⚠️ 以系統管理員權限在跑" if ident.elevated else ""
+        return f"{on}{extra}　身分：{who}{warn}"
+    except Exception as e:                                  # noqa: BLE001 — 健康檢查不能因為這一行掛掉
+        return f"看不出來（{type(e).__name__}）"
+
+
 def _sdk_line() -> str:
     try:
         import isdtelekit
@@ -487,6 +507,7 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• Python：{platform.python_version()}（{sys.executable}）")
     out(f"• SDK：{_sdk_line()}")
     out(f"• 資料夾：{ROOT}" + ROOT_NOTES.get(ROOT_SOURCE, ""))
+    out(f"• 登入時自動啟動：{_autostart_line(ROOT, os.path.join(ROOT, 'data'))}")
 
     path = config_path or CONFIG_PATH
     config = None
@@ -605,6 +626,17 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
         out(line)
     problems += bad
 
+    # 有名字的工作者（agent/workers.py；docs/adr/0069）：沒有 agents/ 資料夾＝一行都沒有
+    try:
+        from synox.agent import workers as workers_mod
+        worker_lines, bad = workers_mod.doctor_lines(config.data_dir)
+        for line in worker_lines:
+            out(line)
+        problems += bad
+    except Exception as e:
+        out(f"• 工作者：❌ 讀不到（{type(e).__name__}）")
+        problems += 1
+
     # packs
     from synox.packs import envs
     from synox.packs import lock as pack_lock
@@ -633,6 +665,11 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
             lock_state, changes = pack_lock.verify(lock_dir, m.name, folder)    # 第 3 關（packs.lock）
             if lock_state == pack_lock.TAMPERED:
                 lines.append(f"  ❌ {m.name} {m.version}：檔案跟核准時不一樣，不會載入（{'、'.join(changes[:6])}）  {rel}")
+                problems += 1
+                continue
+            if lock_state == pack_lock.CHANGED:          # 連接的本機服務（ADR 0039 §3）：細節在下面「連接的本機服務」
+                lines.append(f"  ⚠️ {m.name} {m.version}：連接的本機服務改過了，不會載入（{'、'.join(changes[:6])}）。"
+                             f"在這台電腦上跑 python -m synox links reapprove {m.name}  {rel}")
                 problems += 1
                 continue
             locked += lock_state == pack_lock.LOCKED
@@ -705,6 +742,10 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• packs：{len(lines)} 個（packs.lock 鎖定 {locked} 個；python -m synox packs status 看細節）")
     for line in lines:
         out(line)
+    from synox.packs import link as pack_link         # 連接的本機服務（ADR 0039、0067）：狀態、寫入權、提權不載入
+    for line in pack_link.doctor_lines(lock_dir, config):
+        out(line)
+        problems += line.lstrip().startswith(("⛔", "⚠️", "❌", "❓"))
     agent_text, bad = agent_lines(config, loadable)      # 相依缺漏、第三方的 agent.always、每個工具每輪佔用（ADR 0030）
     for line in agent_text:
         out(line)

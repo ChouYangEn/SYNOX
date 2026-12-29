@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "synox"
-version = "0.3.0-alpha.7"
+version = "0.3.0-alpha.8"
 description = "SYNOX: the AI assistant that lives on your own computer (Telegram / Discord / web; pluggable LLM, tool packs, encrypted vault)."
 requires-python = ">=3.11"
 license = {text = "AGPL-3.0-or-later AND Apache-2.0"}   # 核心 AGPL、SDK 與範例 Apache，見 LICENSING.md
@@ -20,6 +20,9 @@ llm = ["ntu_easy_llm @ https://github.com/ChouYangEn/ntu_easy_llm/releases/downl
 # LLOP (LocalLLMOutsiderProvider) as a model source, through ntu_easy_llm: its [llop] extra pins the LLOP SDK by
 # its release wheel URL. SYNOX itself never imports llmop.
 llop = ["ntu_easy_llm[llop] @ https://github.com/ChouYangEn/ntu_easy_llm/releases/download/ntu_easy_llm-0.6.0a5/ntu_easy_llm-0.6.0a5-py3-none-any.whl"]
+# Tray icon for the sign-in autostart (docs/adr/0070): optional; without it SYNOX works the same, just no tray icon.
+# pystray is LGPL-3.0, used as an unmodified pip package. Install: python -m synox deps sync --add tray
+tray = ["pystray==0.19.5", "Pillow>=10"]
 
 [project.scripts]
 synox = "synox.__main__:main"

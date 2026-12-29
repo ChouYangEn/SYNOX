@@ -38,11 +38,17 @@ _JOB_ATTR = "_synox_job"           # spawn_tree 把 Job 掛在 Popen 物件上�
 
 # ── 開與收 ───────────────────────────────────────────────────────────
 
-def tree_flags() -> dict:
+def _window_flag(console: bool) -> int:
+    """不開視窗（預設）；console＝開一個自己的主控台視窗（登入時常駐沒裝托盤時，SYNOX 要看得到，ADR 0070）。"""
+    if console:
+        return getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def tree_flags(console: bool = False) -> dict:
     """沒有 Job 時 Popen 的參數：子程序自成一組。Windows：不開視窗＋新的程序群組；POSIX：新的 session。"""
     if os.name == "nt":
-        return {"creationflags": (getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))}
+        return {"creationflags": (_window_flag(console) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))}
     return {"start_new_session": True}
 
 
@@ -63,17 +69,18 @@ def _make_job():
         return None, 0
 
 
-def spawn_tree(argv: List[str], *, popen: Optional[Callable] = None, **kwargs) -> subprocess.Popen:
+def spawn_tree(argv: List[str], *, popen: Optional[Callable] = None, console: bool = False,
+               **kwargs) -> subprocess.Popen:
     """開子程序（不經 shell）。popen：測試注入的假 Popen（注入了就不建 Job，參數照 tree_flags）。
-    叫不起來丟 OSError（呼叫端照舊處理）。"""
+    console：Windows 上給它一個自己的主控台視窗（看得到；預設不開視窗）。叫不起來丟 OSError（呼叫端照舊處理）。"""
     if isinstance(argv, (str, bytes)):
         raise TypeError("argv must be a list, never a shell string")
     if popen is not None:
-        return popen(argv, **kwargs, **tree_flags())
+        return popen(argv, **kwargs, **tree_flags(console))
     job, suspended = _make_job()
     if job is None:
-        return subprocess.Popen(argv, **kwargs, **tree_flags())
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | suspended
+        return subprocess.Popen(argv, **kwargs, **tree_flags(console))
+    flags = _window_flag(console) | suspended
     try:
         proc = subprocess.Popen(argv, creationflags=flags, **kwargs)
     except BaseException:
@@ -85,7 +92,7 @@ def spawn_tree(argv: List[str], *, popen: Optional[Callable] = None, **kwargs) -
         global _job_broken
         _job_broken = True
         logging.warning("[PROCS] could not put the child in a job object (%s): falling back", e)
-        return subprocess.Popen(argv, **kwargs, **tree_flags())
+        return subprocess.Popen(argv, **kwargs, **tree_flags(console))
     setattr(proc, _JOB_ATTR, job)
     return proc
 

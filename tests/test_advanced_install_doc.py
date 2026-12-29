@@ -51,7 +51,12 @@ def test_synox_subcommands_in_the_doc_are_real():
     commands = set(re.search(r"\{([a-z,-]+)\}", out.getvalue()).group(1).split(","))
     used = set(re.findall(r"synox (?:-q )?([a-z][a-z-]+)", _text())) - {"synox"}   # exec 要寫兩次 synox
     assert used and used <= commands, used - commands
-    assert "link" not in commands, "哨兵（link）合進來了：更新 advanced-install.md 第 3 節"
+    # `synox link` 現在是「連接本機服務」（ADR 0039／0067）；哨兵模式（SYNOX Link，另一個分支）合進來時名字會撞到，
+    # 要先決定誰用 link、再更新 advanced-install.md 第 3 節
+    if "link" in commands:
+        help_line = re.search(r"^\s+link\s+(.+)$", out.getvalue(), re.M)
+        assert help_line and "本機服務" in help_line.group(1), \
+            "link 子指令不再是「連接本機服務」：哨兵（link）合進來了？更新 advanced-install.md 第 3 節"
 
 
 def test_no_local_paths_or_emails():
