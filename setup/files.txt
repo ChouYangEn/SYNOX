@@ -446,6 +446,7 @@ src/synox/packs/mcp_http.py
 src/synox/packs/mcp_schema.py
 src/synox/packs/mcp_version.py
 src/synox/packs/oauth.py
+src/synox/packs/outfiles.py
 src/synox/packs/packwarn.py
 src/synox/packs/pkgload.py
 src/synox/packs/quiet_jobs.py

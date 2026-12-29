@@ -2,7 +2,7 @@
 Web UI（架構 v1 §5）：本機 127.0.0.1 的網頁介面——對話頁、工具頁、設定頁。網頁只是另一條 channel（WebChannel），
 走同一個 dispatcher、同一個 authorize。
 
-  /web       拿一個一次性登入連結（7 天、只給你、只能用一次）。個人版：擁有者；伺服器版：每個人（看到的只有自己的）
+  /web       拿一個一次性登入連結（10 分鐘、只給你、只能用一次）。個人版：擁有者；伺服器版：每個人（看到的只有自己的）
   /web_off   擁有者：關掉網頁介面、登出所有網頁 session，到重開 bot 之前不再開
 
 config.json：
@@ -47,14 +47,14 @@ def install(app, config, vault=None, *, pack_dirs=None, config_path: Optional[st
         where = "" if (config.web or {}).get("public_url") else \
             "\n要在跑 SYNOX 的那台電腦上打開（只聽 127.0.0.1）。"
         warn = f"\n⚠️ 現在網頁介面沒有在跑：{ui.error}" if ui.error else ""
-        api.send_message(chat_id, f"🌐 網頁介面的登入連結（只能用一次、7 天內有效、只給你，不要轉給別人）：\n{link}"
+        api.send_message(chat_id, f"🌐 網頁介面的登入連結（只能用一次、10 分鐘內有效、只給你，不要轉給別人）：\n{link}"
                                   f"{where}{warn}")
 
     def cmd_off(api, chat_id, user, args):
         ui.turn_off()
         api.send_message(chat_id, "🌐 網頁介面關掉了，所有網頁登入都登出了。重開 SYNOX 才會再開。")
 
-    web_node = g.leaf("web", cmd_web, "拿網頁介面的登入連結（一次性、7 天）", private_only=True, ai=False)
+    web_node = g.leaf("web", cmd_web, "拿網頁介面的登入連結（一次性、10 分鐘）", private_only=True, ai=False)
     off_node = g.leaf("web_off", cmd_off, "關掉網頁介面（重開 bot 才會再開）", owner_only=True, effect=WRITE, ai=False)
     from synox import guard
     gate = guard.of(app)

@@ -165,8 +165,8 @@ LOGIN_FORMS_MAX = 200
 LOGIN_HOW = ("在跑 SYNOX 的這台電腦上雙擊桌面的「SYNOX」捷徑（或 SYNOX 資料夾裡的 Open-SYNOX.bat）會打開新的登入連結；"
              "有接 Telegram／Discord 的話，也可以跟 bot 打 /web。")
 # 效期依發連結的地方不同（聊天、捷徑：TOKEN_TTL；托盤：tray/logic.LINK_TTL，ADR 0070）：兌換時已經看不出是哪一種，兩種都說
-LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {days} 天內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
-             .format(days=int(TOKEN_TTL // 86400), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
+LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {chat} 分鐘內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
+             .format(chat=max(1, int(TOKEN_TTL // 60)), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
 CSRF_HEADER = "x-synox-csrf"
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 MAX_BODY = 256 * 1024
@@ -970,6 +970,9 @@ class WebUI:
             m = re.match(r"^/api/chat/([a-z0-9]+)/events$", path)
             if m:
                 return self.events(user, m.group(1), (query.get("since") or ["0"])[0])
+            m = re.match(r"^/api/chat/([a-z0-9]+)/file/([A-Za-z0-9_-]{8,40})$", path)
+            if m:
+                return self.chat_file(user, m.group(1), m.group(2))
             m = re.match(r"^/api/chat/([a-z0-9]+)/image/([A-Za-z0-9_-]{8,40})$", path)
             if m:
                 return self.chat_image(user, m.group(1), m.group(2))
@@ -1206,6 +1209,29 @@ class WebUI:
                      ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
                      ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
                      ("Content-Disposition", "inline")], data
+
+    def chat_file(self, user, chat_id: str, file_id: str) -> Resp:
+        """工具回傳的檔案（ADR 0074）：只給這個人、這段對話裡真的有這個檔的訊息。一律當附件下載
+        （application/octet-stream＋attachment、nosniff、CSP 什麼都不准＋sandbox），瀏覽器不會在頁面裡打開它。"""
+        chat = self._chat(user, chat_id)
+        media = self.chats.media
+        if chat is None or media is None:
+            return _err(404, "沒有這個檔。")
+        if not any(i.get("id") == file_id for m in chat.get("messages") or [] for i in (m.get("files") or [])
+                   if isinstance(i, dict)):
+            return _err(404, "沒有這個檔。")
+        got = media.get_file(user.tg_id, file_id)
+        if got is None:
+            return _err(404, "沒有這個檔。")
+        name, _mime, data = got
+        from urllib.parse import quote
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:100] or "file"
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+        return 200, [("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Cache-Control", "private, no-store"), ("Content-Type", "application/octet-stream"),
+                     ("Content-Security-Policy", "default-src 'none'; sandbox"),
+                     ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
+                     ("Content-Disposition", disposition)], data
 
     def channel(self, user, chat_id: str) -> WebChannel:
         return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home)

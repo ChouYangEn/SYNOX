@@ -16,7 +16,9 @@ WebChannel：SDK 的 Channel 介面（照 host/console.py 的 ConsoleChannel）�
   （synox/web/chatmedia.py 檢查類型、大小，SVG 照白名單重寫；存在 store.media），網頁用 <img> 畫在泡泡裡；
   edit_image 換掉同一則的圖、字、按鈕（例如「下一個按法」）。send_photo／send_media_group 收本機圖檔路徑，走同一條路；
   圖不收（不是圖、太大…）＝退回以前的一行「〔圖片〕說明」。
-- 檔案：v1 只記一行「〔檔案〕說明」，網頁不提供下載。
+- 檔案（ADR 0074）：send_document(path) 讀那個檔（≤ outfiles.MAX_FILE_BYTES），名字與內容過 outfiles 的白名單
+  （packs/outfiles.check_bytes）才存進 store.media，訊息帶 "files"，網頁畫成下載連結（一律當附件下載）；
+  不收的（類型不在白名單、太大、讀不到）＝退回以前的一行「〔檔案〕說明」。圖太大畫不出來（send_photo）也改走這條。
 """
 
 from __future__ import annotations
@@ -192,10 +194,30 @@ class WebChannel:
         self.store.append(self.tg_id, self.chat, "bot", f"〔{label}〕{plain(caption or '')}".strip())
         return {"ok": True}
 
+    def _download(self, chat_id, path, caption):
+        """存成一則帶下載連結的訊息（ADR 0074）。不收＝{"ok": False}（什麼都不存）。"""
+        from synox.packs import outfiles
+        media = getattr(self.store, "media", None)
+        if media is None or not callable(getattr(media, "put_file", None)):
+            return {"ok": False}
+        data = self._read_path(path, outfiles.MAX_FILE_BYTES)
+        if data is None:
+            return {"ok": False}
+        f = outfiles.check_bytes(os.path.basename(str(path)), data)
+        if f is None:
+            return {"ok": False}
+        meta = {"id": media.put_file(self.tg_id, f.name, f.mime, f.data), "name": f.name, "type": f.mime,
+                "size": len(f.data)}
+        msg = self.store.append(self.tg_id, self.chat, "bot", plain(caption or ""), files=[meta])
+        return {"ok": True, "result": {"message_id": msg["id"]}}
+
     def send_photo(self, chat_id, photo, caption=""):
         if not self._mine(chat_id):
             return self._forward("send_photo", chat_id, photo, caption=caption)
         sent = self._photos(chat_id, [photo], caption)
+        if sent.get("ok"):
+            return sent
+        sent = self._download(chat_id, photo, caption)        # 畫不出來（太大…）：給下載
         if sent.get("ok"):
             return sent
         return self._file(chat_id, "圖片（網頁版還不能看圖，請到 Telegram 看）", caption)
@@ -203,7 +225,10 @@ class WebChannel:
     def send_document(self, chat_id, document, caption=""):
         if not self._mine(chat_id):
             return self._forward("send_document", chat_id, document, caption=caption)
-        return self._file(chat_id, "檔案（網頁版還不能下載，請到 Telegram 拿）", caption)
+        sent = self._download(chat_id, document, caption)
+        if sent.get("ok"):
+            return sent
+        return self._file(chat_id, "檔案（這種檔網頁版不提供下載，請到 Telegram 拿）", caption)
 
     def send_media_group(self, chat_id, photo_paths, caption="", kind="photo"):
         if not self._mine(chat_id):

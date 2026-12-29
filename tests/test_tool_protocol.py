@@ -105,7 +105,7 @@ def test_result_and_failure_print_the_last_line_and_return_exit_codes():
 
 
 def test_sdk_version_and_single_file_have_the_new_helpers():
-    assert author.SDK_VERSION == "0.2.8"
+    assert author.SDK_VERSION == "0.2.9"                 # 0.2.9：回傳檔案（out_file）
     single = sdk.single_file_source()
     for name in ("def progress(", "def heartbeat(", "def cancelled(", "def result(", "def failure(", "def inbox_root("):
         assert name in single

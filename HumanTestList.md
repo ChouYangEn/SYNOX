@@ -7,6 +7,12 @@
 
 ## 待測
 
+- [ ] 2026-12-29 · 工具把圖傳回 Telegram（ADR 0074，分支 feat/return-files，還沒合併）· 在自己的假服務宣告加一個 `READ` 指令寫 `"files": true`，程式把一張 PNG 寫到環境變數 `SYNOX_OUT_DIR` 指的資料夾（例如 `chart.png`），最後一行印 `{"ok":true,"message":"圖來了","files":[{"name":"chart.png","caption":"測試圖"}]}`；連接後在 Telegram 私訊叫它 · 收到「圖來了」與一張照片（說明「測試圖」）；`data/tool_out/` 是空的；SYNOX 的 log 沒有檔名
+- [ ] 2026-12-29 · 工具把檔傳回 Discord 與網頁（ADR 0074）· 同一個假服務多一個指令回 `report.pdf`（任何一個小 PDF）與 `list.csv`；在 Discord 私訊、網頁對話各叫一次；網頁按下載連結 · Discord 收到兩個附件；網頁訊息下面有「📎 report.pdf（… KB）」連結，按了是下載（不是在分頁裡打開），檔案打得開、內容一樣
+- [ ] 2026-12-29 · 工具想送不該送的檔會被拒（ADR 0074）· 把程式的 `files` 改成 `C:\Windows\win.ini` 的完整路徑；再改成資料夾裡一個副檔名 `.png` 但內容是文字的檔；再改成 `page.html` · 三次都沒有送出任何檔，對話說「沒送：…」的原因；`C:\Windows\win.ini` 沒被動到
+- [ ] 2026-12-29 · 經 AI 叫回檔的工具 · 在 Telegram 用一句話請 AI 用上面那個指令畫圖 · 你收到照片；AI 的回覆只說「已經傳了」，沒有描述圖的內容、沒有出現本機路徑
+- [ ] 2026-12-29 · 群組裡不送檔（ADR 0074）· 如果有把 bot 加進群組：在群組叫會回檔的指令（工具要允許群組）· 群組裡只有文字、一句「檔案只在私訊裡傳」，沒有照片
+- [ ] 2026-12-29 · `/web` 的登入連結 10 分鐘（ADR 0074 決定 13）· 在 Telegram 打 `/web`，等 11 分鐘再點；再打一次馬上點 · 第一次是「這個連結用過了、過期了（聊天或捷徑拿的連結 10 分鐘內有效…）」；第二次正常登入，登入後隔天打開網頁還是登入狀態；托盤「打開網頁介面」照舊能用
 - [ ] 2026-12-24 · 連接一個真的本機命令列程式（ADR 0067 S1，分支 feat/local-service-link，還沒合併）· 在一個自己的小程式資料夾放 `skills/<名字>/pack.json`＋`SKILL.md`（格式照 docs/pack-format.md「連接的本機服務」），跑 `python -m synox link <資料夾>`，輸入發行者 → 重開 SYNOX → Telegram 叫它的 READ 指令、再叫 WRITE 指令 · READ 有結果；WRITE 回「只能讀」；`python -m synox links writer <名字> on` 之後 WRITE 才會跑；`links` 顯示寫入權開
 - [ ] 2026-12-24 · 連接的服務改了就停（ADR 0067）· 上一項連好之後改一個字的 SKILL.md；或把它用的 Python 環境資料夾改名 · 不載入、Telegram 收到一則「連接的本機服務改過了」；`python -m synox links show <名字>` 說改了什麼；`links reapprove` 之後恢復、寫入權回到關
 - [ ] 2026-12-24 · 以系統管理員身分開 SYNOX 時不載入連接的服務（ADR 0067 決定 5）· 用「以系統管理員身分執行」開終端機跑 `python -m synox run`（或 doctor）· 連接的服務狀態是「SYNOX 以系統管理員身分在跑，不載入」；`data/security_audit.jsonl` 有 `link_blocked`；一般權限再開就載入

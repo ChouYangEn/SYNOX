@@ -11,6 +11,8 @@
   只能回覆同一段對話裡的訊息（web/server.py 的 send 檢查：reply_target）。
 - "images"（選配）：工具回覆帶的圖（synox/web/chatmedia.py）：[{"id", "type", "w", "h", "alt"}]；圖本身存在
   data/web_chats/media/<tg_id>/，網頁用 GET /api/chat/<段>/image/<id> 拿。訊息被擠掉、清空、刪掉時圖一起刪（self.media）。
+- "files"（選配）：工具回傳的檔案（ADR 0074，packs/outfiles.py）：[{"id", "name", "type", "size"}]；檔本身跟圖存在同一個
+  資料夾，網頁用 GET /api/chat/<段>/file/<id> 下載（一律當附件）。訊息被擠掉、清空、刪掉時一起刪。舊的紀錄沒有這一欄＝沒有檔。
 - "blocks"（選配）：呈現層的區塊（synox/present/web.py 的 wire；config presentation.enabled 開著時 AI 回覆才有），
   網頁用 static/blocks.js 畫；text 仍是原本的文字（預覽、常駐助理讀的都是它）。改字或刪掉時一起拿掉。
 
@@ -88,11 +90,12 @@ class ChatStore:
             import logging
             logging.exception("[WEB] on_drop failed (ignored)")
 
-    def _forget(self, tg_id: int, messages) -> None:
+    def _forget(self, tg_id: int, messages, files: bool = True) -> None:
+        """訊息不見了：它的圖（與檔，files=True）一起刪。只換圖（edit images）時 files=False。"""
         if self.media is None:
             return
-        from synox.web.chatmedia import image_ids
-        ids = image_ids(messages)
+        from synox.web.chatmedia import file_ids, image_ids
+        ids = image_ids(messages) + (file_ids(messages) if files else [])
         if ids:
             self.media.drop(tg_id, ids)
 
@@ -232,7 +235,8 @@ class ChatStore:
 
     # ── 訊息 ─────────────────────────────────────────────────────────
 
-    def append(self, tg_id: int, chat_id: str, who: str, text: str, buttons=None, blocks=None, reply_to=None, images=None) -> dict:
+    def append(self, tg_id: int, chat_id: str, who: str, text: str, buttons=None, blocks=None, reply_to=None, images=None,
+               files=None) -> dict:
         with self._lock:
             data = self._data(tg_id)
             chat = self.get(tg_id, chat_id)
@@ -247,6 +251,8 @@ class ChatStore:
                 msg["reply_to"] = dict(reply_to)
             if images:
                 msg["images"] = [dict(i) for i in images]
+            if files:
+                msg["files"] = [dict(i) for i in files]
             data["next_id"] = msg["id"] + 1
             chat["messages"].append(msg)
             gone = chat["messages"][:max(0, len(chat["messages"]) - self.keep)]
@@ -308,8 +314,10 @@ class ChatStore:
             if buttons is not _KEEP_BUTTONS:
                 msg["buttons"] = buttons or []
             if images is not None or deleted:
-                self._forget(tg_id, [msg])
+                self._forget(tg_id, [msg], files=deleted)
                 msg.pop("images", None)
+                if deleted:
+                    msg.pop("files", None)
                 if images and not deleted:
                     msg["images"] = [dict(i) for i in images]
             if deleted:

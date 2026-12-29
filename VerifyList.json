@@ -414,6 +414,22 @@
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5454 過；只剩分支上本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "tool-return-files",
+      "what": "命令列工具回傳檔案與圖片（ADR 0074）：專用輸出資料夾、先搬再檢查、白名單與內容檢查、硬連結／junction 被拒、只在私訊、網頁下載當附件、SDK out_file 與 synox-sdk check（全部假的通道與 JobRunner）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_outfiles.py", "tests/test_tool_images.py", "tests/test_tool_protocol.py", "tests/test_sdk_app.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": ["windows"], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5857 過、24 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "login-link-ten-minutes",
+      "what": "/web、捷徑、精靈的一次性登入連結 10 分鐘（托盤 2 分鐘、登入後的 session 7 天不變；ADR 0074 決定 13）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_web.py", "tests/test_autostart.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5857 過、24 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
     }
   ]
 }
