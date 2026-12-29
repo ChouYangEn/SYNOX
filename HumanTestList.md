@@ -7,6 +7,8 @@
 
 ## 待測
 
+- [ ] 2026-12-29 · 小幫手同時跑（擁有者決定預設不限）· 開 `agent.subagents`，接真的 AI，叫它「把 A、B 兩件事分給兩個小幫手同時查」· 兩個小幫手幾乎同時開始（狀態或 log 有「2 helper(s) ran at the same time」），回答裡兩件都有
+- [ ] 2026-12-29 · 低效能電腦一次一個 · 網頁「設定 → 電腦 → 🧑‍🤝‍🧑 小幫手同時跑幾個」選「一次一個」存起來，再叫同一句；同時開另一段對話也叫一個小幫手 · 一個做完下一個才開始（Claude Code 來源：工作管理員裡同時只有一個 claude 程序）；config.json 有 `agent.subagent_parallel: 1`；改回「不限」後 config.json 沒有這個鍵
 - [ ] 2026-12-29 · 裝非官方工具與外部來源的警告 · 網頁「功能與安裝」丟一個沒有簽章的 .synoxpack、再丟一個遠端 MCP（宣告連到 https 伺服器）的工具，各看一次報告（不用真的裝）；再用「🔗 接本機服務」檢查一個資料夾 · 沒簽章的標章旁邊寫「裝了就由你自己負責」；遠端 MCP 那份有紅字「⚠️ 外部來源：這些工具在「…」那台伺服器上跑」；接本機服務的報告寫「做什麼由你自己負責」；權限、能不能裝跟以前一樣
 - [ ] 2026-12-29 · 紙條跳電腦提醒（擁有者決定）· 有托盤的電腦：`python -m synox inbox allow downloader`，再 `synox-sdk notify --to downloader "秘密的字"` · 15 秒內右下角跳一則「有一張來自「downloader」（來源未驗證）的通知」，**沒有**「秘密的字」、沒有按鈕；網頁 🔔 有完整的那一則；Telegram／Discord 沒收到；托盤關掉時再丟一張，網頁照樣有、電腦不跳、`data/tray_notices/` 沒有堆檔
 - [ ] 2026-12-29 · L3 範例照著做跑得起來（擁有者決定的做法）· 照 docs/tool-protocol.md「L3」的 worker.py：自己在另一個視窗跑 `python worker.py serve`，把三個指令接成一個本機服務；在聊天叫 start、記下編號，**重開 SYNOX**，再叫 status · 重開之後 status 照樣查得到、段數有在增加；叫 cancel 之後 status 變 cancelled；SYNOX 關掉時 `worker.py serve` 沒有被收掉

@@ -357,7 +357,11 @@ jsonstore、外部程式經 JobRunner、回覆走 handler 的 api、角色階梯
     過期卡：`Cards.put` 清掉之前先收 AI 發的，`ApprovalDesk.take_expired` 開輪時交給 loop，只在記憶體。
 31. **子 agent 派工**（[adr/0052](adr/0052-subagent-delegation.md)，`agent/delegate.py`、`loop.py` 的 `_delegate`／`_sub_*`）：`agent.subagents`（**預設關**；只有寫了才放進 `agent` 區塊，
     `AgentLoop(agent=None)`＝關；頻道 AI、叫醒輪永遠沒有）。關＝工具清單、系統提示、執行一字不變（硬叫 `system__delegate`＝「沒有這個工具」）。派工是**內部工具**（不是節點、不經 `call_tool`），
-    子輪＝`ctx.child()`：同一個 loop、同一條執行緒、**循序**；深度 d（根輪 0）在 d < `subagent_depth`（預設 2、上限 3）、這一輪派了 < `subagents_per_turn`（預設 3）、
+    子輪＝`ctx.child()`：同一個 loop；**同時跑幾個看 `subagent_parallel`**（擁有者 2026-12-29 決定，[adr/0069](adr/0069-named-workers.md) 決定 14 修訂）：0＝不限（預設；同一步連著的派工各在自己的執行緒同時跑）、
+    1＝一次一個（同一步循序、整個 SYNOX 根輪派出去的小幫手經 `delegate.Gate` 排隊）、2–5＝上限。平行時**準備一律在父輪的執行緒上依序做**（`_delegate_plan`：`offer`、`check_args`、`narrow`、預算切分），
+    只有 `_sub_turn` 在別的執行緒跑，而且一定經 `delegate.carry_thread_state`（contextvars 整份複製、loop 的 `_ctx`、`hub.tasks`、runtime 起因、router 指定照抄）——
+    **新增任何「這條執行緒在誰的哪一輪」的狀態，要一起加進 `carry_thread_state`**，不然平行的小幫手會看不到（例如外部交辦要出卡）。父輪剩下的步數（與 token 上限）平分、做完照原本的順序併回（`_delegate_merge`）；
+    深度 2 以下的不排 `Gate`（用父輪的位子，不會自己卡住自己）。深度 d（根輪 0）在 d < `subagent_depth`（預設 2、上限 3）、這一輪派了 < `subagents_per_turn`（預設 3）、
     剩下的步數 ≥ 2 才給，**不給就從工具清單拿掉**（不靠提示）。**權限只能收窄是 SYNOX 自己保證的**：子輪的工具＝父輪這一輪的全部 ∩ 指定子集、拿掉會出卡的，
     清單外的名字子輪叫不到，給的每一次照樣過 `ai_decision`。**子輪永遠不發核准卡、不送任何東西給人**（`SubCaptureApi`；要卡的動作回「需要使用者確認」，父輪自己出卡）、
     不 say、不寫記憶、不跑完成宣稱閘門、叫不動 AI 不送錯誤也不進延後佇列。結果＝SYSTEM 寫的事實＋最多 1500 字的小幫手的話，**照一般工具結果包父輪的分隔符**；

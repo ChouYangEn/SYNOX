@@ -1079,6 +1079,8 @@ class WebUI:
             return self.local_reload(user, data)
         if path == "/api/settings/llm/models":             # 來源目錄上的來源：列模型（會連使用者填的網址，所以是 POST）
             return self.llm_models(user, data)
+        if path == "/api/settings/agent/workers":          # 小幫手同時跑幾個（擁有者 2026-12-29 決定預設不限）
+            return self.save_workers(user, data)
         if path == "/api/settings/llm/waterfall":          # 備援（docs/adr/0046）
             return self.save_waterfall(user, data)
         if path == "/api/settings/channels/telegram":
@@ -1707,6 +1709,7 @@ class WebUI:
             out["ai_budget"] = {"used": round(budget.month_usd(user.tg_id), 4), "limit": budget.limit(user.tg_id)}
         if not self.is_owner(user):
             return out
+        out["workers"] = self._workers_view()
         from synox.wizard import logic
         llm = dict(self.config.llm or {})
         out["llm"] = {"kind": llm.get("kind", "none"), "model": llm.get("model", ""),
@@ -1979,6 +1982,49 @@ class WebUI:
         logging.info("[WEB] waterfall saved by the owner: mode=%s backups=%d", mode, len(backups))
         return _json(200, {"ok": True, "waterfall": view,
                            "message": view["status"] + ("" if applied.get("applied") else "　" + applied["message"])})
+
+    def _workers_view(self) -> dict:
+        """設定頁「小幫手同時跑幾個」：現在的值（0＝不限）與小幫手開了沒（agent.subagents）。"""
+        from synox.agent import delegate
+        loop = self.app.extras.get("synox_agent")
+        agent = getattr(loop, "agent", None)
+        if not isinstance(agent, dict):
+            from synox.config import parse_agent
+            agent, _problems = parse_agent((getattr(self.config, "raw", None) or {}).get("agent") or {})
+        return {"parallel": delegate.parallel_limit(agent), "subagents": agent.get("subagents") is True,
+                "max": 5}
+
+    def save_workers(self, user, data: dict) -> Resp:
+        """POST /api/settings/agent/workers {"parallel": 0–5}：0＝不限（預設）、1＝一次一個（低效能電腦，整個 SYNOX 排隊）。
+        只給擁有者；寫 config.json 的 agent.subagent_parallel，馬上生效（下一次派工起）。"""
+        denied = self._owner_only(user)
+        if denied:
+            return denied
+        value = data.get("parallel")
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 5:
+            return _err(400, "parallel 要是 0–5 的整數（0＝不限、1＝一次一個）。")
+        from synox.wizard import logic
+        cfg = logic.read_existing(self.config_path)
+        agent_cfg = dict(cfg.get("agent") or {})
+        if value == 0:
+            agent_cfg.pop("subagent_parallel", None)       # 0＝預設：不寫（config.json 保持乾淨）
+        else:
+            agent_cfg["subagent_parallel"] = value
+        if agent_cfg:
+            cfg["agent"] = agent_cfg
+        else:
+            cfg.pop("agent", None)
+        logic.write_config(self.config_path, cfg)
+        loop = self.app.extras.get("synox_agent")
+        if isinstance(getattr(loop, "agent", None), dict):
+            loop.agent["subagent_parallel"] = value
+        raw = getattr(self.config, "raw", None)
+        if isinstance(raw, dict):
+            raw.setdefault("agent", {})
+            if isinstance(raw["agent"], dict):
+                raw["agent"]["subagent_parallel"] = value
+        logging.info("[WEB] subagent_parallel set to %d by the owner", value)
+        return _json(200, {"ok": True, "workers": self._workers_view()})
 
     def save_llm(self, user, data: dict) -> Resp:
         denied = self._owner_only(user)

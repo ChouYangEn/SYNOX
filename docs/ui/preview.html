@@ -2757,6 +2757,27 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
         </div>
       </div>
 
+      <div id="set-workers" class="card hidden">
+        <div class="card-head"><span class="tile" aria-hidden="true">🧑‍🤝‍🧑</span>
+          <div class="txt"><h2>小幫手同時跑幾個</h2><p class="sub">AI 把工作分給幾個小幫手（工作者）時，要同時做還是排隊一個一個來。</p></div></div>
+        <label class="f" for="workers-parallel">同時最多</label>
+        <select id="workers-parallel">
+          <option value="0">不限（預設）</option>
+          <option value="1">一次一個（低效能電腦：整個 SYNOX 排隊）</option>
+          <option value="2">2 個</option>
+          <option value="3">3 個</option>
+          <option value="4">4 個</option>
+          <option value="5">5 個</option>
+        </select>
+        <p class="muted">電腦跑不動（同時開很多對話、用本機模型）就選「一次一個」。每一輪能派幾次、能做什麼，跟這個設定無關。</p>
+        <p class="note-line hidden" id="workers-off">小幫手現在沒開（config.json 的 agent.subagents）：這個設定要開了才用得到。</p>
+        <hr class="rule">
+        <div class="row">
+          <button id="workers-save" class="primary" type="button">存起來</button>
+          <span id="workers-msg" class="muted"></span>
+        </div>
+      </div>
+
       <div id="set-update" class="card hidden">
         <div class="card-head"><span class="tile" aria-hidden="true">🆕</span>
           <div class="txt"><h2>SYNOX 更新</h2><p class="sub" id="upd-now">按「檢查更新」才會連到 GitHub 問最新的正式版和最新的測試版（只看，不會自己下載或安裝；GitHub 看得到這台的 IP）。</p></div></div>
@@ -5549,6 +5570,15 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     writerOffAsk: "要關掉 {name} 的寫入權嗎？關掉之後它只能讀，馬上生效。",
     writerNeedOk: "要先重新核准、狀態是「核准有效」才能打開寫入權。",
     writerDone: "✍️ {name} 的寫入權：{state}（馬上生效）。",
+    aliveLabel: "長工作：",
+    alive: { true: "有在印東西就算活著", false: "只看進度事件" },
+    aliveOn: "舊程式輸出算活著",
+    aliveOff: "只看進度事件",
+    aliveOnAsk: "要讓 {name} 的長工作「有在印東西就算還活著」嗎？\n打開之後，它印出任何東西都會讓「多久沒動靜就停」重新計時（不只進度事件）。" +
+      "最長能跑多久的上限不變。\n這是暫定的做法，之後可能再調整。隨時可以再關掉。",
+    aliveOffAsk: "要讓 {name} 的長工作改回只看進度事件嗎？下一次叫的長工作起生效。",
+    aliveNeedOk: "要先重新核准、狀態是「核准有效」才能打開這個設定。",
+    aliveDone: "⏳ {name} 的長工作：{state}（下一次叫的長工作起生效）。",
     unlink: "取消連接",
     unlinkAsk: "要取消連接 {name} 嗎？\n服務自己的檔一個都不會動；SYNOX 這邊會拿掉它的核准，重新載入之後就不在了。",
     unlinked: "✂️ 取消連接 {name} 了（服務自己的檔一個都沒動）。",
@@ -5582,6 +5612,7 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     if (item.status === "changed") { out.push("show"); }
     if (item.writer) { out.push("writer-off"); }
     else { out.push("writer-on"); }
+    if (item.long) { out.push(item.output_alive ? "alive-off" : "alive-on"); }   // 有長工作的服務才有這個開關（暫定）
     out.push("unlink");
     return out;
   }
@@ -5795,7 +5826,9 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       if (state.here && item.detail) { st.appendChild(el("span", "detail", item.detail)); }
       if (state.here && item.in_dirs === false) { st.appendChild(el("span", "detail alert", TEXT.notInDirs)); }
       tr.appendChild(st);
-      tr.appendChild(el("td", "", item.writer_text || TEXT.writer[!!item.writer]));
+      var wtd = el("td", "", item.writer_text || TEXT.writer[!!item.writer]);
+      if (item.long) { wtd.appendChild(el("span", "detail", TEXT.aliveLabel + TEXT.alive[!!item.output_alive])); }
+      tr.appendChild(wtd);
       var td = el("td");
       rowActions(item, state.here).forEach(function (a) {
         if (a === "show") {
@@ -5820,6 +5853,16 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
               return fill(TEXT.writerDone, { name: d.name, state: d.writer_text });
             });
           }));
+        } else if (a === "alive-on" || a === "alive-off") {
+          var turnOn = a === "alive-on";
+          var ab = button("ghost sm", turnOn ? TEXT.aliveOn : TEXT.aliveOff, function () {
+            if (!root.confirm(fill(turnOn ? TEXT.aliveOnAsk : TEXT.aliveOffAsk, { name: item.name }))) { return; }
+            act("/api/packs/link/output_alive", { name: item.name, on: turnOn }, function (d) {
+              return fill(TEXT.aliveDone, { name: d.name, state: TEXT.alive[!!d.output_alive] });
+            });
+          });
+          if (turnOn) { ab.disabled = item.status !== "ok"; if (ab.disabled) { ab.title = TEXT.aliveNeedOk; } }
+          td.appendChild(ab);
         } else if (a === "unlink") {
           td.appendChild(button("danger sm", TEXT.unlink, function () {
             if (!root.confirm(fill(TEXT.unlinkAsk, { name: item.name }))) { return; }
@@ -10591,7 +10634,8 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       $("my-budget").textContent = d.ai_budget ?
         "這個月的 AI 額度：用了約 US$" + d.ai_budget.used.toFixed(2) + "／US$" + Number(d.ai_budget.limit).toFixed(2) : "";
       $("my-budget").classList.toggle("hidden", !d.ai_budget);
-      if (d.owner) { loadUsage(); fillLlm(d); fillPacks(d.packs || []); loadChannels(); loadAwake(); loadStaged(); loadUpdate(); }
+      if (d.owner) { loadUsage(); fillLlm(d); fillPacks(d.packs || []); loadChannels(); loadAwake(); loadStaged(); loadUpdate(); fillWorkers(d.workers); }
+      else { $("set-workers").classList.add("hidden"); }
       if (d.owner && window.SynoxLinks) { window.SynoxLinks.load(); }      // 🔗 接本機服務（static/links.js）
       else { $("set-awake").classList.add("hidden"); $("set-update").classList.add("hidden"); }
       if (d.accounts) { loadAccounts(); }
@@ -11584,6 +11628,19 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
     api("POST", "/api/runtime/keep-awake", { enabled: $("awake-enabled").checked, screen_off_after_min: minutes })
       .then(function (ka) { fillAwake(ka); $("awake-msg").textContent = "存好了。" + $("awake-msg").textContent; })
       .catch(function (e) { $("awake-msg").textContent = "❌ " + e.message; });
+  });
+
+  // ── 小幫手同時跑幾個（擁有者 2026-12-29 決定：預設不限；低效能電腦可以排隊一次一個）──────────────
+  function fillWorkers(w) {
+    if (!w) { $("set-workers").classList.add("hidden"); return; }
+    $("set-workers").classList.remove("hidden");
+    $("workers-parallel").value = String(w.parallel || 0);
+    $("workers-off").classList.toggle("hidden", !!w.subagents);
+  }
+  $("workers-save").addEventListener("click", function () {
+    api("POST", "/api/settings/agent/workers", { parallel: Number($("workers-parallel").value) })
+      .then(function (d) { fillWorkers(d.workers); $("workers-msg").textContent = "存好了（下一次派工起生效）。"; })
+      .catch(function (e) { $("workers-msg").textContent = "❌ " + e.message; });
   });
 
   // ── SYNOX 更新（docs/adr/0023：按了才查；每週檢查預設關；「更新」只打開 Update.bat，不在網頁裡換檔）────────
@@ -12637,6 +12694,10 @@ button.danger { background: var(--bad); border-color: var(--bad); color: var(--s
       var tl = el("ul");
       mcp.tools.forEach(function (t) { tl.appendChild(el("li", "", t.name + "：" + t.effect + "（" + t.effect_text + "）")); });
       box.appendChild(tl);
+      if (mcp.host) {   // 外部來源：擁有者 2026-12-29「用外部來源的時候要給警告」
+        box.appendChild(el("p", "alert", "⚠️ 外部來源：這些工具在「" + mcp.host + "」那台伺服器上跑，你叫它時送出去的內容對方看得到；" +
+          "SYNOX 管不到那邊做什麼。不是官方的就由你自己負責。"));
+      }
     }
     box.appendChild(el("p", "", "🧭 在哪裡用：" + (s.surfaces_text || "") + "　資料：" + (s.data_text || s.data || "") +
       (s.data_declared ? "" : "（工具沒寫，先照一般的算）")));

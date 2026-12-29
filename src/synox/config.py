@@ -38,6 +38,8 @@ SYNOX 的設定：SDK 的 BotConfig 欄位（bot_token、owner_id、data_dir、�
                                                （本地模型少重算、雲端提示快取接得上；docs/adr/0063）
                ＋ "subagents": false, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
                  "subagent_seconds": 180     AI 可以把一件子任務交給「小幫手」（子 agent）做；預設關（docs/adr/0052）
+               ＋ "subagent_parallel": 0     小幫手同時跑幾個：0＝不限（預設）、1＝一次一個（低效能電腦，整個 SYNOX 排隊）、2–5＝上限
+                                               （擁有者 2026-12-29 決定；網頁「設定 → 電腦」也改得到；docs/adr/0069）
                ＋ "persist_memory": true, "memory_days": 30   AI 對話記憶存進保管箱，重開 SYNOX 還記得；
                                                多少天沒動的段丟掉（0＝不丟）；沒有保管箱＝不存（docs/adr/0049）
                ＋ "status_card": false, "status_card_end": "delete"   AI 跑一輪時聊天最下面一張不響的狀態卡、
@@ -212,10 +214,11 @@ AGENT_LOOP_DEFAULTS = {"keep_text": True, "forged_marks": True, "plain_errors": 
                        "ask_buttons": True,       # AI 問使用者：選項畫成按鈕＋我自己輸入（docs/adr/0059）
                        "stable_prefix": True}     # 穩定開頭：會變的層接在這一輪使用者那一則後面（docs/adr/0063）
 # 子 agent 派工（docs/adr/0052 §7）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/delegate.py 套這些值（預設關）。
+# subagent_parallel（擁有者 2026-12-29 決定）：小幫手同時跑幾個。0＝不限（預設）；1＝一次一個（低效能電腦：整個 SYNOX 排隊）；2–5＝上限。
 AGENT_SUBAGENT_DEFAULTS = {"subagents": False, "subagent_depth": 2, "subagents_per_turn": 3, "subagent_steps": 4,
-                           "subagent_seconds": 180}
+                           "subagent_seconds": 180, "subagent_parallel": 0}
 AGENT_SUBAGENT_RANGES = {"subagent_depth": (1, 3), "subagents_per_turn": (1, 5), "subagent_steps": (1, 20),
-                         "subagent_seconds": (0, 3600)}
+                         "subagent_seconds": (0, 3600), "subagent_parallel": (0, 5)}
 # AI 對話記憶存檔（docs/adr/0049）：同樣只在 config 有寫時才放進 agent 區塊；沒寫＝agent/memory_store.py 套這些值。
 AGENT_MEMORY_DEFAULTS = {"persist_memory": True, "memory_days": 30}
 AGENT_MEMORY_DAYS_MAX = 3650

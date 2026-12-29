@@ -60,7 +60,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from isdtelekit.core import jsonstore
 
@@ -308,6 +308,18 @@ class UsageBook:
                 for k in month_sum:
                     month_sum[k] += b.get(k, 0)
         return {"today": days.get(today, {}), "month": month_sum, "total": data.get("total", {})}
+
+
+@dataclass
+class _SubPlan:
+    """一次派工準備好的東西（_delegate_plan → _delegate_run → _delegate_merge）。"""
+    child: TurnContext
+    task: str
+    tools: list
+    allow: bool
+    held: Any
+    worker: Any
+    sub: Any
 
 
 class AgentLoop:
@@ -2073,6 +2085,7 @@ class AgentLoop:
         # 照這份快照判斷「還沒載入」（下一步才叫得到）
         offered_now = {t.name for t in st.tools} if st.skill is not None else set()
         executed = repeated = 0                            # 這一步真的執行了幾個、幾個是重複而沒有執行的（docs/adr/0058）
+        parallel: Dict[int, Tuple[str, bool, float]] = {}  # 同一步平行跑完的派工（_delegate_batch）：第幾個 → 結果
         for i, call in enumerate(calls):
             if self._stop_now(ctx):                        # 叫停（docs/adr/0051）：剩下的不執行
                 if sub is not None:
@@ -2106,7 +2119,10 @@ class AgentLoop:
                     return _STOP
                 result, carded, ok = problem, False, False   # 參數不對：一句話交回 AI，這一輪照常
             elif call.name == tools_mod.DELEGATE and delegate_mod.enabled(self):
-                result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx)   # 派工（不是節點，不經 call_tool）
+                if i not in parallel:                      # 同一步連著的派工：設定不是 1 就同時跑（擁有者 2026-12-29）
+                    parallel.update(self._delegate_batch(api, chat_id, user, st, calls, i, ctx))
+                result, carded, ok = self._run_delegate(api, chat_id, user, st, call, ctx,   # 派工（不是節點，不經 call_tool）
+                                                        parallel.pop(i, None))
                 executed += 1
                 st.seen.clear()                            # 小幫手可能改了東西：之前記的結果都不算數了
             else:
@@ -2554,11 +2570,15 @@ class AgentLoop:
         ctx.finish(kernel.EXIT_FORCED if ctx.cancel.forced else kernel.EXIT_CANCELLED)
 
     def _run_delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall,
-                      ctx: Optional[TurnContext]) -> Tuple[str, bool, bool]:
+                      ctx: Optional[TurnContext], done: Optional[Tuple[str, bool, float]] = None) -> Tuple[str, bool, bool]:
         """_run_calls 裡的派工分支：跑子輪、記派工本身的證據（effect=read，不能背書寫入）、after_tool、
-        派滿了或到上限就從之後的工具清單拿掉。回 (結果, False, ok)：之後照一般工具結果包分隔符、算連續失敗。"""
-        began = time.monotonic()
-        result, ok = self._delegate(api, chat_id, user, st, call)
+        派滿了或到上限就從之後的工具清單拿掉。回 (結果, False, ok)：之後照一般工具結果包分隔符、算連續失敗。
+        done：同一步平行跑完的結果 (結果, ok, 開始時間)（_delegate_batch）；沒有＝在這裡跑。"""
+        if done is None:
+            began = time.monotonic()
+            result, ok = self._delegate(api, chat_id, user, st, call)
+        else:
+            result, ok, began = done
         st.ledger.append(claims_mod.Evidence(tools_mod.DELEGATE, "read", bool(ok), False, {}, (result or "")[:200], []))
         if ctx is not None:
             self._after_tool(ctx, st, call, ok, False, result, None, began, outcome="ok" if ok else "fail")
@@ -2573,16 +2593,25 @@ class AgentLoop:
     def _delegate(self, api, chat_id: int, user, st: TurnState, call: ToolCall) -> Tuple[str, bool]:
         """一次派工（ADR 0052 §2）：offer → check_args → narrow → 從父輪剩下的切預算 → 子輪（同一條執行緒、循序）
         → 步數算回父輪、證據併回父輪帳本 → (result_text, 完成?)。超過次數或深度、參數不對＝一句話交回 AI，不丟例外。"""
+        plan = self._delegate_plan(api, chat_id, user, st, call)
+        if isinstance(plan, str):
+            return plan, False
+        return self._delegate_merge(chat_id, st, plan, self._delegate_run(api, chat_id, user, st, plan))
+
+    def _delegate_plan(self, api, chat_id: int, user, st: TurnState, call: ToolCall, *,
+                       share_steps: Optional[int] = None, share_tokens: int = 0):
+        """派工的準備（一定在父輪的執行緒上做：權限、收窄、外部交辦的判斷都看這條執行緒）：
+        回一句話（不能派）或 _SubPlan。share_steps／share_tokens：同一步平行派的幾個平分父輪剩下的（_delegate_batch 給）。"""
         ctx = self._turn_ctx()
         sub = self._sub_of(ctx)
         if (not delegate_mod.offer(self, ctx, st.step)     # 文字裡救回來的、或用完了還叫：不執行
                 or (sub is not None and tools_mod.DELEGATE not in sub.allowed)):   # 父輪沒給這個子輪派工工具
-            return delegate_mod.CANNOT_NOW, False
+            return delegate_mod.CANNOT_NOW
         args = call.args if isinstance(call.args, dict) else {}
         roster = workers_mod.roster_of(self)              # 有名字的工作者（docs/adr/0069）：這一刻核准過、指紋對得上的
         problem = delegate_mod.check_args(call.args, roster.names())
         if problem:
-            return problem, False
+            return problem
         worker = roster.get(args.get(delegate_mod.AGENT_ARG)) if args.get(delegate_mod.AGENT_ARG) else None
         ctx.delegations += 1
         # skill_load 開著（docs/adr/0056）：子輪只從父輪現在看得到的（已載入的）裡收窄，不從全集——沒載入的父輪自己也叫不到
@@ -2591,29 +2620,103 @@ class AgentLoop:
         remaining = ctx.limits.steps - st.step
         usage = ctx.usage or {}
         used_tokens = int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0)
-        steps = min(delegate_mod.wanted_steps(args, self.agent), remaining - 1)
+        steps = min(delegate_mod.wanted_steps(args, self.agent), remaining - 1 if share_steps is None else share_steps)
         seconds = delegate_mod.sub_seconds(self.agent)
         if worker is not None:                             # 工作者的 maxTurns／synox-seconds 只能更小
             if worker.max_turns is not None:
                 steps = min(steps, worker.max_turns)
             if worker.seconds is not None:
                 seconds = float(worker.seconds) if seconds <= 0 else min(seconds, float(worker.seconds))
-        limits = ctx.limits.slice(steps=steps,
+        limits = ctx.limits.slice(steps=steps, tokens=share_tokens,
                                   seconds=seconds,
                                   used_steps=st.step, used_tokens=used_tokens, elapsed=ctx.elapsed)
         child = ctx.child(limits=limits)
         logging.info("[AGENT] chat %s step %d: handing a sub-task to a helper (depth %d, %d tool(s), up to %d step(s))",
                      chat_id, st.step + 1, child.depth, len(tools), max(0, limits.steps))
-        outcome = self._sub_turn(api, chat_id, user, child, args["task"].strip(), tools, allow, held, st, worker)
-        st.step += outcome.steps                           # 子輪用掉的步數算回父輪（整棵樹一個上限）
-        if sub is not None:                                # 父輪自己也是子輪：往上報的步數也要算進去
-            sub.nested += outcome.steps
+        return _SubPlan(child=child, task=args["task"].strip(), tools=tools, allow=allow, held=held, worker=worker,
+                        sub=sub)
+
+    def _delegate_run(self, api, chat_id: int, user, st: TurnState, plan: "_SubPlan") -> "delegate_mod.SubOutcome":
+        """跑子輪。根輪直接派的（深度 1）先在整個 SYNOX 的位子排隊（subagent_parallel；0＝不限＝不排）；
+        子輪再派的用父輪的位子（不會自己卡住自己）。"""
+        limit = delegate_mod.parallel_limit(self.agent) if plan.child.depth == 1 else 0
+        with delegate_mod.gate_of(self.app).slot(limit, plan.child.cancel):
+            return self._sub_turn(api, chat_id, user, plan.child, plan.task, plan.tools, plan.allow, plan.held, st,
+                                  plan.worker)
+
+    def _delegate_merge(self, chat_id: int, st: TurnState, plan: "_SubPlan",
+                        outcome: "delegate_mod.SubOutcome") -> Tuple[str, bool]:
+        """子輪做完（在父輪的執行緒上）：步數算回父輪（整棵樹一個上限）、證據併回父輪帳本。"""
+        ctx = self._turn_ctx()
+        st.step += outcome.steps
+        if plan.sub is not None:                           # 父輪自己也是子輪：往上報的步數也要算進去
+            plan.sub.nested += outcome.steps
         delegate_mod.merge_evidence(st.ledger, outcome)
-        if outcome.touched_omit:                           # 子輪碰過「內容不寫」的工具：父輪這一行結果也不寫進追蹤
+        if outcome.touched_omit and ctx is not None:       # 子輪碰過「內容不寫」的工具：父輪這一行結果也不寫進追蹤
             ctx.trace.touch_omit()
         logging.info("[AGENT] chat %s: helper finished (%s, %d step(s), %d action(s))", chat_id, outcome.status,
                      outcome.steps, len(outcome.ledger))
         return delegate_mod.result_text(outcome), outcome.status == delegate_mod.DONE
+
+    def _delegate_batch(self, api, chat_id: int, user, st: TurnState, calls, i: int,
+                        ctx: Optional[TurnContext]) -> Dict[int, Tuple[str, bool, float]]:
+        """同一步裡從第 i 個開始連著的派工：subagent_parallel 不是 1 就同時跑（擁有者 2026-12-29 決定預設不限）。
+        回 {第幾個: (結果, ok, 開始時間)}；空的＝照舊一個一個來（設定是 1、只有一個、剩下的步數不夠分）。
+        準備（權限、收窄、外部交辦的判斷）一律在這條執行緒上依序做；只有子輪本身在別的執行緒跑，執行緒的狀態照抄
+        （delegate.carry_thread_state）。父輪剩下的步數（與 token，如果有上限）平分；做完照原本的順序併回。"""
+        limit = delegate_mod.parallel_limit(self.agent)
+        if limit == 1 or ctx is None:
+            return {}
+        idxs = []
+        for j in range(i, len(calls)):
+            if calls[j].name != tools_mod.DELEGATE:
+                break
+            idxs.append(j)
+        room = ctx.limits.steps - st.step - 1              # 父輪自己至少留一步回答
+        if len(idxs) < 2 or room < 2:
+            return {}
+        k = min(len(idxs), room, limit or len(idxs))
+        idxs = idxs[:k]
+        share = room // k
+        share_tokens = 0
+        if ctx.limits.tokens > 0:
+            usage = ctx.usage or {}
+            left = ctx.limits.tokens - (int(usage.get("input", 0) or 0) + int(usage.get("output", 0) or 0))
+            share_tokens = max(1, left // k) if left > 0 else 0
+        out: Dict[int, Tuple[str, bool, float]] = {}
+        plans = []
+        for j in idxs:
+            began = time.monotonic()
+            plan = self._delegate_plan(api, chat_id, user, st, calls[j], share_steps=share, share_tokens=share_tokens)
+            if isinstance(plan, str):
+                out[j] = (plan, False, began)
+            else:
+                plans.append((j, plan, began, delegate_mod.carry_thread_state(self)))
+        results: Dict[int, "delegate_mod.SubOutcome"] = {}
+
+        def work(j, plan, carry):
+            try:
+                results[j] = carry(lambda: self._delegate_run(api, chat_id, user, st, plan))
+            except Exception:                              # noqa: BLE001 — _sub_turn 自己會收例外；這裡是最後一道
+                logging.exception("[AGENT] chat %s: parallel helper crashed", chat_id)
+        threads = [threading.Thread(target=work, args=(j, plan, carry), daemon=True, name=f"agent-helper-{j}")
+                   for j, plan, _began, carry in plans]
+        if len(threads) == 1:
+            threads[0].run()                               # 只剩一個能跑：就在這條執行緒上跑
+        else:
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        for j, plan, began, _carry in plans:
+            outcome = results.get(j) or delegate_mod.SubOutcome(status=delegate_mod.FAILED, text="", steps=0, ledger=[],
+                                                                known=frozenset(), needs_confirm=[],
+                                                                turn_id=plan.child.turn_id)
+            text, ok = self._delegate_merge(chat_id, st, plan, outcome)
+            out[j] = (text, ok, began)
+        if plans:
+            logging.info("[AGENT] chat %s: %d helper(s) ran at the same time", chat_id, len(plans))
+        return out
 
     def _sub_turn(self, api, chat_id: int, user, child: TurnContext, task: str, tools, allow: bool, held,
                   parent: TurnState, worker=None) -> "delegate_mod.SubOutcome":
