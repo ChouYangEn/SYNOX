@@ -506,3 +506,27 @@ def test_problem_rules_directly(make_bot):
     Api.channel_name = "telegram"
     with guard_origin.using(guard_origin.Origin("telegram", OWNER_ID)):
         assert private_cmd.problem(bot.app, Api(), OWNER_ID, user) == "where"
+
+
+# ── 網頁畫面 ───────────────────────────────────────────────────────────
+
+def test_privacy_js_is_inlined_and_uses_text_only():
+    from synox.web import server as web_server
+    html = web_server.app_html("n0nce")
+    assert "SynoxPrivate" in html and 'id="private-bar"' in html and 'id="private-btn"' in html
+    assert "SynoxPrivate.update(id, d.private)" in html and '"synox:private"' in html
+    static = os.path.join(os.path.dirname(web_server.__file__), "static", "privacy.js")
+    with open(static, encoding="utf-8") as f:
+        source = f.read()
+    assert "innerHTML" not in source and "insertAdjacentHTML" not in source and "fetch(" not in source
+
+
+def test_events_say_whether_the_button_shows(make_bot):
+    bot = make_bot()
+    c = web(bot)
+    chat = new_chat(c)
+    st = state(c, chat)["private"]
+    assert st["on"] is False and st["can"] is True and st["command"] == "/private on"
+    assert state(c, "tools")["private"]["can"] is False
+    status, data = c.raw("GET", f"/api/chat/{chat}/events?since=0", headers={"X-Forwarded-For": "203.0.113.9"})[0:3:2]
+    assert status == 200 and json.loads(data)["private"]["can"] is False   # 不是這台電腦：不給按鈕

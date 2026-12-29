@@ -269,6 +269,14 @@
                box-shadow: var(--shadow-sm), var(--highlight); overflow: hidden; }
   .chat-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
   .chat-head .t { font-weight: 650; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 隱私瀏覽（docs/adr/0078，static/privacy.js）：上方的 🕶 按鈕與「隱私瀏覽中」那一條 */
+  #private-btn { flex: none; font-size: 13px; padding: 4px 10px; }
+  .private-bar { padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--sunken); font-size: 13px;
+                 display: flex; flex-direction: column; gap: 4px; }
+  .private-bar .t { font-weight: 650; }
+  .private-bar .l { color: var(--text-2); }
+  .private-bar button { align-self: flex-start; margin-top: 4px; }
+  #chat-main.private-on { border-color: var(--text-2); }
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
           box-shadow: 0 0 0 3px var(--ok-soft); flex: none; }
   #stream { flex: 1; overflow: auto; padding: 20px 18px; display: flex; flex-direction: column; gap: 10px;
@@ -765,7 +773,9 @@
   <section id="view-chat" class="hidden">
     <div id="chat-main">
       <div class="chat-bg" aria-hidden="true"><span class="slot theme-slot-chat-background" data-slot="chat.background"></span></div>
-      <div class="chat-head"><span class="live" aria-hidden="true"></span><span class="t" id="chat-title">對話</span></div>
+      <div class="chat-head"><span class="live" aria-hidden="true"></span><span class="t" id="chat-title">對話</span>
+        <button id="private-btn" class="ghost hidden" type="button"></button></div>
+      <div id="private-bar" class="private-bar hidden" role="status" aria-live="polite"></div>
       <div id="stream"><div class="empty">選一段對話，或按「新對話」。</div></div>
       <div id="helpdock" class="helpdock hidden" aria-label="範例"></div>
       <div id="reply-bar" class="reply-bar hidden" aria-live="polite"></div>
@@ -1425,6 +1435,7 @@
 
 <script nonce="{{NONCE}}">/*{{INCLUDE:agenda.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:waiting.js}}*/</script>
+<script nonce="{{NONCE}}">/*{{INCLUDE:privacy.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:control.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:report.js}}*/</script>
 <script nonce="{{NONCE}}">/*{{INCLUDE:security.js}}*/</script>
@@ -1822,10 +1833,15 @@
       });
       if (!Object.keys(nodes).length && !empty) { s.appendChild(emptyNode("還沒有訊息。打字，或打 /help 看指令。")); }
       rev = Math.max(rev, d.rev);
+      if (window.SynoxPrivate) { window.SynoxPrivate.update(id, d.private); }   // 隱私瀏覽的按鈕與那一條（docs/adr/0078）
       primed = true;
       if (pend && pend.node.parentNode === s) { s.appendChild(pend.node); s.scrollTop = s.scrollHeight; }
     }).catch(function () {});
   }
+  // 隱私瀏覽的按鈕（static/privacy.js）：照一般訊息送出 /private on|off（同一個 dispatcher、同一個權限判斷）
+  document.addEventListener("synox:private", function (e) {
+    if (e.detail === "/private on" || e.detail === "/private off") { send(e.detail); }
+  });
   function send(text) {
     if (!current) { return Promise.resolve(); }
     if (window.SynoxTour) {                                // 教學的「做完了嗎」：送出了一則訊息／某個指令（不看其他內容）
