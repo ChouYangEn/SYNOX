@@ -531,6 +531,11 @@ def run(offline: bool = False,config_path: str = "", out: Callable[[str], None] 
     out(f"• 資料夾：{ROOT}" + ROOT_NOTES.get(ROOT_SOURCE, ""))
     out(f"• 登入時自動啟動：{_autostart_line(ROOT, os.path.join(ROOT, 'data'))}")
     out(f"• 開機服務（NSSM）：{_service_line(ROOT, os.path.join(ROOT, 'data'))}")
+    from synox import selfcheck                          # 程式檔自檢（ADR 0080）
+    check_lines, bad = selfcheck.doctor_line(os.path.join(ROOT, "data"))
+    for line in check_lines:
+        out(line)
+    problems += bad
 
     path = config_path or CONFIG_PATH
     config = None

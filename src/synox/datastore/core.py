@@ -107,10 +107,24 @@ def _cards_0_to_1(data: dict) -> dict:
     return data
 
 
+# data/selfcheck.json（新檔，ADR 0080）：哪一版看過有效的簽好檔案清單（version、list_sha256）、黃燈說過了沒（told）。
+# 頂層 "schema_version"；0→1 只把不是字串的欄位拿掉（讀不懂＝當作沒看過，不會讓沒問題的變紅燈）
+SELFCHECK = Chain("selfcheck.json", current=1, title="程式檔自檢紀錄 selfcheck.json")
+
+
+@SELFCHECK.step(0)
+def _selfcheck_0_to_1(data: dict) -> dict:
+    for key in ("version", "list_sha256", "told", "at"):
+        if key in data and not isinstance(data[key], str):
+            del data[key]
+    return data
+
+
 # 每個檔用原本寫它的程式的縮排（config.json：wizard.write_config；packs.lock：SDK 的 jsonstore）
 CONFIG_CODEC = JsonCodec(indent=2)
 DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON),
-              ("cards.json", CARDS, JSON))
+              ("cards.json", CARDS, JSON),
+              ("selfcheck.json", SELFCHECK, JSON))
 
 
 def upgrade_config(path: str, *, dry_run: bool = False) -> Outcome:
