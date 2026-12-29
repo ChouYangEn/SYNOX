@@ -469,7 +469,7 @@
       "run": ["python", "-m", "pytest", "-q", "tests/test_privacy_mode.py", "tests/test_privacy_ui.py", "tests/test_sdk_app.py", "tests/test_tool_protocol.py", "tests/test_link_quiet.py"],
       "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
-      "status": "pending", "last_run": null, "last_result": null
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 6051 過、24 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
     }
   ]
 }
