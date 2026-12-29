@@ -51,6 +51,9 @@ synox_sdk：寫一個 Python 函式，就是一個 SYNOX 工具（也是一個 M
   `card=card("lunch-2026-12-29", "午餐記了嗎？", lines=[...], buttons=[card_button("記 100", "lunch_log", amount=100)])`
   （`Ok(..., card=…)`、`result(..., card=…)`）。同一件事用同一個 key，SYNOX 就改那一張卡、不另發；按鈕只能是 pack.json
   `"cards": {"actions": [...]}` 列的你自己的指令；卡的內容不交給 AI。
+- 私人輸出（ADR 0078；SDK 0.2.11 起）：pack.json 那個指令寫 `"private": true`（`@tool("READ", ..., private=True)`）＝輸出直接給本人、
+  不交給 AI、不留工作紀錄，**只在隱私瀏覽模式**（擁有者在這台電腦的網頁或終端機打 `/private on`）才會被執行。只收 READ，
+  不能跟 confirm／files／card 一起。程式裡可以用 `caller().private` 再檢查一次（SYNOX_CALLER_PRIVATE=1；舊版 SYNOX 沒給＝False）。
 
 這個檔有兩份：`src/synox/sdk/author.py`（正本，`from synox.sdk import tool, serve`）與 `sdk/synox_sdk.py`
 （`scripts/build_synox_sdk.py` 從正本產生，可以直接複製進你的 repo）。
@@ -78,7 +81,7 @@ __all__ = ["tool", "serve", "secret", "context", "confirmed", "Context", "Caller
            "progress", "heartbeat", "cancelled", "Cancelled", "result", "failure", "inbox_root", "out_dir", "out_file", "card",
            "card_button"]
 
-SDK_VERSION = "0.2.10"                 # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
+SDK_VERSION = "0.2.11"                 # SYNOX 給工具的介面合約的版本（pack.json 的 requires.sdk 對這個；docs/sdk.md「SDK 版本」）
 SYNOX_REQUIRES = ">=0.2"               # 產生的 pack.json 的 requires.synox（SYNOX_* 環境變數、ai／confirm 從這版起）
 
 
@@ -404,19 +407,22 @@ def glance(items: Sequence[dict] = (), *, title: str = "", badge: str = "", acti
 # ── @tool ──────────────────────────────────────────────────────────────
 
 def tool(effect: Any = None, summary: str = "", *, default: bool = False, ai: bool = True, confirm: bool = False,
-         name: str = "", scenario: str = "", files: bool = False, card: bool = False):
+         name: str = "", scenario: str = "", files: bool = False, card: bool = False, private: bool = False):
     """把函式登記成工具。`@tool("READ")`、`@tool("WRITE", "記一筆")`；也可以 `@tool`（但 init 會因為沒寫 effect 拒絕）。
     default＝打 /<群組> 就是它；ai=False＝不給 AI（也不在 MCP 列出）；confirm=True＝AI 要呼叫時先送確認卡給人按。
     scenario＝給 AI 看的使用情境（一句話，例如「使用者說『記一下…』時」）：寫進 pack.json 的 commands[].ai.scenario，
     SYNOX 給 AI 的工具說明就變成「用途。情境：…」（EasyTool 式的精簡說明）；沒寫＝照舊。
-    files=True＝這個指令會回傳檔案（pack.json 的 commands[].files；SYNOX 才給輸出資料夾，見 out_file；SDK 0.2.9 起）。"""
+    files=True＝這個指令會回傳檔案（pack.json 的 commands[].files；SYNOX 才給輸出資料夾，見 out_file；SDK 0.2.9 起）。
+    private=True＝私人輸出（pack.json 的 commands[].private；ADR 0078；SDK 0.2.11 起）：輸出直接給本人、不給 AI，
+    只在隱私瀏覽模式能用；只收 READ、不能跟 confirm／files／card 一起。"""
     if callable(effect) and not isinstance(effect, str):
         register = tool()
         return register(effect)
 
     def wrap(fn: Callable) -> Callable:
         spec = {"name": name or fn.__name__, "effect": effect, "summary": summary, "default": bool(default),
-                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario, "files": bool(files), "card": bool(card)}
+                "ai": bool(ai), "confirm": bool(confirm), "scenario": scenario, "files": bool(files), "card": bool(card),
+                "private": bool(private)}
         fn.synox_tool_spec = spec
         if fn not in _REGISTRY:
             _REGISTRY.append(fn)
@@ -620,11 +626,23 @@ def tool_spec(fn: Callable) -> dict:
         fields.append(field)
     return {"name": name, "effect": effect, "summary": summary, "default": raw["default"], "ai": raw["ai"],
             "confirm": raw["confirm"], "scenario": _scenario_of(raw, name), "files": bool(raw.get("files")),
-            "card": bool(raw.get("card")),
+            "card": bool(raw.get("card")), "private": _private_of(raw, name, effect),
             "fields": fields, "fn": fn}
 
 
 SCENARIO_MAX = 120
+
+
+def _private_of(raw: dict, name: str, effect) -> bool:
+    """@tool(private=True)（ADR 0078）：只收 READ、不能跟 confirm／files／card 一起（SYNOX 第 1 關一樣擋）。"""
+    if not raw.get("private"):
+        return False
+    if str(effect or "").upper() != "READ":
+        raise SpecError(f"{name}：private=True 只能用在 READ 的工具（私人輸出是「看」）")
+    bad = [k for k in ("confirm", "files", "card") if raw.get(k)]
+    if bad:
+        raise SpecError(f"{name}：private=True 不能再寫 {'、'.join(bad)}")
+    return True
 
 
 def _scenario_of(raw: dict, name: str) -> str:
@@ -699,6 +717,8 @@ def commands_for(tools: Optional[Sequence[Callable]] = None) -> List[dict]:
             cmd["files"] = True
         if spec.get("card"):
             cmd["card"] = True
+        if spec.get("private"):
+            cmd["private"] = True
         if fields:
             cmd["fields"] = fields
         out.append(cmd)
@@ -1127,19 +1147,25 @@ class _CallerTuple(NamedTuple):
 
 class Caller(_CallerTuple):
     """(kind, human) 這個二元組照舊（`== ("web", True)`、`kind, human = caller()` 都照舊能用）；
-    `.local` 是另外掛的屬性：這台電腦送來的（SYNOX_CALLER_LOCAL=1）；舊版 SYNOX 沒給＝False。"""
+    `.local` 是另外掛的屬性：這台電腦送來的（SYNOX_CALLER_LOCAL=1）；舊版 SYNOX 沒給＝False。
+    `.private`：這一次是在隱私瀏覽模式裡叫的（SYNOX_CALLER_PRIVATE=1，ADR 0078；SDK 0.2.11 起）；舊版沒給＝False。"""
 
-    def __new__(cls, kind: str, human: bool, local: bool = False):
+    def __new__(cls, kind: str, human: bool, local: bool = False, private: bool = False):
         self = super().__new__(cls, kind, human)
         self._local = bool(local)
+        self._private = bool(private)
         return self
 
     @property
     def local(self) -> bool:
         return bool(getattr(self, "_local", False))
 
+    @property
+    def private(self) -> bool:
+        return bool(getattr(self, "_private", False))
+
     def __repr__(self) -> str:
-        return f"Caller(kind={self.kind!r}, human={self.human!r}, local={self.local!r})"
+        return f"Caller(kind={self.kind!r}, human={self.human!r}, local={self.local!r}, private={self.private!r})"
 
 
 def caller() -> Caller:
@@ -1149,7 +1175,8 @@ def caller() -> Caller:
     終端機，或這台電腦的瀏覽器；經對外網址、反向代理、中繼、手機入口的網頁都不算。沒給或看不懂＝False。"""
     kind = _env("SYNOX_CALLER") or "unknown"
     local = _env("SYNOX_CALLER_LOCAL") == "1" and kind in LOCAL_CALLERS
-    return Caller(kind, kind in HUMAN_CALLERS, local)
+    private = _env("SYNOX_CALLER_PRIVATE") == "1"            # 隱私瀏覽模式裡叫的（ADR 0078）
+    return Caller(kind, kind in HUMAN_CALLERS, local, private)
 
 
 def require_human() -> None:
