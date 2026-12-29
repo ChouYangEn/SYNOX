@@ -14,7 +14,7 @@
 | **L0** 什麼都不改 | 正常結束、印文字 | 結束碼判成敗（0＝成功）、輸出的尾巴當純文字；逾時＝宣告的上限（連接的本機服務：擁有者可以在設定裡逐個打開「有在印東西就算活著」，**暫定**，見 [pack-format.md](pack-format.md)「長工作」） | 舊的 `.bat`、別人的 EXE |
 | **L1** 印結果 | 最後印一行 JSON 結果信封；失敗用失敗信封 v1 | 結構化的結果、給 AI 的 `ai` 欄、看得懂的失敗原因 | 現有的 `kind: cli` 工具 |
 | **L2** 跑得久 | 結果之前多印進度事件行；pack.json 那個指令寫 `"events": true` | 進度、「還在跑」、閒置計時歸零（硬上限不變） | 影片筆記、大檔下載 |
-| **L3** 很久、要活過 SYNOX 重開 | **已經另外在跑的服務**提供秒回的 `start`（回 `job_id`）、`status --job=<id>`、（選）`cancel --job=<id>` | 之後的版本：存工作單號、定時問、重開後接著問 | 自己有背景程序的服務 |
+| **L3** 很久、要活過 SYNOX 重開 | **服務自己的背景程序**做工作；SYNOX 只叫秒回的 `start`（回 `job_id`）、`status --job=<id>`、`cancel --job=<id>`（擁有者 2026-12-29 決定的建議做法，見下面 L3） | 三個一般指令；之後的版本：存工作單號、定時問 | 自己有背景程序的服務 |
 | **紙條**（跟等級無關） | 寫一個 JSON 檔到收件夾（或叫 `synox-sdk notify`） | 網頁 🔔 一則「來源未驗證：自稱是 X」的純文字 | 「下載好了」 |
 
 看自己做到哪一級：`synox-sdk check --exec -- <你的程式…>`（或錄好的輸出：`synox-sdk check --output out.txt --exit-code 0`）。
@@ -65,15 +65,103 @@ SYNOX 關掉時不等。不管哪一種，最後一律連同你開的子程序�
 
 ## L3：很久、要活過 SYNOX 重開
 
-SYNOX 開的程序（連同它開的孫程序）在結束時一律被收掉（[ADR 0064](adr/0064-child-process-lifecycle.md)）。所以 **`start` 不能自己開背景程序**——
-它一結束，背景程序就被收了。L3 只給**已經另外在跑**的服務（自己的 Windows 服務、常駐程式）：`start` 只是把工作交給它、馬上回：
+SYNOX 開的程序（連同它開的孫程序）在結束時一律被收掉（[ADR 0064](adr/0064-child-process-lifecycle.md)），長工作也不活過 SYNOX 重開
+（[ADR 0067](adr/0067-local-service-bridge.md) L8）。**這條不改。** 擁有者 2026-12-29 決定：跨過 SYNOX 重開的超長工作**可以做，
+但只能由那個服務自己的背景程序做**；SYNOX 只叫三個**秒回**的指令：
 
-```json
-{"ok": true, "job_id": "job-42", "status": "working"}
+| 指令 | 做什麼 | 回什麼（最後一行 JSON） |
+|---|---|---|
+| `start` | 把工作交給**已經另外在跑**的背景程序（自己的 Windows 服務、常駐程式、工作排程器開的程式），馬上回 | `{"ok": true, "job_id": "job-42", "status": "working"}` |
+| `status --job=<id>` | 讀背景程序寫的狀態，馬上回 | `{"ok": true, "job_id": "job-42", "status": "working", "message": "第 3/10 段"}` |
+| `cancel --job=<id>` | 請背景程序停（例如建一個取消檔），馬上回 | `{"ok": true, "job_id": "job-42", "status": "working"}`（背景程序停好之後，`status` 會回 `cancelled`） |
+
+`status` 的值用 MCP Tasks 的名字：`working`／`input_required`／`completed`／`failed`／`cancelled`。
+
+**建議做法（照這樣做最不會出錯）**
+
+1. **`start` 不能自己開背景程序**：它一結束，SYNOX 會把它開的整棵程序樹收掉（背景程序也一起）。背景程序要是**你自己**開的
+   （開機或登入時就在跑），`start` 只是丟一張工作單給它（例如在你自己的資料夾寫 `queue/<job_id>.json`）。
+2. 三個指令都**秒回**（幾秒內結束）：宣告成一般指令，**不要**寫 `"events": true`（那是讓 SYNOX 自己等的長工作）。
+   `start`、`cancel` 是 `WRITE`（寫入權開著才叫得到）；`status` 是 `READ`。
+3. 工作單號用隨機字串（`job-` 加 16 個以上的隨機字元），`status`／`cancel` 只認自己發過的號碼；檔名不要直接用使用者給的字。
+4. 狀態寫在**你自己的資料夾**（不是 SYNOX 的 `data/`）；SYNOX 重開不影響它，重開之後叫 `status` 一樣查得到。
+5. 做完想主動說一聲：丟一張[紙條](#紙條想主動告訴擁有者一件事)（「job-42 做完了」）；紙條只顯示成文字，不會讓 SYNOX 做事。
+6. SYNOX 這一版**不會**自己記工作單號、定時問；要提醒自己可以用排程叫 `status`（工具自己的 `schedule`，最短 15 分鐘）。
+
+最小的例子（Python，背景程序與三個指令放同一個檔；背景程序由你自己開，例如工作排程器「登入時」執行 `worker.py serve`）：
+
+```python
+# worker.py — 背景程序（serve）＋給 SYNOX 叫的三個秒回指令（start／status／cancel）
+import json, os, secrets, sys, time
+
+HOME = os.path.join(os.path.expanduser("~"), "my-worker")        # 你自己的資料夾，不是 SYNOX 的 data/
+JOBS = os.path.join(HOME, "jobs")
+os.makedirs(JOBS, exist_ok=True)
+
+def not_found():
+    print(json.dumps({"ok": False, "error": "沒有這個工作", "code": "not_found"}, ensure_ascii=False))
+    sys.exit(1)
+
+def path(job_id, ext):
+    if not (job_id.startswith("job-") and job_id[4:].isalnum()):    # 只認自己發的號碼（檔名不直接用別人給的字）
+        not_found()
+    return os.path.join(JOBS, job_id + ext)
+
+def save(job_id, **state):
+    tmp = path(job_id, ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"job_id": job_id, **state}, f, ensure_ascii=False)
+    os.replace(tmp, path(job_id, ".json"))
+
+def serve():                                                       # 背景程序：一直跑，SYNOX 重開不影響它
+    while True:
+        for name in sorted(os.listdir(JOBS)):
+            if not name.endswith(".json"):
+                continue
+            job_id = name[:-5]
+            state = json.load(open(path(job_id, ".json"), encoding="utf-8"))
+            if state["status"] != "working":
+                continue
+            for part in range(state.get("done", 0), 10):
+                if os.path.exists(path(job_id, ".cancel")):
+                    save(job_id, status="cancelled", done=part)
+                    break
+                time.sleep(60)                                     # 真的工作做在這裡
+                save(job_id, status="working", done=part + 1, message=f"第 {part + 1}/10 段")
+            else:
+                save(job_id, status="completed", done=10, message="做好了")
+        time.sleep(5)
+
+def main(cmd, arg=""):
+    job_id = arg.split("=", 1)[-1]
+    if cmd == "serve":
+        return serve()
+    if cmd == "start":
+        job_id = "job-" + secrets.token_hex(8)
+        save(job_id, status="working", done=0)                     # 只丟工作單，馬上回
+    elif not os.path.exists(path(job_id, ".json")):
+        not_found()
+    elif cmd == "cancel":
+        open(path(job_id, ".cancel"), "w").close()
+    state = json.load(open(path(job_id, ".json"), encoding="utf-8"))
+    print(json.dumps({"ok": True, **state}, ensure_ascii=False))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))
 ```
 
-`status` 的值用 MCP Tasks 的名字：`working`／`input_required`／`completed`／`failed`／`cancelled`。SYNOX 存工作單號、定時叫 `status` 的部分是之後的版本
-（現在可以先做成一個 `READ` 的查狀態指令＋工具自己的排程）。
+pack.json 那三個指令（連接的本機服務；`{job}` 是欄位）：
+
+```json
+{"name": "start",  "argv": ["start"],                "effect": "WRITE", "summary": "交一件很久的工作"},
+{"name": "status", "argv": ["status", "--job={job}"], "effect": "READ",  "summary": "看工作做到哪",
+ "fields": [{"name": "job", "ask": "工作編號", "required": true}]},
+{"name": "cancel", "argv": ["cancel", "--job={job}"], "effect": "WRITE", "summary": "停掉一件工作",
+ "fields": [{"name": "job", "ask": "工作編號", "required": true}]}
+```
+
+SYNOX 之後的版本可能會幫你記工作單號、定時問（[ADR 0068](adr/0068-tool-protocol-and-inbox.md)）；格式照上面寫，到時候不用改。
 
 ## 紙條：想主動告訴擁有者一件事
 

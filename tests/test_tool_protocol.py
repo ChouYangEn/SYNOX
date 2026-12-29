@@ -306,3 +306,17 @@ def test_schema_matches_the_constants():
         doc = f.read()
     for word in ("SYNOX_CANCEL_FILE", "SYNOX_INBOX_DIR", "flush", "最後一個 JSON 行", "inbox allow"):
         assert word in doc
+
+
+def test_doc_l3_is_the_service_own_background_process_with_three_quick_commands():
+    """擁有者 2026-12-29 決定：跨過 SYNOX 重開的超長工作只能由服務自己的背景程序做，SYNOX 只叫秒回的 start／status／cancel。
+    文件的建議做法與範例要在；範例的 status 值要是 MCP Tasks 的名字（跟 protocol.TASK_STATES 同一組）。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "docs", "tool-protocol.md"), encoding="utf-8") as f:
+        doc = f.read()
+    l3 = doc[doc.index("## L3"):doc.index("## 紙條")]
+    for word in ("`start`", "`status --job=<id>`", "`cancel --job=<id>`", "秒回", "背景程序", "**這條不改。**",
+                 "def serve()", '"events": true'):
+        assert word in l3, word
+    for state in ("working", "completed", "cancelled"):
+        assert state in protocol.TASK_STATES and f'"{state}"' in l3
