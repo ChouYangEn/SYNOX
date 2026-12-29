@@ -16,7 +16,7 @@
 
 ## 編號與格式
 
-- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0079，下一份是 **0080**）。
+- 檔名 `NNNN-<英文短名>.md`，四位數、**接著目前最大的號碼往下編**（現在最大是 0080，下一份是 **0081**）。
   號碼不重用、不改號；撞號時晚進來的那一份改號，並在兩份與本索引註明（例：0024 原本叫 0023）。
 - **0032 是空號**：當初留給「給 AI 的結構化結果與核准後叫醒」的實作分支，那個分支沒有另寫 ADR，介面記在 [0038](0038-wake-ai-after-card.md)。不要拿 0032 給新的決定。
 - 開頭固定幾行：`# ADR NNNN：<標題>`、`- 日期：YYYY-MM-DD`、`- 狀態：提案｜已採用｜已取代（被 NNNN）｜作廢`，有實作分支就寫分支名。
@@ -109,5 +109,6 @@
 | [0077](0077-summary-cards.md) | 聊天裡的摘要卡：命令列工具（`commands[].card: true`）在結果信封最上層回 `card: 1`（key、標題、≤ 6 行、≤ 4 顆按鈕、done）；同一個人＋工具＋key＝一張卡，之後原地改（網頁、Telegram、Discord），改不動＝新的一張＋舊的拿掉按鈕；只在私訊；按鈕只能是 pack.json `cards.actions` 的自己的指令，通道上只有代號，按下去用現在的宣告重驗（跟 0060 共用 `packs/actions.py`）＋第 4 關，再當成人打的那一行送進 dispatcher（同一個 authorize、寫入權、解鎖），DANGER／要確認的先出 SYNOX 的確認；內容不給 AI、不存、不寫 log；`data/cards.json` 只記放在哪一則；SDK 0.2.10 | 提案（有程式；真機待實測） |
 | [0078](0078-private-browsing-mode.md) | 隱私瀏覽模式：擁有者在這台電腦的網頁或終端機（`Origin.local`）的私訊打 `/private on`（網頁 🕶），這一段只放在記憶體——不寫網頁對話紀錄、AI 記憶（鍵 `(chat, "private:<亂數>")`）、追蹤、工作紀錄（整段都走 `"log": false` 的做法）、延後重跑、常駐助理、`[ROUTE]`／`[JOBS] started` 的字；網頁綁開它的那個登入；`/private off`、閒置 30 分、4 小時、關網頁 2 分、登出、停就清掉。Telegram、Discord、手機入口、AI、排程不能開。誠實寫「AI 仍然看得到你打的字」。命令列指令 `"private": true`（只 READ、不跟 confirm／background／長工作／card／files、不被面板／卡／排程／health 指到）只在隱私段裡跑，輸出直接給本人、AI 只拿一行；SDK 0.2.11 `@tool(private=True)`、`caller().private` | 提案（有程式；真機待實測） |
 | [0079](0079-ask-rules-and-trigger-conflicts.md) | 問使用者的規則（從舊的 Telegram bot 的經驗整理）：按鈕帶編號、可以標建議（不會自己套用）、題目開著時只打號碼或選項原字＝按那一顆、新題取代舊題要明說、提示多一組問法守則；觸發詞撞到時讓使用者選：兩個以上看得到的工具的觸發字在同一句話裡重疊＝這句先收著、跳出選擇（每個工具一顆、📌 記住、讓 AI 判斷、不用了），按了＝同一句話開一輪人話（選的工具一定在、其他不加分、狀態一行）；記住的選擇每人一份（`user_prefs` 的 `trigger_picks`，有版本）、網頁「我的指令」改；安裝與連接報告提醒撞到的觸發字與說明書名字；`agent.trigger_pick`；選擇不是權限 | 提案（有程式；真機待實測） |
+| [0080](0080-startup-selfcheck.md) | 啟動時自檢：發版時用發佈鑰匙多簽一份 `setup/signed-files.json`（`files.txt` 每個檔的 sha256），放進 ZIP；`synox run` 在載入任何工具之前對一次，改過／少了／`src`、`vendor` 多出程式檔／unchecked .pyc／清單被動過＝不開、監工不重開、常駐與服務不准開；沒有清單＝黃燈照常開；沒有略過的開關；外部對帳（PowerShell＋發佈頁的 `signed_files.sha256`）是「自檢被換掉」時唯一還算數的驗法；同帳號改得了自檢、`.venv`、回滾都寫明擋不住；`data/selfcheck.json` 有版本 | 提案（有程式；真機待實測） |
 
 工具庫（SYNOX_Libs）自己的決定（工具庫與 SDK 相依）在那個 repo 的 `docs/adr/`，編號另計。

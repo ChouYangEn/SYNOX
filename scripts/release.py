@@ -24,7 +24,10 @@ notes  prints a draft of the GitHub release notes (「這版改了什麼／要�
 sign   (docs/adr/0023 U5, docs/release-build.md「簽章金鑰」) writes, next to the built files in --dist:
        SHA256SUMS.txt (SYNOX-<v>.zip, SYNOX-Setup-<v>.exe when there), release.json (version, date, severity, summary,
        notes_url, every asset's sha256 + size, rebuild_venv, min_from) and release.json.sig (Ed25519 over the exact
-       bytes of release.json, base64). Upload all three with the ZIP. The private key comes from --key <file> or
+       bytes of release.json, base64). Before hashing the ZIP it also puts the signed file list into it
+       (SYNOX/setup/signed-files.json + .sig: sha256 of every file setup/files.txt lists, for the start-up self-check,
+       docs/adr/0080) and writes a copy of both to --dist; release.json carries the list's sha256 (signed_files).
+       Upload all five with the ZIP. The private key comes from --key <file> or
        SYNOX_RELEASE_KEY_FILE (a PEM file, password in SYNOX_RELEASE_KEY_PASSWORD, or one line of base64 = the 32-byte
        seed); it must live outside the repository (refused otherwise) and never goes into git.
 keygen makes a new key pair (offline, once, by the founding maintainer): writes the private key (PEM; encrypted with
@@ -598,6 +601,50 @@ def _sha256_file(path: str) -> Tuple[str, int]:
     return h.hexdigest(), size
 
 
+SIGNED_FILES = "signed-files.json"          # 發佈頁也附一份（外部對帳、安裝程式裝的人自己放進 setup\；ADR 0080）
+ZIP_TOP = "SYNOX/"
+
+
+def embed_signed_files(zip_path: str, key, version: str, dist: str = "") -> Tuple[bytes, str]:
+    """程式檔自檢（docs/adr/0080）：照 ZIP 裡 SYNOX/setup/files.txt 列的每一個檔，用 ZIP 裡**實際的位元組**算 sha256，
+    做成 setup/signed-files.json、用發佈鑰匙簽成 .sig，兩個都放進 ZIP（舊的同名檔先拿掉；其他每一個檔原樣搬過去）。
+    dist 有給就也寫一份到 dist/（上傳到發佈頁）。回 (清單的位元組, 簽章的 base64 一行)。"""
+    import base64
+    import zipfile
+    src = os.path.join(ROOT, "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from synox import selfcheck
+    list_name, sig_name = ZIP_TOP + selfcheck.LIST_REL, ZIP_TOP + selfcheck.SIG_REL
+    with zipfile.ZipFile(zip_path) as z:
+        names = set(z.namelist())
+        files_txt = ZIP_TOP + selfcheck.FILES_REL
+        if files_txt not in names:
+            raise ReleaseError(f"{os.path.basename(zip_path)} 裡沒有 {selfcheck.FILES_REL}（用 scripts/make_zip.py 做的 ZIP 才有）")
+        listed = selfcheck.listed_in_files_txt(z.read(files_txt).decode("utf-8"))
+        missing = [rel for rel in listed if ZIP_TOP + rel not in names]
+        if missing:
+            raise ReleaseError(f"{selfcheck.FILES_REL} 列了但 ZIP 裡沒有：{'、'.join(missing[:5])}（重新 make_zip）")
+        blob = selfcheck.build_list(((rel, z.read(ZIP_TOP + rel)) for rel in listed), version)
+    sig = base64.b64encode(key.sign(blob)).decode("ascii") + "\n"
+    key.public_key().verify(base64.b64decode(sig), blob)            # 自己先驗一次
+    tmp = zip_path + ".tmp"
+    with zipfile.ZipFile(zip_path) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            if info.filename in (list_name, sig_name):
+                continue
+            zout.writestr(info, zin.read(info.filename))
+        zout.writestr(list_name, blob)
+        zout.writestr(sig_name, sig.encode("ascii"))
+    os.replace(tmp, zip_path)
+    if dist:
+        with open(os.path.join(dist, SIGNED_FILES), "wb") as f:
+            f.write(blob)
+        with open(os.path.join(dist, SIGNED_FILES + ".sig"), "w", encoding="ascii", newline="\n") as f:
+            f.write(sig)
+    return blob, sig
+
+
 def sign(root: str, dist: str, key_path: str, *, severity: str = "normal", summary: str = "", min_from: str = "",
          rebuild_venv: bool = False, date: str = "", version: str = "") -> Dict[str, str]:
     """寫 dist/SHA256SUMS.txt、dist/release.json、dist/release.json.sig。回 {檔名: 路徑}。"""
@@ -610,6 +657,10 @@ def sign(root: str, dist: str, key_path: str, *, severity: str = "normal", summa
         Version.parse(min_from)
     key = load_private_key(key_path, root)
     names = list(asset_names(v))
+    if not os.path.isfile(os.path.join(dist, names[0])):
+        raise ReleaseError(f"{dist} 裡沒有 {names[0]}（先 `python scripts/make_zip.py --tools …`）")
+    import hashlib
+    listed, _sig = embed_signed_files(os.path.join(dist, names[0]), key, str(v), dist)   # 先放進 ZIP，再算 ZIP 的 sha256
     assets: Dict[str, dict] = {}
     for name in names:
         path = os.path.join(dist, name)
@@ -620,12 +671,14 @@ def sign(root: str, dist: str, key_path: str, *, severity: str = "normal", summa
         raise ReleaseError(f"{dist} 裡沒有 {names[0]}（先 `python scripts/make_zip.py --tools …`）")
     manifest = {"version": str(v), "date": date or _dt.date.today().isoformat(), "severity": severity,
                 "summary": summary, "notes_url": f"{RELEASES_URL}/tag/{v.tag}", "assets": assets,
-                "rebuild_venv": bool(rebuild_venv), "min_from": min_from or None}
+                "rebuild_venv": bool(rebuild_venv), "min_from": min_from or None,
+                "signed_files": {"sha256": hashlib.sha256(listed).hexdigest(), "asset": SIGNED_FILES}}
     blob = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     sig = base64.b64encode(key.sign(blob)).decode("ascii") + "\n"
     key.public_key().verify(base64.b64decode(sig), blob)            # 自己先驗一次
     out = {"SHA256SUMS.txt": os.path.join(dist, "SHA256SUMS.txt"), "release.json": os.path.join(dist, "release.json"),
-           "release.json.sig": os.path.join(dist, "release.json.sig")}
+           "release.json.sig": os.path.join(dist, "release.json.sig"),
+           SIGNED_FILES: os.path.join(dist, SIGNED_FILES), SIGNED_FILES + ".sig": os.path.join(dist, SIGNED_FILES + ".sig")}
     with open(out["SHA256SUMS.txt"], "w", encoding="utf-8", newline="\n") as f:
         for name, info in assets.items():
             f.write(f"{info['sha256']}  {name}\n")
@@ -768,7 +821,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                        version=args.version)
             for name, path in out.items():
                 print(f"✅ {name}  {path}")
-            print("上傳這三個檔＋ZIP 到發佈頁（docs/versioning.md「每一版都要有」）", file=sys.stderr)
+            print("上傳上面這五個檔＋ZIP 到發佈頁（docs/versioning.md「每一版都要有」；ZIP 裡已經放好簽好的檔案清單，ADR 0080）",
+                  file=sys.stderr)
             return 0
         if args.cmd == "keygen":
             pub = keygen(args.out, args.root, no_passphrase=args.no_passphrase)

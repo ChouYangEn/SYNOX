@@ -48,6 +48,7 @@
 | `data/packs.lock` | 2 | 連接的本機服務（`linked: true`）的 `link.binding`、`link.writer`（[ADR 0067](adr/0067-local-service-bridge.md)）：1→2 把沒有 `writer` 的補成關；`binding` 不補（載入時當作 `changed`，在這台電腦重新核准一次）。沒連接的那幾筆不動 |
 | `data/packs.lock` | 3 | 連接的本機服務的 `link.output_alive`（「舊程式有在印東西就算活著」開關，擁有者 2026-12-29 決定、**暫定**；ADR 0067）：2→3 把沒有的補成關。沒連接的那幾筆不動。升級後退回比較舊的 SYNOX 會說 packs.lock 太新（要退回先把 `data/_migration_backups/` 的備份放回去） |
 | `data/pack_data.json` | 1 | 新檔 |
+| `data/selfcheck.json` | 1 | 新檔（[ADR 0080](adr/0080-startup-selfcheck.md)）：哪一版看過有效的簽好檔案清單（`version`、`list_sha256`）、黃燈說過了沒（`told`）。0→1 只拿掉不是字串的欄位；讀不懂或比這版新＝當作沒看過（不會讓自檢變紅燈） |
 | `data/schedule.json(.enc)`（伺服器版每人一份） | 1 | 最外層從清單包成 `{"schema_version": 1, "items": […]}`；排程指令的 `days`、`fails`、`paused`、`paused_at` 是選填（沒有＝每天、沒失敗、沒暫停），0→1 只清掉壞掉的值（[ADR 0076](adr/0076-schedule-days-and-auto-pause.md)）。保管箱、每人一把金鑰，所以**不在啟動的 `DATA_FILES`**：`schedule/store.py` 第一次讀時用 `upgrade_file` 升（`ListCodec` 把清單讀成 0 版物件） |
 
 ## 核心開發者：改一個核心檔的格式

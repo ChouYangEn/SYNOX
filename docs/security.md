@@ -620,6 +620,7 @@ InaccessiblePaths＋BindPaths 巢狀是否照預期；`--setenv=名字` 在那�
   怎麼算、`Access-Control-Allow-Origin: null` 讀不讀得到，要擁有者開一次工具頁確認（[adr/0028](adr/0028-pack-signatures-official-badge.md) §10）。
 - **能寫 SYNOX 檔案的攻擊者**：`data/packs.lock`、`src/synox/`、`.venv` 都是本機檔案，能改它們的人也能改 SYNOX 本身——簽章與鎖守的是
   「檔案是不是從你按過確認的那份變來的」，不是「你的電腦有沒有被人拿走」。
+  啟動時自檢（[selfcheck.md](selfcheck.md)、[adr/0080](adr/0080-startup-selfcheck.md)）讓「改了 `src/synox/` 的某個檔」在下次開機被抓到、被改的模組不會跑；但同一個帳號的程式也能改自檢本身，所以它是「提高門檻＋外部對帳」，不是「改不了」。
 - **主機台的登入只靠 cookie，而 cookie 不分埠**（既有問題，還沒修；docs/lab/issues-to-open.md 第 5 筆）：同一台電腦上的另一個帳號或程式去聽
   `127.0.0.1` 的任何一個埠，再讓擁有者的瀏覽器連過去一次（一個連結就夠），就收得到主機台的登入 cookie。共用電腦的人要知道這件事。
   已經做的：主機台的 `/api/` 拒絕別的網頁（`Sec-Fetch-Site` 是 `same-site`／`cross-site`）送來的請求；同名的假 cookie 擋不住真的那個；

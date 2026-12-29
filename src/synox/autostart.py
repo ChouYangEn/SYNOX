@@ -342,6 +342,10 @@ def check_can_enable(root: str, data_dir: str, *, ident=None, acl_api=None,
         detail = "\n".join(f"  • {p}：{', '.join(osident.who(s) if s != '?' else '讀不到權限' for s in sids)}"
                            for p, sids in bad.items())
         raise Refused(osident.fix_hint(root) + "\n寫得進去的：\n" + detail)
+    from synox import selfcheck
+    why = selfcheck.refuse_reason(data_dir)                # 程式檔自檢紅燈（ADR 0080）：不准開
+    if why:
+        raise Refused(why)
 
 
 def enable(root: str, data_dir: str, *, scheduler: Optional[Scheduler] = None, ident=None, acl_api=None,

@@ -16,6 +16,7 @@ python -m synox <指令>
   open      在這台電腦上打開網頁介面（好記的名字；跟 web-login 一樣）
   web-login 在這台電腦上打開網頁介面：發一個擁有者的一次性登入連結並打開（Open-SYNOX.bat、桌面捷徑；沒在跑就先開）
   about     版本、授權、裝在哪裡
+  selfcheck 程式檔自檢：跟發佈時簽好的檔案清單（setup/signed-files.json）比對，列出改過、少了、多出來的檔（只讀；docs/adr/0080）
   tips      隨機一則使用小提示（--all 全部）
   install   裝一個 .synoxpack：安全管線第 1–3 關（--yes 在終端機直接核准；沒有 --yes 就開網頁設定頁給你按）
             同名已經裝了＝升級：先印「改了什麼」，版本要比較新（--allow-downgrade 才能降級／重裝同版）
@@ -76,6 +77,10 @@ def cmd_run(args) -> int:
     except ConfigError as e:
         print(f"❌ {e}")
         return 2
+    from synox import selfcheck                 # 程式檔自檢（ADR 0080）：在載入工具、AI、網頁之前；紅燈＝不開
+    stop, integrity = selfcheck.gate_at_start(config.data_dir)
+    if stop is not None:
+        return stop
     from synox import service as svc
     why = svc.run_guard(os.path.abspath(getattr(config, "root", "") or "."), config.data_dir)
     if why:                                   # 開機服務在跑、或別的帳號的 SYNOX 拿著 host.lock：不開第二支（ADR 0073）
@@ -85,6 +90,7 @@ def cmd_run(args) -> int:
     _console_title()
     from synox.app import build
     app = build(config, config_path=os.path.abspath(args.config or CONFIG_PATH))
+    app.on_start.append(lambda a: selfcheck.announce(a, config.data_dir, integrity))   # 黃燈：說一次
     if config.discord_enabled and "discord" not in app.extras:
         print(f"⚠️ Discord 沒有開成：{app.extras.get('discord_error', '原因看 log')}")
         if not channels:
@@ -966,6 +972,29 @@ def cmd_open(args, **kw) -> int:
     return cmd_web_login(args, **kw)
 
 
+def cmd_selfcheck(args, *, out=print) -> int:
+    """synox selfcheck [--json]：程式檔自檢（ADR 0080；`synox run` 開頭跑的同一個）。結束碼：0 綠燈／黃燈／開發版、1 紅燈。
+    只讀，不寫 data/selfcheck.json。"""
+    import json as _json
+    from synox import selfcheck
+    from synox.config import ROOT
+    from synox.wizard import logic
+    path = args.config or CONFIG_PATH
+    root = os.path.dirname(os.path.abspath(path)) if args.config else ROOT
+    raw = logic.read_existing(path) or {}
+    data_dir = str(raw.get("data_dir") or "data")
+    data_dir = data_dir if os.path.isabs(data_dir) else os.path.join(root, data_dir)
+    report = selfcheck.check(None, data_dir)
+    if getattr(args, "json", False):
+        out(_json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    else:
+        for line in report.lines(limit=50):
+            out(line)
+        if report.red:
+            out(selfcheck.TEXT["fix"])
+    return 1 if report.red else 0
+
+
 def cmd_about(args) -> int:
     from synox import brand
     print(brand.about_text(args.config or None), end="")
@@ -1800,6 +1829,8 @@ def main(argv=None) -> int:
     p.add_argument("--remove", action="append", default=None, metavar="組", help="sync：不要再補這一組")
     p = sub.add_parser("open", help="在這台電腦上打開網頁介面（沒在跑就先開 SYNOX；跟 web-login 一樣）")
     sub.add_parser("about", help="SYNOX 的版本、授權、裝在哪裡")
+    p = sub.add_parser("selfcheck", help="程式檔自檢：跟發佈時簽好的檔案清單比對（ADR 0080；只讀）")
+    p.add_argument("--json", action="store_true", help="印 JSON")
     p = sub.add_parser("tips", help="隨機一則使用小提示")
     p.add_argument("--all", action="store_true", help="列出全部小提示")
     sub.add_parser("sentinel", help="提醒哨兵：SYNOX 沒開時照樣跳提醒（登入 Windows 時自動啟動；開著時讓位）")
@@ -1819,7 +1850,7 @@ def main(argv=None) -> int:
                 "restart": cmd_restart,
                 "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,
                 "stepup": cmd_stepup, "link": cmd_link, "unlink": cmd_unlink, "links": cmd_links,
-                "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
+                "open": cmd_open, "about": cmd_about, "tips": cmd_tips, "selfcheck": cmd_selfcheck,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
     handlers["inbox"] = cmd_inbox
