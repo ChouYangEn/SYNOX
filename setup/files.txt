@@ -101,6 +101,7 @@ docs/adr/0069-named-workers.md
 docs/adr/0070-autostart-supervisor-tray.md
 docs/adr/0071-cli-hub-external-callers.md
 docs/adr/0072-mcp-client-dual-era.md
+docs/adr/0075-waiting-board-and-process-list.md
 docs/adr/0076-schedule-days-and-auto-pause.md
 docs/adr/README.md
 docs/advanced-install.md
@@ -196,6 +197,7 @@ docs/tutorials/discord/index.html
 docs/tutorials/telegram/README.md
 docs/tutorials/telegram/index.html
 docs/versioning.md
+docs/waiting.md
 docs/workers.md
 examples/any-language-cli/README.md
 examples/any-language-cli/SKILL.md
@@ -490,6 +492,7 @@ src/synox/runtime/loop.py
 src/synox/runtime/mother.py
 src/synox/runtime/settings.py
 src/synox/runtime/soul.py
+src/synox/runtime/waiting.py
 src/synox/runtime/web_api.py
 src/synox/sandbox.py
 src/synox/schedule/__init__.py
@@ -554,6 +557,7 @@ src/synox/web/chatmedia.py
 src/synox/web/chats.py
 src/synox/web/glance.py
 src/synox/web/paneltickets.py
+src/synox/web/procs_api.py
 src/synox/web/remote/__init__.py
 src/synox/web/remote/binary.py
 src/synox/web/remote/commands.py
@@ -603,6 +607,7 @@ src/synox/web/static/tour.css
 src/synox/web/static/tour.js
 src/synox/web/static/usermenu.css
 src/synox/web/static/usermenu.js
+src/synox/web/static/waiting.js
 src/synox/web/tokens.py
 src/synox/web/toolbar.py
 src/synox/web/toolpage.py
