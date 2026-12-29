@@ -5,6 +5,7 @@ r"""
     synox service install         裝成 Windows 服務（本人在這台電腦前打 yes ＋ 按一次 UAC 的「是」）
     synox service uninstall       移除（按一次 UAC）
     synox service start | stop    啟動／停止（裝的時候給了本人「啟動／停止」權，不用每次跳 UAC）
+    synox service repair          （更新後服務開不起來時）重新給服務帳號 SYNOX 資料夾與 Python 的權限（按一次 UAC）
 
 身分：**虛擬帳號** `NT SERVICE\SYNOX-<資料夾雜湊 8 碼>`——Windows 自己管、沒有密碼、不在 Administrators、只有這個服務用。
 不准用 LocalSystem、LocalService／NetworkService（很多服務共用）、使用者本人的帳號（本人是系統管理員時服務登入拿到完整
@@ -102,6 +103,9 @@ TEXT = {
     "elevate_failed": "安裝的那一步失敗（結束碼 {code}）。原因寫在 data\\logs\\service-install.log。",
     "not_installed": "這一份 SYNOX 沒有裝成開機服務。",
     "uninstall_failed": "移除的那一步失敗（結束碼 {code}）。原因寫在 data\\logs\\service-install.log。",
+    "repair_failed": "重新給權限的那一步失敗（結束碼 {code}）。原因寫在 data\\logs\\service-install.log。",
+    "foreign": ("這台電腦還有別份 SYNOX 的開機服務：{names}。一台只該有一份（兩份會同時收 Telegram）："
+                "到那一份的資料夾執行 synox service uninstall，或在「服務」（services.msc）停掉並刪除它。"),
 }
 
 
@@ -198,6 +202,7 @@ class ServiceControl:
     def query(self, name: str) -> Optional[str]: ...      # None＝沒有這個服務；否則 running｜stopped｜…
     def start(self, name: str) -> None: ...
     def stop(self, name: str) -> None: ...
+    def names(self) -> List[str]: ...                     # 這台所有 SYNOX-<8 碼> 服務的名稱
 
 
 _SC_STATES = {1: "stopped", 2: "start_pending", 3: "stop_pending", 4: "running", 5: "continue_pending",
@@ -249,6 +254,16 @@ class ScControl(ServiceControl):
         out = self._sc("start", name)
         if out.returncode not in (0, 1056):                  # 1056＝已經在跑
             raise ControlError(self._text(out).strip()[-300:] or f"sc exit {out.returncode}")
+
+    def names(self) -> List[str]:
+        out = self._sc("query", "type=", "service", "state=", "all")
+        if out.returncode != 0:
+            raise ControlError(self._text(out).strip()[-300:] or f"sc exit {out.returncode}")
+        found = []
+        for m in re.finditer(r"SERVICE_NAME:\s*(SYNOX-[0-9a-f]{8})\b", self._text(out), flags=re.I):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+        return found
 
     def stop(self, name: str) -> None:
         out = self._sc("stop", name)
@@ -664,6 +679,33 @@ def uninstall(root: str, data_dir: str, *, control: Optional[ServiceControl] = N
         pass
     return [f"🛑 已經移除開機服務「{name}」。以後開機不會自己跑；要「登入時常駐」：synox autostart on。",
             "現在要用 SYNOX：雙擊桌面的 SYNOX 捷徑。"]
+
+
+def repair(root: str, data_dir: str, *, control: Optional[ServiceControl] = None,
+           elevate: Optional[Callable[[Sequence[str], str], int]] = None) -> List[str]:
+    """更新換了檔（或換了 Python）之後服務開不起來：重新給服務帳號權限（setup/service.ps1 -Action repair，一次 UAC）、再啟動。"""
+    ctl = control or default_control()
+    name = service_name(root)
+    if ctl.query(name) is None:
+        return [TEXT["not_installed"]]
+    code = (elevate or default_elevate)(ps_args("repair", root, data_dir, home=python_home(root)), os.path.abspath(root))
+    if code != 0:
+        raise ControlError(TEXT["elevate_cancel"] if code == -1 else TEXT["repair_failed"].format(code=code))
+    ctl.start(name)
+    return [f"🔧 重新給了「{name}」需要的權限，並請 Windows 啟動它。"]
+
+
+def foreign_services(root: str, control: Optional[ServiceControl] = None) -> List[str]:
+    """這台上**別份** SYNOX 資料夾的開機服務（ADR 0062：一台一份）。讀不到＝[]。"""
+    if not _is_windows():
+        return []
+    ctl = control or default_control()
+    try:
+        names = ctl.names() if callable(getattr(ctl, "names", None)) else []
+    except ControlError:
+        return []
+    mine = service_name(root)
+    return [n for n in (names or []) if n != mine]
 
 
 def start(root: str, control: Optional[ServiceControl] = None) -> List[str]:

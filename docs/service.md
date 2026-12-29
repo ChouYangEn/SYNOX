@@ -69,7 +69,10 @@ Windows 會再問一次「是否允許」。設定、資料都不會動。之後
 **保管箱的密碼、Token 怎麼辦？** 安裝時 SYNOX 把保管箱的金鑰交給服務一次，服務用它自己的帳號重新包好、刪掉交棒檔。
 之後你在命令列、服務在背景，讀的是同一個保管箱。`synox service status` 若一直說「交棒檔還在」，表示服務還沒成功啟動過。
 
-**服務開不起來？** 看 `data\logs\service-install.log` 與 Windows「事件檢視器」裡 nssm 的紀錄。常見原因：SYNOX 資料夾或 Python
-被搬走了（移除再裝一次）、資料夾權限被改過。
+**服務開不起來？** 看 `data\logs\service-install.log` 與 Windows「事件檢視器」裡 nssm 的紀錄。常見原因：更新換了檔或換了
+Python、資料夾權限被改過——執行 `.venv\Scripts\python.exe -m synox service repair`（按一次「是否允許」）重新給服務帳號權限；
+SYNOX 資料夾被搬走了就移除再裝一次。
+
+**這台還有別份 SYNOX 的服務？** `synox service status` 與 Setup.bat 會提醒（一台只該有一份）：到那一份的資料夾 `service uninstall`。
 
 **一直有兩個 SYNOX？** 不會：服務在跑時，桌面捷徑只會打開網頁、不會再開一支；你自己開著的 SYNOX 在跑時，服務會等它關掉才接手。

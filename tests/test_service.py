@@ -713,3 +713,40 @@ def test_wizard_apply_service_explains_a_refusal_and_does_not_fall_back(tmp_path
     out = pages.apply_service(root, data, None, control=FakeServiceControl(), elevate=lambda a, c: 1 / 0,
                               ident=OK_IDENT, acl_api=FakeAcl())
     assert "❌" in out[0] and "NSSM" in out[0] and called == []
+
+
+# ── 更新後修權限、別份的服務 ──────────────────────────────────────────────
+
+def test_repair_reapplies_access_through_one_uac(tmp_path, win):
+    root, data = _tree(tmp_path)
+    name = service.service_name(root)
+    ctl = FakeServiceControl({name: "stopped"})
+    seen = []
+    lines = service.repair(root, data, control=ctl, elevate=lambda a, c: seen.append(list(a)) or 0)
+    assert seen[0][2] == "repair" and "-PythonHome" in seen[0] and ctl.services[name] == "running"
+    assert any("權限" in x for x in lines)
+    assert service.repair(root, data, control=FakeServiceControl()) == [service.TEXT["not_installed"]]
+    with pytest.raises(service.ControlError):
+        service.repair(root, data, control=FakeServiceControl({name: "stopped"}), elevate=lambda a, c: -1)
+
+
+def test_sc_names_and_foreign_services(tmp_path, win):
+    root, _data = _tree(tmp_path)
+    mine = service.service_name(root)
+    text = (f"SERVICE_NAME: {mine}\n        STATE              : 4  RUNNING\n"
+            "SERVICE_NAME: SYNOX-deadbeef\n        STATE              : 1  STOPPED\n"
+            "SERVICE_NAME: Spooler\n").encode()
+    sc = service.ScControl(lambda argv, **kw: _Out(0, text))
+    assert sc.names() == [mine, "SYNOX-deadbeef"]
+
+    class Ctl(FakeServiceControl):
+        def names(self):
+            return [mine, "SYNOX-deadbeef"]
+    assert service.foreign_services(root, Ctl()) == ["SYNOX-deadbeef"]
+    assert service.foreign_services(root, FakeServiceControl()) == []          # 沒有 names()＝不知道＝不吵
+
+
+def test_ps1_has_repair_and_parses_its_actions():
+    with open(os.path.join(REPO, "setup", "service.ps1"), encoding="utf-8-sig") as f:
+        text = f.read()
+    assert "ValidateSet('install', 'uninstall', 'repair')" in text and "'repair' { Repair-SynoxService }" in text

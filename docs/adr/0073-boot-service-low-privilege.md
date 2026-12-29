@@ -58,6 +58,7 @@ SYNOX 的身分判斷（`osident.elevated_reason`）把 session 0（服務）一
 | 8 | 二選一 | 服務裝著時 `autostart on`（含精靈）拒絕；`service install` 先停掉在跑的 SYNOX、關掉登入時的工作。精靈的兩格互斥 |
 | 9 | 停止、重開、更新 | `synox stop`、Stop.bat、托盤「停止」：服務在跑＝請服務管理員停（本人有停止權，不跳 UAC）。網頁「🔄 重新啟動」：`service` 開法＝自己正常結束，NSSM 開回來（限速照舊）；網頁**不能停**服務（服務本身沒有停自己服務的權限，也不該有）。Update.bat：`stop --for-update` 寫更新記號＋停服務＋等托盤讓位；`autostart resume` 請服務管理員啟動服務、把托盤開回來。Uninstall.bat 先 `service uninstall --yes`（一次 UAC） |
 | 10 | 托盤 | 服務模式在「啟動」資料夾放 `SYNOX-tray.cmd`（只開托盤）。狀態看服務管理員（本人有查詢權，記 10 秒）＋`/alive`；啟動／停止／重新啟動走服務管理員。「打開網頁介面」照舊：一次性連結寫進 `data/web_tokens.json`（本人與服務都寫得進 `data/`；信任根仍是「寫得進 `data/` 的人」，不看來源 IP） |
+| 11a | 更新之後、一台一份 | 更新換了檔或換了 Python 而服務開不起來：`synox service repair`（一次 UAC，`icacls /T` 重新給權限，不動服務設定）。`install-here`（Setup.bat／Update.bat）與 `service status` 列出**別份**資料夾的 `SYNOX-…` 服務並說怎麼移除（刪服務要 UAC，所以只提醒不自動刪） |
 | 11 | 資料 | `data/service.json`（`schema_version: 1`，Chain `service`，讀時升級，太新＝不讀不寫）：服務名稱、身分種類、裝的時間、托盤登入項目有沒有放 |
 
 ## 理由
@@ -90,5 +91,6 @@ SYNOX 的身分判斷（`osident.elevated_reason`）把 session 0（服務）一
 - 保管箱交棒：第一次啟動後 `service-handoff.key` 不見、`.synox.key.svc` 在；本人的命令列與服務都讀得到同一份設定。
 - 服務在跑時雙擊桌面捷徑：不會開第二支；`synox stop`、托盤「停止」不跳 UAC。
 - 網頁「🔄 重新啟動」：NSSM 開回來；一鍵更新：服務停、換檔、服務回來、托盤回來。
+- 一鍵更新換了 `.venv`（或 Python 換位置）之後服務帳號的權限還在不在；不在時 `service repair` 修得好。
 - `service uninstall`：服務不見、ACL 拿掉、`%ProgramFiles%\SYNOX Service` 在沒有別的 SYNOX 服務時刪掉；之後 `autostart on` 可以開。
 - 虛擬帳號預設有「以服務登入」權；設定檔建在哪裡。

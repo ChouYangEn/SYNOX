@@ -802,6 +802,10 @@ def cmd_install_here(args) -> int:
     root = os.path.abspath(getattr(config, "root", "") or ROOT) if config is not None else ROOT
     for line in instances.install_here(root, _data_dir(config)):
         print(f"[SYNOX] {line}")
+    from synox import service as svc                     # 一台一份（ADR 0062）：別份的開機服務刪不了（要 UAC），至少說出來
+    others = svc.foreign_services(root)
+    if others:
+        print("[SYNOX] ⚠️ " + svc.TEXT["foreign"].format(names="、".join(others)))
     return 0
 
 
@@ -890,6 +894,8 @@ def cmd_service(args, *, control=None, elevate=None, ident=None, acl_api=None, i
             if not lines:
                 print("沒有動。")
                 return 1
+        elif action == "repair":
+            lines = svc.repair(root, data_dir, control=control, elevate=elevate)
         elif action == "start":
             lines = svc.start(root, control)
         elif action == "stop":
@@ -926,6 +932,9 @@ def _service_status(root: str, data_dir: str, control, ident) -> int:
         print("  NSSM：" + ("tools\\nssm\\nssm.exe 在（裝的時候會比對官方 SHA-256）" if st["nssm_ready"] else
                          f"還沒準備（官方 {svc.NSSM_ZIP_NAME}，放到 tools\\nssm\\；SYNOX 不自動下載）"))
     print("  登入時開托盤：" + ("有" if st["tray_entry"] else "沒有"))
+    others = svc.foreign_services(root, control)
+    if others:
+        print("  ⚠️ " + svc.TEXT["foreign"].format(names="、".join(others)))
     me = ident if ident is not None else osident.probe()
     print("  這個程序的身分：" + osident.describe(me, service=osident.service_identity()))
     return 0
@@ -1685,7 +1694,7 @@ def main(argv=None) -> int:
     p.add_argument("autostart_action", nargs="?", choices=["status", "on", "off", "resume"], default="status")
     sub.add_parser("supervise", help="（登入時的工作排程器用）監工：開 SYNOX、當掉就重開")
     p = sub.add_parser("service", help="開機服務（NSSM；開機就跑、不用登入、低權限）：status｜install｜uninstall｜start｜stop")
-    p.add_argument("service_action", nargs="?", choices=["status", "install", "uninstall", "start", "stop"],
+    p.add_argument("service_action", nargs="?", choices=["status", "install", "uninstall", "start", "stop", "repair"],
                    default="status")
     p.add_argument("--nssm", default="", help="官方 NSSM 2.24-101 的 zip 或 win64\\nssm.exe（預設看 tools\\nssm\\）")
     p.add_argument("--yes", action="store_true", help="（uninstall；Uninstall.bat 用）不再問一次")

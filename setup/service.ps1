@@ -11,6 +11,7 @@ SYNOX 開機服務（NSSM）的「要系統管理員的那一步」（docs/adr/0
                3. sc sidtype unrestricted；給虛擬帳號：SYNOX 資料夾「修改」、Python 資料夾「讀取＋執行」
                4. sc sdset：給本人（-OwnerSid）這個服務的「查詢／啟動／停止」權（之後不用每次跳 UAC）
                5. 啟動服務
+    repair     （更新後）重新給虛擬帳號 SYNOX 資料夾「修改」、Python「讀取＋執行」（含既有的子檔），不動服務設定
     uninstall  停止 → nssm remove（沒有 nssm 就 sc delete）→ 拿掉上面加的權限 → 沒有別的 SYNOX 服務在用就刪掉複製的 nssm
 
 這個檔不下載任何東西、不改防火牆、不開埠、不碰使用者的密碼（虛擬帳號沒有密碼）。
@@ -18,7 +19,7 @@ SYNOX 開機服務（NSSM）的「要系統管理員的那一步」（docs/adr/0
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('install', 'uninstall')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('install', 'uninstall', 'repair')][string]$Action,
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][ValidatePattern('^SYNOX-[0-9a-f]{8}$')][string]$Name,
     [Parameter(Mandatory = $true)][ValidatePattern('^S-1-5-80(-\d+){5}$')][string]$Sid,
@@ -150,14 +151,10 @@ function Install-SynoxService {
     $r = Invoke-Native $Sc @('sidtype', $Name, 'unrestricted')
     if ($r.Code -ne 0) { Say "sc sidtype 沒有設好：$($r.Text)" }
 
-    $r = Invoke-Native $Icacls @($Root, '/grant', "*${Sid}:(OI)(CI)M")
+    $r = Grant-ServiceAccess
     if ($r.Code -ne 0) {
         Invoke-Native $NssmExe @('remove', $Name, 'confirm') | Out-Null
         Fail "給服務帳號 SYNOX 資料夾的權限失敗：$($r.Text)（已經把服務拿掉）" 6
-    }
-    if ($PythonHome -and (Test-Path -LiteralPath $PythonHome -PathType Container)) {
-        $r = Invoke-Native $Icacls @($PythonHome, '/grant', "*${Sid}:(OI)(CI)RX")
-        if ($r.Code -ne 0) { Say "給服務帳號 Python 的讀取權失敗：$($r.Text)（服務可能開不起來）" }
     }
     Grant-OwnerControl
 
@@ -167,6 +164,28 @@ function Install-SynoxService {
     $state = Get-ServiceState
     if ($state -ne 'Running') { Say "服務裝好了，但現在是 $state（看 data\logs\ 與 Windows 事件檢視器的 nssm 紀錄）。" }
     else { Say "[OK] 服務 $Name 在跑了（身分 NT SERVICE\$Name）。" }
+    exit 0
+}
+
+function Grant-ServiceAccess {
+    $r = Invoke-Native $Icacls @($Root, '/grant', "*${Sid}:(OI)(CI)M")
+    if ($r.Code -ne 0) { return $r }
+    if ($PythonHome -and (Test-Path -LiteralPath $PythonHome -PathType Container)) {
+        $p = Invoke-Native $Icacls @($PythonHome, '/grant', "*${Sid}:(OI)(CI)RX")
+        if ($p.Code -ne 0) { Say "給服務帳號 Python 的讀取權失敗：$($p.Text)（服務可能開不起來）" }
+    }
+    return $r
+}
+
+function Repair-SynoxService {
+    # 更新換了檔、或 .venv 換了 Python 之後：只重新給權限（/T：既有的子檔也一起），不動服務設定
+    if ($null -eq (Get-ServiceState)) { Fail "沒有叫 $Name 的服務。" 4 }
+    $r = Invoke-Native $Icacls @($Root, '/grant', "*${Sid}:(OI)(CI)M", '/T', '/C', '/Q')
+    if ($r.Code -ne 0) { Say "有些檔沒給到權限：$($r.Text)" }
+    if ($PythonHome -and (Test-Path -LiteralPath $PythonHome -PathType Container)) {
+        Invoke-Native $Icacls @($PythonHome, '/grant', "*${Sid}:(OI)(CI)RX", '/T', '/C', '/Q') | Out-Null
+    }
+    Say "[OK] 重新給了 $Name 需要的權限。"
     exit 0
 }
 
@@ -196,4 +215,5 @@ Write-Log "start (root=$Root)"
 switch ($Action) {
     'install' { Install-SynoxService }
     'uninstall' { Uninstall-SynoxService }
+    'repair' { Repair-SynoxService }
 }
