@@ -2,6 +2,14 @@
 
 ## 未發佈
 
+- **（提案 [ADR 0080](docs/adr/0080-startup-selfcheck.md)）SYNOX 每次開起來會先自檢：程式檔有沒有被偷偷改過**（[說明](docs/selfcheck.md)）：
+  每一版發佈時都簽一份「每個程式檔的指紋」放在 ZIP 裡；SYNOX 開機時、在載入任何工具之前比一次。有檔被改、少了、
+  `src\`／`vendor\` 多了程式檔，或清單本身被動過＝**這次不開**（視窗說是哪些檔、怎麼修），登入時常駐的監工不會一直重開它，
+  登入時常駐與開機服務也開不了，直到重新裝好。用安裝程式裝的、或舊版沒有清單的：照常開、說一次「沒辦法自檢」，下次 Update.bat 更新就有。
+  想自己對（不靠 SYNOX 的程式）：說明頁的「外部對帳」用 Windows 內建的 PowerShell 跟 GitHub 發佈頁比。新指令 `synox selfcheck`（只看）；`synox doctor` 多一行。
+  **它擋不住**用你的帳號在跑、連自檢一起改的程式，也不管 `.venv` 的套件——說明頁寫了完整清單。
+- 資料格式：新檔 `data/selfcheck.json`（記哪一版看過有效的清單；有版本號）。
+- 發版：`scripts/release.py sign` 自動把簽好的檔案清單放進 ZIP，另外產生 `signed-files.json(.sig)` 一起上傳（[release-playbook.md](docs/release-playbook.md)）。
 - **（提案 [ADR 0074](docs/adr/0074-tool-return-files.md)）接進來的本機服務與工具庫的工具可以把圖片和檔案傳回對話**（台股圖、截圖、報告、清單檔）：
   宣告檔在那個指令寫 `"files": true`，程式把檔寫在 SYNOX 給的輸出資料夾（`SYNOX_OUT_DIR`；SDK 0.2.9 的 `out_file("chart.png")`），
   結果帶 `"files": ["chart.png"]`。SYNOX 只收那個資料夾裡、白名單類型（圖、PDF、文字、Office）、內容對得上的檔，一次 10 個、每個 10 MB；

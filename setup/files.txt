@@ -106,6 +106,7 @@ docs/adr/0074-tool-return-files.md
 docs/adr/0075-waiting-board-and-process-list.md
 docs/adr/0076-schedule-days-and-auto-pause.md
 docs/adr/0077-summary-cards.md
+docs/adr/0080-startup-selfcheck.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -184,6 +185,7 @@ docs/sdk-quickstart.md
 docs/sdk.md
 docs/security.md
 docs/security/web-threats.md
+docs/selfcheck.md
 docs/service.md
 docs/signing.md
 docs/testing/pack-warnings-checklist.md
@@ -519,6 +521,7 @@ src/synox/sdk/__main__.py
 src/synox/sdk/author.py
 src/synox/sdk/notes.py
 src/synox/sdk/protocol.py
+src/synox/selfcheck.py
 src/synox/service.py
 src/synox/supervise.py
 src/synox/telegram_link.py

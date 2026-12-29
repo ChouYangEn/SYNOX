@@ -7,6 +7,12 @@
 
 ## 待測
 
+- [ ] 2026-12-29 · 程式檔自檢：真的發佈物是綠燈（ADR 0080，分支 feat/integrity-selfcheck）· 發下一版時照 release-playbook 第 1 節 sign（在家、真的發佈鑰匙），把 dist 的 ZIP 解壓到一個新資料夾、Setup.bat、開 SYNOX；再跑 `.venv\Scripts\python.exe -m synox selfcheck` · 開得起來、沒有紅字；selfcheck 印「✅ … 個檔都跟 <版本> 發佈時簽好的清單一樣」；`data\selfcheck.json` 有這一版
+- [ ] 2026-12-29 · 程式檔自檢：改一個檔就不開 · 在上一項那一份，用記事本在 `src\synox\app.py` 最後加一行註解、存檔，雙擊 Start.bat · 視窗說「程式檔跟 … 不一樣，為了安全這次不開」並列出 `src/synox/app.py` 與怎麼修；有開登入時常駐的話，監工沒有一直重開（工作管理員看不到 python 一直出現又消失）；`synox autostart on` 被拒絕、原因是程式檔自檢；改回原樣（或照說明重裝）之後又開得起來
+- [ ] 2026-12-29 · 程式檔自檢：刪清單也是紅燈 · 綠燈開過一次之後，刪掉 `setup\signed-files.json` 與 `.sig`，再開 · 視窗說「之前有簽好的檔案清單，現在不見了」、不開
+- [ ] 2026-12-29 · 程式檔自檢：外部對帳 · 照 docs/selfcheck.md 第 3 節（從 GitHub 上那一頁複製 PowerShell），對綠燈那一份跑一次；再對改過 app.py 的那一份跑一次 · 第一行跟發佈頁 release.json 的 `signed_files.sha256` 一樣、也跟 `synox selfcheck` 印的總指紋一樣；`different files: 0`；改過的那份印 `CHANGED  src/synox/app.py`、`different files: 1`
+- [ ] 2026-12-29 · 程式檔自檢：安裝程式裝的是黃燈 · 用 SYNOX-Setup-<版本>.exe 裝一份、開 SYNOX · 照常開；主控台一行「沒有簽好的檔案清單」；網頁 🔔 有一則安全警告、只出現一次（再開一次不會再來）
+- [ ] 2026-12-29 · 程式檔自檢：冷開機花多久 · 重開機後第一次開 SYNOX，看 `data\logs` 裡 `[SELFCHECK] ok` 那一行跟上一行的時間差 · 3 秒內（量到多少寫回 ADR 0080「待實測」）
 - [ ] 2026-12-29 · 小幫手同時跑（擁有者決定預設不限）· 開 `agent.subagents`，接真的 AI，叫它「把 A、B 兩件事分給兩個小幫手同時查」· 兩個小幫手幾乎同時開始（狀態或 log 有「2 helper(s) ran at the same time」），回答裡兩件都有
 - [ ] 2026-12-29 · 低效能電腦一次一個 · 網頁「設定 → 電腦 → 🧑‍🤝‍🧑 小幫手同時跑幾個」選「一次一個」存起來，再叫同一句；同時開另一段對話也叫一個小幫手 · 一個做完下一個才開始（Claude Code 來源：工作管理員裡同時只有一個 claude 程序）；config.json 有 `agent.subagent_parallel: 1`；改回「不限」後 config.json 沒有這個鍵
 - [ ] 2026-12-29 · 裝非官方工具與外部來源的警告 · 網頁「功能與安裝」丟一個沒有簽章的 .synoxpack、再丟一個遠端 MCP（宣告連到 https 伺服器）的工具，各看一次報告（不用真的裝）；再用「🔗 接本機服務」檢查一個資料夾 · 沒簽章的標章旁邊寫「裝了就由你自己負責」；遠端 MCP 那份有紅字「⚠️ 外部來源：這些工具在「…」那台伺服器上跑」；接本機服務的報告寫「做什麼由你自己負責」；權限、能不能裝跟以前一樣
