@@ -184,6 +184,8 @@
 - [ ] 2026-12-29 · `tools: none` 的工作者做不到寫入 · 放一個 `tools: none` 的工作者並核准，叫 AI 派它記一筆帳 · 它回報做不到或「需要使用者確認」，帳本沒有多一筆
 - [ ] 2026-12-29 · 改過的工作者檔不生效 · 核准 researcher 之後用記事本改一個字，再叫 AI 派工 · AI 的派工選項裡沒有 researcher；`python -m synox workers` 說「核准後被改過」；重新 approve 之後又有了
 - [ ] 2026-12-29 · 核准只能在電腦前親手做 · 在 Windows 的終端機跑 `python -m synox workers approve researcher < nul`（或從別的程式叫）· 顯示「要在這台電腦的終端機親手做」、沒有核准
+- [ ] 2026-12-29 · 排程限定星期與自動暫停（ADR 0076，分支 feat/sched-pending）· 真的 Telegram：`/schedule_add 08:00 /wx days=平日`、`/schedule_list`；再用一個會被擋的指令排一筆（例如排好之後把那個工具移除），讓它連續 3 天跑不成 · 清單寫「平日 08:00」、週末不跑也不說錯過；第 3 次之後收到「⏸ … 先自動暫停了」附〔▶ 恢復〕，按了按鈕消失、回「恢復了」，`/schedule_list` 不再有 ⏸
+- [ ] 2026-12-29 · 舊的提醒與排程升上 schedule 資料版本 1（ADR 0076）· 從 alpha.8 的資料夾（有幾個提醒與排程）換成這一版、開 SYNOX · 提醒與排程都還在、照常響；`data/_migration_backups/` 有一份 `schedule.json.enc.v0.…bak`；`python -m synox data status` 不報錯
 
 ## 測過了
 

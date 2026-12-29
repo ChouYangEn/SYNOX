@@ -47,6 +47,7 @@
 | `data/packs.lock` | 1 | 補上 `version` 與 `packs` 物件 |
 | `data/packs.lock` | 2 | 連接的本機服務（`linked: true`）的 `link.binding`、`link.writer`（[ADR 0067](adr/0067-local-service-bridge.md)）：1→2 把沒有 `writer` 的補成關；`binding` 不補（載入時當作 `changed`，在這台電腦重新核准一次）。沒連接的那幾筆不動 |
 | `data/pack_data.json` | 1 | 新檔 |
+| `data/schedule.json(.enc)`（伺服器版每人一份） | 1 | 最外層從清單包成 `{"schema_version": 1, "items": […]}`；排程指令的 `days`、`fails`、`paused`、`paused_at` 是選填（沒有＝每天、沒失敗、沒暫停），0→1 只清掉壞掉的值（[ADR 0076](adr/0076-schedule-days-and-auto-pause.md)）。保管箱、每人一把金鑰，所以**不在啟動的 `DATA_FILES`**：`schedule/store.py` 第一次讀時用 `upgrade_file` 升（`ListCodec` 把清單讀成 0 版物件） |
 
 ## 核心開發者：改一個核心檔的格式
 
@@ -146,7 +147,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/runtime_soul.json.enc`、`runtime_soul_ledger.json.enc`（`v: 1`） | 保管箱 | 部分有 `v` | 物件 | runtime/soul、ledger | 使用者資料 | 待接 |
 | `D/runtime_soul_audit.json.enc`、`runtime_mother_memory.json.enc` | 保管箱 | 無 | **清單** | runtime/soul、mother | 使用者資料 | 待接（要包成物件或旁檔） |
 | `D/health/tools.json.enc` | 保管箱 | `v: 1`（讀時只收 1） | 物件 | health/store | 狀態 | 待接 |
-| `D/(users/<id>/)schedule.json(.enc)` | 保管箱｜JSON | 無（每筆 `v: 2`） | **清單** | schedule/store | 使用者資料 | 待接（要包成物件或旁檔） |
+| `D/(users/<id>/)schedule.json(.enc)` | 保管箱｜JSON | `schema_version`（每筆提醒另有 `v: 2`） | 物件（0 版是清單） | schedule/store | 使用者資料 | ✅（讀的時候升，ADR 0076） |
 | `D/notifications/<id>.json(.enc)`、`outbox/<id>`（`v: 1`） | 保管箱｜JSON | 部分有 `v` | 物件 | notify/store、outbox | 使用者資料／佇列 | 待接 |
 | `D/web_chats/<id>.json(.enc)`、`media/` | 保管箱｜JSON／二進位 | 無 | 物件 | web/chats、chatmedia | 使用者資料 | 待接 |
 | `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |

@@ -414,6 +414,14 @@
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5454 過；只剩分支上本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "schedule-days-auto-pause",
+      "what": "排程指令限定星期、連續失敗 3 次自動暫停與恢復（指令、按鈕、網頁總表），schedule.json 資料版本 0→1（舊格式假資料、備份、太新不讀不寫；假時鐘、假通道）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_schedule_days_pause.py", "tests/test_schedule.py", "tests/test_remind_catchup.py", "tests/test_agenda.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pending", "last_run": null, "last_result": null
     }
   ]
 }

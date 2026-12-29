@@ -488,7 +488,7 @@ body `{}`。一律轉交那個來源本來的 API／函式；回的就是那個 
 | `<id>` | `<action>` | 等於 |
 |---|---|---|
 | `alarm:<n>` | `delete`、`dismiss`（正在響的那一次「我知道了」） | `POST /api/alarms/<n>/delete`；提醒引擎的 ack（要能用提醒） |
-| `command:<n>` | `delete` | `/schedule_rm`（要能用它） |
+| `command:<n>` | `delete`、`resume`（連續失敗被自動暫停的，[ADR 0076](adr/0076-schedule-days-and-auto-pause.md)） | `/schedule_rm`、`/schedule_resume`（要能用它）；暫停中的那一列 `state: "paused"`、`actions: ["resume", "delete"]`、`every` 寫「平日 08:00」這種 |
 | `retry:<id>` | `delete` | `/ai_retry_list` 的取消 |
 | `heartbeat` | `run_now`、`pause`、`resume` | `POST /api/runtime/heartbeat/run-now`、`POST /api/runtime/heartbeat {"enabled": false｜true}` |
 | `rule:<規則 id>` | `reset` | `POST /api/runtime/activator/rules/<id>/reset` |
