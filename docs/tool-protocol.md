@@ -32,6 +32,7 @@
 - `message` 原樣給人看；`data` 由 SYNOX 攤平；`ai` 是只給 AI 的精簡結果。
 - 失敗信封 v1 的 `code` 用固定的類別碼（[tool-health.md](tool-health.md)），SYNOX 才分得出能不能重試。
 - **結果不要有 `"synox"` 鍵**（那是事件的鍵）。
+- `files`（選填，[ADR 0074](adr/0074-tool-return-files.md)）：要回傳的檔，`["chart.png", {"name": "r.pdf", "caption": "…"}]`；檔要寫在 SYNOX 給的 `SYNOX_OUT_DIR` 正下方，指令要宣告 `"files": true`。規則見 [sdk.md](sdk.md)「回傳檔案與圖片」。
 
 ## L2：進度事件
 

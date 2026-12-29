@@ -580,6 +580,11 @@ packs/demo/
   程序清單與 log 的 argv 那一行）。程式那端從 stdin 讀。
 - 程式要做的事：子指令＋`--json`，最後一行印一個 JSON 物件，結束碼 0＝成功。**回 `{"message": "…"}` 或 `{"text": "…"}` 最好**，
   會原樣給使用者；其他結構由 SYNOX 攤平（`synox/packs/render.py`：dict 一行一個 key、list 一行一項、最多 25 行）。
+- `commands[].files: true`：這個指令可以**回傳檔案與圖片**（[ADR 0074](adr/0074-tool-return-files.md)）。SYNOX 每一次給一個專用的輸出資料夾
+  （環境變數 `SYNOX_OUT_DIR`；沒宣告的指令一律是空字串），程式把檔寫在那裡、結果信封最上層寫 `"files": ["chart.png", {"name": "r.pdf", "caption": "…"}]`。
+  只收那個資料夾正下方、白名單類型（圖、PDF、文字、Office）、內容對得上副檔名的檔；一次 10 個、每個 10 MB、合計 25 MB；
+  只送給叫的人、只在私訊；檔案不交給 AI；用完整個資料夾刪掉。連接的本機服務與裝進來的工具都可以用；容器裡跑的這一版不給。
+  細節與 SDK 的 `out_file()` 見 [sdk.md](sdk.md)「回傳檔案與圖片」；程式在 `packs/outfiles.py`。
 
 ### 連接的本機服務（`python -m synox link`；[ADR 0039](adr/0039-local-project-link.md)、[ADR 0067](adr/0067-local-service-bridge.md) 提案）
 

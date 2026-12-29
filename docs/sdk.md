@@ -39,7 +39,8 @@ synox-sdk zip .                                                 → dist/hello-0
 
 ## SDK 版本（`requires.sdk`）
 
-SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.8`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+SDK＝SYNOX 給工具的**介面合約**，有自己的版本號 `SDK_VERSION`（現在 `0.2.9`，寫在 `src/synox/sdk/author.py`，單檔版、`pip` 套件都讀它）。
+0.2.9 加了：命令列工具**回傳檔案與圖片**：`out_file(name)`／`out_dir()`、`Ok(..., files=)`／`result(..., files=)`、`@tool(..., files=True)`（見下面「回傳檔案與圖片」；只加不改）。
 0.2.8 加了：跨程序的小幫手 `progress()`／`heartbeat()`／`cancelled()`／`result()`／`failure()`／`inbox_root()`（見下面「跨程序」）；還有 `caller().local`：是不是這台電腦送來的（見下面「誰叫的」）。都只加不改。
 0.2.7 加了：kind=python 工具可以提供**額度查詢**：pack.json `quota`＋`pack.quota_oracle(fn)`（見下面「額度查詢」；只加不改）。
 0.2.6 加了：pack.json 的 `schedule`（時間觸發）與 `on`（事件觸發）、`schedule()`／`on_event()`、`synox-sdk init --schedule`（見下面「排程與自動化」；只加不改）。
@@ -86,6 +87,39 @@ sys.exit(result({"parts": 10}, "做好了"))   # 最後一行的結果信封，�
 丟紙條（[tool-protocol.md](tool-protocol.md)「紙條」）：`synox-sdk notify --to <名字> "文字"`，或在裝了 SYNOX 的 Python 裡 `from synox.sdk import notify`；`notify(text, to=…, level="info")` 先寫 tmp/ 再改名進 new/，回 False＝擁有者還沒開這個名字（`python -m synox inbox allow <名字>`）。**它不在單檔版 `synox_sdk.py` 裡**：那個檔會被複製進 pack、過第 2 關的靜態掃描，寫檔的程式碼會讓每個用它的工具都要宣告 filesystem 能力。不用 SYNOX 的程式照 tool-protocol.md 的兩步自己寫（十行）。
 
 `--mcp` 模式下 `progress()`／`heartbeat()` 什麼都不印（stdout 是 JSON-RPC）。看自己的程式做到哪一級：`synox-sdk check --exec -- python tool.py note --json`。
+
+## 回傳檔案與圖片（命令列工具，0.2.9 起；[ADR 0074](adr/0074-tool-return-files.md)）
+
+台股圖、截圖、報告、清單檔……命令列工具（`kind: cli`：連接的本機服務、工具庫的工具）也能把檔送回對話。三步：
+
+1. pack.json 那個指令寫 `"files": true`（`@tool("READ", files=True)` 的話 `synox-sdk init` 會幫你寫）。沒寫＝SYNOX 不給輸出資料夾。
+2. 檔寫到 `out_file("名字")` 回的路徑（SYNOX 這一次給的輸出資料夾，環境變數 `SYNOX_OUT_DIR`）。`out_file` 只算路徑、不寫檔。
+3. 結果帶 `files`：
+
+```python
+from synox_sdk import tool, serve, Ok, out_file
+
+@tool("READ", files=True)
+def chart(code: str):
+    """畫一張日線圖。"""
+    path = out_file(f"{code}.png")
+    draw_chart(code, path)                     # 你自己的程式，寫 PNG 到 path
+    return Ok(f"{code} 的日線", files=[{"name": path, "caption": f"{code} 日線"}])
+```
+
+不用 SDK 的程式：寫到 `$SYNOX_OUT_DIR/<名字>`，最後一行印 `{"ok": true, "message": "…", "files": ["chart.png", {"name": "report.pdf", "caption": "…"}]}`。
+
+| 規則 | 內容 |
+|---|---|
+| 只收那個資料夾**正下方**的檔 | 給檔名就好（給 `SYNOX_OUT_DIR` 正下方的絕對路徑也行）；別的路徑、子資料夾、`..`、捷徑／連結、硬連結一律不送 |
+| 類型（白名單） | `.png .jpg .jpeg .webp .gif .pdf .txt .md .csv .json .xlsx .docx .pptx`；**內容要對得上**（`.png` 要真的是 PNG、文字要是 UTF-8）。HTML、SVG、壓縮檔、執行檔不收 |
+| 上限 | 一次 10 個、每個 10 MB、合計 25 MB；檔名 100 字內、不能 `.` 開頭 |
+| 送給誰 | 只送給叫的人、同一個通道、**只在私訊**；網頁、Telegram、Discord 送得出去，其他通道說「到網頁對話再叫一次」 |
+| AI | 檔案內容**不交給 AI**；經 AI 叫的時候，AI 只知道「傳了一個檔」和你寫的 caption |
+| 用完 | SYNOX 送完（或失敗、逾時、取消）就把整個資料夾刪掉；不要把要留的東西放在那裡 |
+
+失敗的結果（`ok: false`）帶的 `files` 不送。容器裡跑的工具這一版沒有輸出資料夾。看自己的程式合不合：
+`synox-sdk check --exec -- python tool.py chart --code=2330 --json`（會給一個暫時的輸出資料夾，照 SYNOX 的規則看檔，看完刪掉）。
 
 ## 額度查詢（kind=python，0.2.7 起）
 

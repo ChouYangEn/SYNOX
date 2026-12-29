@@ -2,6 +2,14 @@
 
 ## 未發佈
 
+- **（提案 [ADR 0074](docs/adr/0074-tool-return-files.md)）接進來的本機服務與工具庫的工具可以把圖片和檔案傳回對話**（台股圖、截圖、報告、清單檔）：
+  宣告檔在那個指令寫 `"files": true`，程式把檔寫在 SYNOX 給的輸出資料夾（`SYNOX_OUT_DIR`；SDK 0.2.9 的 `out_file("chart.png")`），
+  結果帶 `"files": ["chart.png"]`。SYNOX 只收那個資料夾裡、白名單類型（圖、PDF、文字、Office）、內容對得上的檔，一次 10 個、每個 10 MB；
+  只送給叫的人、只在私訊；檔案不交給 AI；送完就刪。網頁、Telegram、Discord 都收得到；其他地方會說「到網頁對話再叫一次」。
+- **網頁對話可以下載工具傳來的檔案**（以前只顯示「網頁版還不能下載」）：白名單內的檔畫成下載連結（一律下載，不在瀏覽器裡打開）；太大畫不出來的圖也改成下載。
+- **`/web` 的登入連結改成 10 分鐘內有效**（原本 7 天；桌面捷徑、安裝精靈的也一樣）：拿到就點；過期了再打一次 `/web`。
+  登入之後的網頁一樣 7 天內不用重新登入；托盤的 2 分鐘連結不變。
+
 - **（開發中，提案 [ADR 0067](docs/adr/0067-local-service-bridge.md)）把這台電腦上已經有的命令列程式原地接進 SYNOX**：
   `python -m synox link <資料夾>`，不打包、不複製，只鎖它的宣告資料夾（pack.json＋SKILL.md）。連接之後**只能讀**，
   要寫得在這台電腦上 `python -m synox links writer <名字> on`；宣告或要跑的程式一變就先停用、通知你、要重新核准；
@@ -26,7 +34,7 @@
 - **新：登入 Windows 時自動開 SYNOX、當掉會自己重開**（[ADR 0070](docs/adr/0070-autostart-supervisor-tray.md)）：在 SYNOX 資料夾開命令列，執行 `.venv\Scripts\python.exe -m synox autostart on`，打 `yes` 確認。用的是 Windows 內建的工作排程器，以你的一般權限執行，不需要系統管理員、不存密碼、不裝任何第三方程式；舊的「開機自動啟動」（啟動資料夾的 SYNOX.cmd）會一起收掉。`synox autostart status` 看狀態、`synox autostart off` 關掉。為了安全，下面這些情況不會開：用「以系統管理員身分執行」開的命令列、SYNOX 資料夾放在別的帳號也寫得進去的地方（例如直接放在 `C:\` 底下；請搬到你自己的使用者資料夾）。
 - **新：系統匣小圖示（選裝）**：`.venv\Scripts\python.exe -m synox deps sync --add tray` 裝好之後，登入時會有一個「S」圖示：綠＝在跑、灰＝停了、黃＝正在開或有狀況；選單可以一鍵打開網頁介面（2 分鐘有效的一次性登入連結）、啟動、停止、重新啟動、看記錄。沒裝托盤時，常駐的 SYNOX 會開一個最小化的視窗（跟以前一樣看得到；關掉視窗＝停止）。
 - `synox stop`／Stop.bat 會連監工一起停，不會被自動開回來；Update.bat 換檔前會等監工與托盤都結束，換完再由工作排程器開回來。
-- 登入連結失效時的說明改成兩種效期都講（聊天或捷徑拿的 7 天、托盤的 2 分鐘）。
+- 登入連結失效時的說明改成兩種效期都講（聊天或捷徑拿的 10 分鐘、托盤的 2 分鐘）。
 - **（提案 [ADR 0071](docs/adr/0071-cli-hub-external-callers.md)）不開網頁也能用 SYNOX：命令列與其他 AI**（說明：[docs/cli-and-other-ais.md](docs/cli-and-other-ais.md)）：
   - `synox call <工具> <動作> 欄位=值`：直接執行裝好的工具（不經 AI），在工具自己的環境裡跑；`synox call` 看有哪些。
   - `synox do "要做的事"`：交給 SYNOX 的 AI 在背景做，網頁上多一段這件事的對話；`synox task <編號> --wait` 等它做完、拿答案。
