@@ -27,6 +27,10 @@
 - 拿掉（edit(hidden=True)，AI 的狀態卡收卡用，docs/adr/0050）：那一則直接從紀錄刪掉、不留「已刪除」；開著的網頁從 events
   收到 {"id", "rev", "hidden": true} 把泡泡拿掉（這份清單只在記憶體；檔案格式不變）。
 - 記憶體快取一份，寫入時同步存檔（每 2 秒的輪詢不用每次解密）。
+- 隱私瀏覽（ADR 0078）：append(private=<段的代號>) 的訊息標 "private"，**只在記憶體**——存檔時拿掉（_save 寫的是過濾過的
+  複本）、不改段的標題與 updated、不出現在側欄的預覽；只有 private_ok 對得上（開那一段的那個登入）的 events／按鈕／回覆看得到。
+  那一段已經結束（private_alive 回 False）＝那一則直接不收（不會變成一般訊息存進檔）。結束時 purge_private 整批拿掉。
+  TRANSIENT：不存、誰都看得到的一句（「隱私瀏覽結束了」）。
 """
 
 from __future__ import annotations
@@ -47,6 +51,18 @@ TOOLS_CHAT = "tools"
 MOTHER_CHAT = "mother"             # 跟常駐助理（母 session）聊天的固定那一段（只有擁有者；不算一般對話、不會被擠掉）
 PINNED = (TOOLS_CHAT, MOTHER_CHAT)
 _KEEP_BUTTONS = object()
+TRANSIENT = "transient"            # 不存檔、這個人的每個登入都看得到的一句（隱私瀏覽結束的通知）
+
+
+def _private(msg) -> str:
+    value = msg.get("private") if isinstance(msg, dict) else None
+    return value if isinstance(value, str) else ""
+
+
+def visible(msg, private_ok: Optional[str] = None) -> bool:
+    """這一則給不給這個請求看：一般的、TRANSIENT、或標的段＝private_ok（開那一段的那個登入）。"""
+    tag = _private(msg)
+    return not tag or tag == TRANSIENT or (bool(private_ok) and tag == private_ok)
 
 
 def markup_rows(reply_markup) -> List[List[dict]]:
@@ -79,6 +95,7 @@ class ChatStore:
         self.media = None                  # chatmedia.ChatMedia（伺服器設）：訊息不見了，圖一起刪
         self.on_drop: Optional[Callable[[int, str], None]] = None   # 一段對話整段不見了（被擠掉、徹底刪除）：(tg_id, 段)
         self._hidden: Dict[int, List[Tuple[str, int, int]]] = {}   # 拿掉的訊息（段, id, rev）：給開著的網頁收（只在記憶體）
+        self.private_alive: Optional[Callable[[str], bool]] = None   # 隱私段還開著嗎（ADR 0078；伺服器設；None＝一律當作結束了）
 
     def _dropped(self, tg_id: int, chat_id: str) -> None:
         """整段對話沒了：通知伺服器（AI 對那段的記憶一起忘掉，web/server.py）。通知出錯不影響刪除本身。"""
@@ -124,6 +141,10 @@ class ChatStore:
 
     def _save(self, tg_id: int) -> None:
         data = self._cache[int(tg_id)]
+        if any(_private(m) for c in data.get("chats") or [] for m in c.get("messages") or []):
+            # 隱私瀏覽（ADR 0078）：標了的訊息只在記憶體——寫的是拿掉它們的複本
+            data = {**data, "chats": [{**c, "messages": [m for m in c.get("messages") or [] if not _private(m)]}
+                                      for c in data.get("chats") or []]}
         os.makedirs(self.folder, exist_ok=True)
         vault = self._user_vault(tg_id)
         if vault is not None:
@@ -140,9 +161,10 @@ class ChatStore:
             key = (lambda c: -c.get("archived", 0)) if archived else (lambda c: -c.get("updated", 0))
             out = []
             for c in sorted(chats, key=key):
-                last = c["messages"][-1]["text"][:60] if c["messages"] else ""
+                shown = [m for m in c["messages"] if not _private(m)]       # 隱私瀏覽的訊息不進側欄的預覽（ADR 0078）
+                last = shown[-1]["text"][:60] if shown else ""
                 row = {"id": c["id"], "title": c["title"], "updated": c.get("updated", 0),
-                       "count": len(c["messages"]), "last": last}
+                       "count": len(shown), "last": last}
                 if archived:
                     row["archived"] = c.get("archived", 0)
                 out.append(row)
@@ -236,12 +258,15 @@ class ChatStore:
     # ── 訊息 ─────────────────────────────────────────────────────────
 
     def append(self, tg_id: int, chat_id: str, who: str, text: str, buttons=None, blocks=None, reply_to=None, images=None,
-               files=None) -> dict:
+               files=None, private: Optional[str] = None) -> dict:
+        """private（ADR 0078）：隱私段的代號（或 TRANSIENT）＝這一則只在記憶體；那一段已經結束＝不收，回 id 0 的假訊息。"""
         with self._lock:
             data = self._data(tg_id)
             chat = self.get(tg_id, chat_id)
             if chat is None:
                 raise KeyError(chat_id)
+            if private and private != TRANSIENT and (self.private_alive is None or not self.private_alive(private)):
+                return {"id": 0, "rev": int(data.get("rev", 0)), "from": who, "text": "", "buttons": [], "at": 0}
             data["rev"] = int(data.get("rev", 0)) + 1
             msg = {"id": int(data.get("next_id", 1)), "rev": data["rev"], "from": who, "text": str(text),
                    "buttons": buttons or [], "at": self._clock()}
@@ -253,16 +278,43 @@ class ChatStore:
                 msg["images"] = [dict(i) for i in images]
             if files:
                 msg["files"] = [dict(i) for i in files]
+            if private:
+                msg["private"] = str(private)
             data["next_id"] = msg["id"] + 1
             chat["messages"].append(msg)
             gone = chat["messages"][:max(0, len(chat["messages"]) - self.keep)]
             self._forget(tg_id, gone)
             del chat["messages"][:len(gone)]
+            if private:                                  # 隱私瀏覽：不改標題、不改 updated、不寫檔（檔裡本來就沒有它）
+                if any(not _private(m) for m in gone):
+                    self._save(tg_id)
+                return dict(msg)
             chat["updated"] = msg["at"]
             if who == "me" and chat.get("title") == "新對話" and text.strip():
                 chat["title"] = text.strip().splitlines()[0][:24]
             self._save(tg_id)
             return dict(msg)
+
+    def purge_private(self, tg_id: int, chat_id: str, tag: str) -> int:
+        """隱私段結束（ADR 0078）：那一段的訊息全部拿掉（開著的網頁經 events 收到 hidden 把泡泡拿掉）。回拿掉幾則。"""
+        if not tag:
+            return 0
+        with self._lock:
+            data = self._data(tg_id)
+            chat = self.get(tg_id, chat_id)
+            if chat is None:
+                return 0
+            gone = [m for m in chat["messages"] if _private(m) == tag]
+            if not gone:
+                return 0
+            chat["messages"] = [m for m in chat["messages"] if _private(m) != tag]
+            self._forget(tg_id, gone)
+            hidden = self._hidden.setdefault(int(tg_id), [])
+            for m in gone:
+                data["rev"] = int(data.get("rev", 0)) + 1
+                hidden.append((chat_id, int(m["id"]), data["rev"]))
+            del hidden[:-HIDDEN_KEEP]
+            return len(gone)
 
     def find(self, tg_id: int, message_id: int) -> Tuple[Optional[dict], Optional[dict]]:
         with self._lock:
@@ -272,7 +324,7 @@ class ChatStore:
                         return chat, msg
             return None, None
 
-    def reply_target(self, tg_id: int, chat_id: str, message_id) -> Optional[dict]:
+    def reply_target(self, tg_id: int, chat_id: str, message_id, private_ok: Optional[str] = None) -> Optional[dict]:
         """要回覆的那一則：一定要在這個人的「這一段」對話裡、還沒刪掉；不是 → None。回那則訊息的複本。"""
         if isinstance(message_id, bool) or not isinstance(message_id, (int, str)):
             return None                  # True、1.5、清單…不收（int(True)＝1、int(1.9)＝1 會默默變成別則）
@@ -282,7 +334,7 @@ class ChatStore:
             message_id = int(message_id.strip())
         with self._lock:
             chat, msg = self.find(tg_id, message_id)
-            if chat is None or chat["id"] != chat_id or msg.get("deleted"):
+            if chat is None or chat["id"] != chat_id or msg.get("deleted") or not visible(msg, private_ok):
                 return None
             return dict(msg)
 
@@ -304,7 +356,8 @@ class ChatStore:
                 gone = self._hidden.setdefault(int(tg_id), [])
                 gone.append((chat["id"], int(message_id), data["rev"]))
                 del gone[:-HIDDEN_KEEP]
-                self._save(tg_id)
+                if not _private(msg):
+                    self._save(tg_id)
                 return True
             if text is not None:
                 msg["text"] = str(text)
@@ -325,27 +378,32 @@ class ChatStore:
                 msg.pop("blocks", None)
             data["rev"] = int(data.get("rev", 0)) + 1
             msg["rev"] = data["rev"]
-            self._save(tg_id)
+            if not _private(msg):                        # 隱私瀏覽的訊息只在記憶體（ADR 0078）
+                self._save(tg_id)
             return True
 
-    def events(self, tg_id: int, chat_id: str, since: int = 0) -> Tuple[List[dict], int]:
-        """rev 比 since 新的訊息；since > 0 時另外附上這段之後被拿掉的（hidden）：{"id", "rev", "hidden": true}。"""
+    def events(self, tg_id: int, chat_id: str, since: int = 0, private_ok: Optional[str] = None) -> Tuple[List[dict], int]:
+        """rev 比 since 新的訊息；since > 0 時另外附上這段之後被拿掉的（hidden）：{"id", "rev", "hidden": true}。
+        private_ok（ADR 0078）：隱私瀏覽的訊息只給開那一段的那個登入（其他的當作沒有；送出去的不帶 private 標記）。"""
         with self._lock:
             chat = self.get(tg_id, chat_id)
             rev = self.rev(tg_id)
             if chat is None:
                 return [], rev
-            out = [dict(m) for m in chat["messages"] if m.get("rev", 0) > since]
+            out = [{k: v for k, v in m.items() if k != "private"} for m in chat["messages"]
+                   if m.get("rev", 0) > since and visible(m, private_ok)]
             if since > 0:
                 out += [{"id": mid, "rev": r, "hidden": True}
                         for c, mid, r in self._hidden.get(int(tg_id), ()) if c == chat_id and r > since]
             return out, rev
 
-    def has_button(self, tg_id: int, chat_id: str, message_id: int, data: str) -> Optional[dict]:
-        """這段對話裡的這則訊息上真的有這顆按鈕嗎（有 → 回那則訊息）。偽造的按鈕在這裡就擋掉。"""
+    def has_button(self, tg_id: int, chat_id: str, message_id: int, data: str,
+                   private_ok: Optional[str] = None) -> Optional[dict]:
+        """這段對話裡的這則訊息上真的有這顆按鈕嗎（有 → 回那則訊息）。偽造的按鈕在這裡就擋掉。
+        隱私瀏覽的訊息（ADR 0078）只有開那一段的那個登入按得到。"""
         with self._lock:
             chat, msg = self.find(tg_id, message_id)
-            if chat is None or chat["id"] != chat_id:
+            if chat is None or chat["id"] != chat_id or not visible(msg, private_ok):
                 return None
             for row in msg.get("buttons") or []:
                 for b in row:

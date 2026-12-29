@@ -638,6 +638,10 @@ def consider(loop, ctx, st, error) -> Optional[Job]:
         return None
     if getattr(ctx.api, "hub_task", None):          # 外部入口的輪不排（ADR 0071）：晚點重跑時來源不是 hub，寫入就不出卡了
         return None
+    from synox import privacy                       # 隱私瀏覽（ADR 0078）：使用者的字不准寫進延後佇列的檔
+    key = getattr(ctx, "key", None)
+    if privacy.tag_of(ctx.api) or (isinstance(key, tuple) and len(key) == 2 and privacy.is_tag(key[1])):
+        return None
     ok, wait = aicall.retryable(error)
     if not ok:
         return None

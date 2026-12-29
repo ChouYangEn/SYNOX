@@ -385,6 +385,11 @@ class WebUI:
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
         self.chats.on_drop = self._forget_thread          # 整段對話沒了（擠掉、徹底刪除）：AI 對那段的記憶一起忘掉
+        self.chats.private_alive = self._private_alive    # 隱私瀏覽（ADR 0078）：那一段還開著才收它的訊息
+        from synox import privacy
+        reg = privacy.of(app)
+        if reg is not None:
+            reg.on_end.append(self._private_ended)        # 隱私段結束：那段的訊息從記憶體拿掉、說一句（不存）
         from synox.web.uploads import UploadStore
         self.uploads = UploadStore(clock=clock)          # 對話的附件：只在記憶體（web/uploads.py）
         self.prefs = toolpage.UserPrefs(os.path.join(data, "web_prefs"), vault)   # 每個人的工具頁排版、外觀
@@ -755,9 +760,14 @@ class WebUI:
     # 舊的 /packs/<name>/panel（同源、靠 cookie）拿掉了：留著就是一個「直接開網址就同源跑作者 JS」的門。
 
     def _drop_session(self, sid: Optional[str]) -> None:
-        """登出（含重新登入時換掉舊的）：那個登入發的面板票一起作廢。"""
+        """登出（含重新登入時換掉舊的）：那個登入發的面板票一起作廢；它開的隱私瀏覽一起結束（ADR 0078）。"""
         if sid:
             self.panel_tickets.drop_session(digest(sid))
+            old = self.sessions.get(sid)
+            from synox import privacy
+            reg = privacy.of(self.app)
+            if old is not None and reg is not None:
+                reg.end_surface(web_origin(old).surface, privacy.LOGOUT)
         self.sessions.drop(sid)
 
     def panel_ticket(self, user, name: str, headers: Dict[str, str]) -> Resp:
@@ -1198,8 +1208,14 @@ class WebUI:
             since_n = max(0, int(since))
         except ValueError:
             since_n = 0
-        messages, rev = self.chats.events(user.tg_id, chat_id, since_n)
-        return _json(200, {"messages": messages, "rev": rev})
+        tag = self._private_tag(user, chat_id)
+        if tag:                                           # 開那一段的登入還在看：不算「關掉網頁」（ADR 0078）
+            from synox import privacy
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.seen(tag)
+        messages, rev = self.chats.events(user.tg_id, chat_id, since_n, private_ok=tag)
+        return _json(200, {"messages": messages, "rev": rev, "private": self._private_state(user, chat_id)})
 
     def chat_image(self, user, chat_id: str, image_id: str) -> Resp:
         """工具回覆帶的圖（chatmedia.py）：只給這個人、這段對話裡真的有這張圖的訊息。網頁用 <img src> 拿，不 inline 進 DOM；
@@ -1244,7 +1260,72 @@ class WebUI:
                      ("Content-Disposition", disposition)], data
 
     def channel(self, user, chat_id: str) -> WebChannel:
-        return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home)
+        return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home, private_tag=self._private_tag(user, chat_id))
+
+    # ── 隱私瀏覽（ADR 0078，synox/privacy）────────────────────────────────
+
+    def _private_alive(self, tag: str) -> bool:
+        from synox import privacy
+        reg = privacy.of(self.app)
+        return reg is not None and reg.alive(tag)
+
+    def _private_session(self, user, chat_id: str):
+        from synox import privacy
+        reg = privacy.of(self.app)
+        return reg.find("web", user.tg_id, chat_id) if reg is not None else None
+
+    def _private_tag(self, user, chat_id: str) -> Optional[str]:
+        """這個請求（這台電腦、開那一段的那個登入）看得到的隱私段代號；這段沒開或不是那個登入＝None。"""
+        s = self._private_session(user, chat_id)
+        o = guard_origin.current()
+        if s is None or o.kind != "web" or o.local is not True or o.surface != s.surface:
+            return None
+        return s.tag
+
+    def _private_blocked(self, user, chat_id: str) -> Optional[Resp]:
+        """這段在隱私瀏覽中、而這個請求不是開它的那個登入：拒（別的登入、手機、對外網址都不能看、不能打字）。"""
+        if self._private_session(user, chat_id) is not None and self._private_tag(user, chat_id) is None:
+            from synox.privacy import texts
+            return _err(409, texts.t("other_login", texts.lang_of()))
+        return None
+
+    def _private_ended(self, session, reason: str) -> None:
+        """隱私段結束：那段的訊息從記憶體拿掉，說一句不存的（`/private off` 自己會說）。"""
+        if session.channel != "web":
+            return
+        n = self.chats.purge_private(session.user_id, session.base, session.tag)
+        if reason != "off" and self.chats.get(session.user_id, session.base) is not None:
+            from synox import privacy
+            from synox.privacy import texts
+            from synox.web.chats import TRANSIENT
+            self.chats.append(session.user_id, session.base, "note",
+                              texts.t("ended_" + reason, texts.lang_of(), hours=privacy.MAX_S // 3600),
+                              private=TRANSIENT)
+        logging.info("[WEB] private browsing ended (%s): %d message(s) cleared from memory", reason, n)
+
+    def _private_state(self, user, chat_id: str) -> dict:
+        """events 帶的隱私瀏覽狀態（給 static/privacy.js）：字由伺服器照 lang.txt 給，網頁只用 textContent 畫。"""
+        from synox import privacy
+        from synox.privacy import commands as private_cmd
+        from synox.privacy import texts
+        lang = texts.lang_of()
+        s = self._private_session(user, chat_id)
+        if s is not None:
+            if self._private_tag(user, chat_id) is None:
+                return {"on": True, "mine": False, "text": texts.t("other_login", lang)}
+            return {**s.public(self._clock()), "mine": True, "title": texts.t("banner_title", lang),
+                    "lines": [texts.t("ai_sees", lang) + " " + private_cmd._ai_line(self.app, lang),
+                              texts.t("banner_saved", lang, idle=privacy.IDLE_S // 60),
+                              texts.t("banner_kept", lang)],
+                    "end": texts.t("button_end", lang), "command": "/private off"}
+        o = guard_origin.current()
+        can = privacy.of(self.app) is not None and o.local is True and self.is_owner(user) and \
+            chat_id not in (TOOLS_CHAT, MOTHER_CHAT)
+        out = {"on": False, "can": bool(can)}
+        if can:
+            out.update({"label": texts.t("button_start", lang), "title": texts.t("button_start_title", lang),
+                        "command": "/private on"})
+        return out
 
     def chat_upload(self, user, chat_id: str, body: bytes, headers: Optional[Dict[str, str]], *, drop: bool) -> Resp:
         """對話的附件（web/uploads.py）：原始位元組放 body，檔名放 X-SYNOX-Filename（encodeURIComponent 過的）。
@@ -1255,6 +1336,9 @@ class WebUI:
             return _err(404, "沒有這段對話（常駐助理不收附件）。")
         if chat.get("archived"):
             return _err(409, "這段對話封存了：先還原才能繼續。")
+        blocked = self._private_blocked(user, chat_id)
+        if blocked is not None:
+            return blocked
         from synox.web import uploads
         if drop:
             try:
@@ -1283,9 +1367,13 @@ class WebUI:
             return _err(400, f"太長了（最多 {MAX_TEXT} 字）。")
         if (self._chat(user, chat_id) or {}).get("archived"):
             return _err(409, "這段對話封存了：先還原才能繼續。")
+        blocked = self._private_blocked(user, chat_id)       # 隱私瀏覽（ADR 0078）：只有開它的那個登入能打字
+        if blocked is not None:
+            return blocked
+        tag = self._private_tag(user, chat_id)
         target = None
         if data.get("reply_to") not in (None, ""):          # 回覆某一則：只能是這一段對話裡、還在的訊息（web/chats.py）
-            target = self.chats.reply_target(user.tg_id, chat_id, data.get("reply_to"))
+            target = self.chats.reply_target(user.tg_id, chat_id, data.get("reply_to"), private_ok=tag)
             if target is None:
                 return _err(400, "要回覆的那則訊息不在這段對話裡（可能刪掉或太舊了）。")
         files = self.uploads.take(user.tg_id, chat_id, ids) if ids else []
@@ -1295,7 +1383,8 @@ class WebUI:
         shown = (mask_code(text) + ("\n" if text and files else "") + placeholder(files)).strip()
         reply_to = ({"id": target["id"], "from": target.get("from", ""), "excerpt": excerpt(target.get("text", ""))}
                     if target else None)
-        self.chats.append(user.tg_id, chat_id, "me", shown, reply_to=reply_to)   # 驗證碼不進對話紀錄（ADR 0025 §5.3）；附件只留名字
+        self.chats.append(user.tg_id, chat_id, "me", shown, reply_to=reply_to,   # 驗證碼不進對話紀錄（ADR 0025 §5.3）；附件只留名字
+                          private=tag)                                      # 隱私瀏覽：只在記憶體（ADR 0078）
         quote = reply_quote(target) if target else None      # 給 AI 的引用（agent/quote.py）
         if chat_id == MOTHER_CHAT:
             return self._send_mother(user, text, quote)
@@ -1308,7 +1397,13 @@ class WebUI:
             channel.reply_to_id = target["id"]       # 回覆的是哪一則（AI 問使用者的「我正在聽」，agent/ask.py，docs/adr/0059）
         said = text or "（使用者只傳了附件）"
         inbound = Inbound(WEB, user.tg_id, user.tg_id, said, username=user.username or "web", sent_at=time.time())
-        route = self.app.dispatcher.handle(channel, inbound)
+        from synox import privacy
+        if tag:
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.touch(tag)
+        with privacy.quiet_logs(bool(tag)):                  # 隱私瀏覽：[ROUTE] 那一行不印打的字（ADR 0078）
+            route = self.app.dispatcher.handle(channel, inbound)
         return _json(200, {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)})
 
     def _send_mother(self, user, text: str, quote=None) -> Resp:
@@ -1339,18 +1434,28 @@ class WebUI:
             message_id = int(data.get("message_id"))
         except (TypeError, ValueError):
             return _err(400, "message_id 要是數字。")
+        blocked = self._private_blocked(user, chat_id)       # 隱私瀏覽（ADR 0078）：只有開它的那個登入能按
+        if blocked is not None:
+            return blocked
+        tag = self._private_tag(user, chat_id)
         callback = str(data.get("data") or "")
-        msg = self.chats.has_button(user.tg_id, chat_id, message_id, callback)
+        msg = self.chats.has_button(user.tg_id, chat_id, message_id, callback, private_ok=tag)
         if msg is None:
             return _err(409, "這顆按鈕已經不在了（可能按過或過期了）。")
         label = next((b.get("text", "") for row in msg.get("buttons") or [] for b in row
                       if b.get("data") == callback), "")
-        self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」")
+        self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」", private=tag)
         cb = CallbackInfo(chat_id=user.tg_id, message_id=message_id, cq_id="web", clicker_id=user.tg_id,
                           data=callback, text=msg.get("text", ""), message_date=float(msg.get("at") or time.time()))
         channel = self.channel(user, chat_id)
-        route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
-                                                            username=user.username or "web"))
+        from synox import privacy
+        if tag:
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.touch(tag)
+        with privacy.quiet_logs(bool(tag)):
+            route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
+                                                                username=user.username or "web"))
         out = {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)}
         listen = getattr(channel, "listen_reply", None)   # 按了〔我自己輸入〕：畫面把輸入框接成回覆那一則（docs/adr/0059）
         if isinstance(listen, dict) and isinstance(listen.get("id"), int):
