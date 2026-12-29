@@ -82,7 +82,7 @@ def test_question_is_one_message_with_buttons_and_type_it_myself(make_bot):
     assert msg.text == Q                                          # 一則：只有問題，不是一大段
     rows = msg.reply_markup["inline_keyboard"]
     labels = [b["text"] for row in rows for b in row]
-    assert labels == OPTS + [ask.TYPE_LABEL]                      # 選項＋最後一定有〔我自己輸入〕
+    assert labels == [f"{i + 1}. {o}" for i, o in enumerate(OPTS)] + [ask.TYPE_LABEL]   # 帶編號的選項＋〔我自己輸入〕（ADR 0079）
     for row in rows:                                              # callback_data 只有 token 與序號，不帶選項的字
         for b in row:
             assert all(word not in b["callback_data"] for word in OPTS)
@@ -399,7 +399,7 @@ def test_web_type_it_myself_then_reply_through_the_web_ui(make_bot, owner):
     msg = next(m for m in reversed(c.events(chat)) if m.get("buttons"))
     assert msg["text"] == Q
     labels = [b["text"] for row in msg["buttons"] for b in row]
-    assert labels == OPTS + [ask.TYPE_LABEL]
+    assert labels == [f"{i + 1}. {o}" for i, o in enumerate(OPTS)] + [ask.TYPE_LABEL]
     typed = next(b["data"] for row in msg["buttons"] for b in row if b["text"] == ask.TYPE_LABEL)
     status, data = c.post(f"/api/chat/{chat}/press", {"message_id": msg["id"], "data": typed})
     assert status == 200, data
@@ -423,13 +423,13 @@ def test_web_pick_button(make_bot, owner):
     chat = c.post("/api/chats")[1]["id"]
     c.say(chat, "記錯了")
     msg = next(m for m in reversed(c.events(chat)) if m.get("buttons"))
-    pick = next(b["data"] for row in msg["buttons"] for b in row if b["text"] == "直接改那一筆")
+    pick = next(b["data"] for row in msg["buttons"] for b in row if b["text"].endswith("直接改那一筆"))
     status, data = c.post(f"/api/chat/{chat}/press", {"message_id": msg["id"], "data": pick})
     assert status == 200 and "listen" not in data
     bot.app.tasks.wait(10)
     assert _last_user(bot).endswith("直接改那一筆")
     texts = [m["text"] for m in c.events(chat)]
-    assert "你按了「直接改那一筆」" in texts and texts[-1] == "好，直接改。"
+    assert "你按了「2. 直接改那一筆」" in texts and texts[-1] == "好，直接改。"
     again = c.post(f"/api/chat/{chat}/press", {"message_id": msg["id"], "data": pick})
     assert again[0] == 409                                         # 按鈕已經不在了
 

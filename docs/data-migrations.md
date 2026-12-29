@@ -151,7 +151,7 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/(users/<id>/)schedule.json(.enc)` | 保管箱｜JSON | `schema_version`（每筆提醒另有 `v: 2`） | 物件（0 版是清單） | schedule/store | 使用者資料 | ✅（讀的時候升，ADR 0076） |
 | `D/notifications/<id>.json(.enc)`、`outbox/<id>`（`v: 1`） | 保管箱｜JSON | 部分有 `v` | 物件 | notify/store、outbox | 使用者資料／佇列 | 待接 |
 | `D/web_chats/<id>.json(.enc)`、`media/` | 保管箱｜JSON／二進位 | 無 | 物件 | web/chats、chatmedia | 使用者資料 | 待接 |
-| `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
+| `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名、觸發詞的選擇〔ADR 0079〕） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
 | `D/web_prefs/<id>.json.enc` 的 `toolbar` 鍵（2026-12-08，[adr/0060](adr/0060-pack-glance-cards.md)） | 保管箱 | `schema_version: 1`（沒有＝0 版；比較新的：只讀、不覆蓋，存的時候 409） | 物件 | web/toolbar.read → `TOOLBAR`（Chain `web_toolbar`，0→1） | 設定（🔔 面板釘了哪些工具、順序、提示過哪些） | ✅ |
 | `D/llm_usage.json`、`D/ai_budgets.json`、`D/stepup_hints.json`（**清單**）、`D/discord_last_bot.json`、`D/packs_tamper_notified.json` | JSON | 無 | 物件／清單 | agent/loop、budget、guard/commands、discord、lock | 狀態／設定 | 待接 |
 | `D/apps.json`、`D/remote.json`、`D/update_check.json`、`D/remind/settings.json`、`D/runtime/state.json` | JSON | 無 | 物件 | web/apps、web/remote、update/check、notify/deskapp、runtime/loop | 設定／狀態 | 待接 |
@@ -186,6 +186,9 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
 ADR 0059 再多一個布林鍵 `ask_buttons`（同樣只加不改、不升版；還沒回答的問題與「我正在聽」只在記憶體，沒有新的資料檔）。
+ADR 0079 再多一個布林鍵 `trigger_pick`（同樣只加不改、不升版；收著的句子只在記憶體）。記住的選擇放在 `D/user_prefs/<id>.json(.enc)`
+新的巢狀鍵 `trigger_picks`（`{"version": 1, "picks": {…}}`，跟別名的 `aliases` 同一種做法）：0→1 的升級（沒有 `version` 的）與
+「比這支程式新＝不讀不寫」在 `agent/trigger_pick.upgrade`，測試 `tests/test_ask_rules.py`；檔案本身的其他鍵不動。
 ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
 2026-12-29 再多 `subagent_parallel`（小幫手同時跑幾個，0＝不限＝沒寫；同樣只加不改、不升版；ADR 0069「修訂」）。
 ADR 0069（有名字的工作者）**沒有新的設定鍵**（跟著 `agent.subagents`；位置固定、不給設定），新的資料檔只有 `D/workers.lock`（見上表）。

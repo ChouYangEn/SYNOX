@@ -57,9 +57,14 @@ class AgentFallback:
         attached = getattr(api, "attachments", None)   # 網頁對話的附件（web/uploads.py；只有網頁的 channel 有）
         quote = getattr(api, "reply_quote", None)      # 在回覆哪一則（agent/quote.py；目前只有網頁的 channel 有）
         from synox.agent import ask
-        question = ask.desk_of(self.app).claim_reply(api, inbound.chat_id, user)
+        desk = ask.desk_of(self.app)
+        question = desk.claim_reply(api, inbound.chat_id, user)
         if question is not None:                     # 回覆的是「我正在聽」那一則（docs/adr/0059）：這一句就是那個問題的答案
             quote = ask.quote_of(question)
+        elif not quote and not attached:             # 只打了號碼或某個選項的原字（docs/adr/0079）＝按了那一顆
+            typed = desk.claim_typed(api, inbound.chat_id, user, text)
+            if typed is not None:
+                text, quote = typed[0], ask.quote_of(typed[1])
         qkw = {"quote": quote} if quote else {}
         from synox.agent import media, steer
         # 輪中插話與中斷（docs/adr/0051）：驗證碼已經在最前面攔過了；AI 在跑時這一句接進那一輪（或叫停），不另開一輪。
@@ -78,8 +83,17 @@ class AgentFallback:
             self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, "",
                                               images=loader, **qkw, **tk), tk)
             return route
+        pkw = {}
+        if not quote and not str(text or "").startswith(media.MEDIA_PREFIX):
+            from synox.agent import trigger_pick     # 觸發詞撞到（docs/adr/0079）：先問他要用哪個工具（或照記住的）
+            what, pick = trigger_pick.check(self.app, self.loop, api, inbound.chat_id, user, text)
+            if what == "ask":
+                return route
+            if pick is not None:
+                pkw = {"pick": pick}
         tk = self._ticket(api, inbound.chat_id, user, text)
-        self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw, **tk), tk)
+        self._start(lambda: policy.run_as(bot, self.loop.run_turn, api, inbound.chat_id, user, text, **qkw, **pkw,
+                                          **tk), tk)
         return route
 
     def _ticket(self, api, chat_id: int, user, text: str, **kw) -> dict:
@@ -255,6 +269,9 @@ def install(app, adapter: Optional[ChatAdapter], config) -> Optional[AgentLoop]:
     ask_desk = ask_mod.AskDesk(app)                  # AI 問使用者的按鈕（docs/adr/0059）：綁 agent.ai＝跟打字給 AI 同一個權限
     app.extras["synox_ask_desk"] = ask_desk
     registry.bind_callback(ask_mod.PREFIX, "agent.ai", ask_desk.on_button)
+    from synox.agent import trigger_pick as trigger_mod
+    trigger_desk = trigger_mod.desk_of(app)          # 觸發詞撞到時的選擇（docs/adr/0079）：同樣綁 agent.ai
+    registry.bind_callback(trigger_mod.PREFIX, "agent.ai", trigger_desk.on_button)
     from synox.agent.fallback_card import PREFIX as FALLBACK_PREFIX, FallbackDesk
     fallback = FallbackDesk(app)                     # 備援的「先問我」卡（llm.waterfall.mode=ask，docs/adr/0046）
     app.extras["synox_fallback_desk"] = fallback

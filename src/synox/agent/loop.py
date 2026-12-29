@@ -1022,17 +1022,28 @@ class AgentLoop:
         ctx = getattr(getattr(self, "_ctx", None), "turn", None)   # 測試用 __new__ 建的 loop 沒有 _ctx：當作沒有
         return getattr(ctx, "outbox", None) if ctx is not None else None
 
-    def _emit(self, api, chat_id: int, kind: str, text, reply_markup=None) -> None:
+    def _emit(self, api, chat_id: int, kind: str, text, reply_markup=None,
+              on_sent: Optional[Callable[[object], None]] = None) -> None:
         """一輪裡直接送的那幾則（額度、錯誤、步數用完、提醒…）：有送出匣＝登記成 kind（輪結束照順序送）；沒有＝當場
-        api.send_message（跟以前一字不差）。"""
+        api.send_message（跟以前一字不差）。on_sent（沒給＝跟以前一字不差）：送出之後拿到 send_message 的回傳
+        （例如 AI 的問題記下 message id，ADR 0079）；它丟錯不影響這一則。"""
+        def told(out):
+            if on_sent is not None:
+                try:
+                    on_sent(out)
+                except Exception:
+                    logging.exception("[AGENT] on_sent failed (ignored)")
+            return out
+
         box = self._outbox()
         if box is not None:
-            box.add(kind, outbox_mod.sender(self.app, api, chat_id, text, reply_markup))
+            send = outbox_mod.sender(self.app, api, chat_id, text, reply_markup)
+            box.add(kind, send if on_sent is None else (lambda quiet: told(send(quiet))))
             return
         if reply_markup is not None:
-            api.send_message(chat_id, text, reply_markup=reply_markup)
+            told(api.send_message(chat_id, text, reply_markup=reply_markup))
         else:
-            api.send_message(chat_id, text)
+            told(api.send_message(chat_id, text))
 
     def _emit_call(self, kind: str, fn: Callable[[], None]) -> None:
         """一整段送出（例如備援卡 offer_fallback）：有送出匣＝整段登記成 kind、輪結束才叫；沒有＝當場叫。"""
@@ -1076,7 +1087,8 @@ class AgentLoop:
             ctx.outbox = ctx.card = None
 
     def run_turn(self, api, chat_id: int, user, text: str, images=None, files=None, quote=None, *, seq=None,
-                 lane: str = lanes_mod.LANE_USER, ticket=None, rerun: Optional[str] = None, resume=None) -> None:
+                 lane: str = lanes_mod.LANE_USER, ticket=None, rerun: Optional[str] = None, resume=None,
+                 pick=None) -> None:
         """images（docs/adr/0021）：None＝沒有圖（照舊）；ImagePart 的清單；或延遲載入的 callable（回 (ImagePart 清單, 問題清單)，
         確定要看圖才叫，例如 Telegram 才下載）。
         files（網頁附件，web/uploads.py）：[(標題, 內容)]——內容只給這一輪的 AI（包進分隔符），對話記憶只留檔名。
@@ -1084,7 +1096,9 @@ class AgentLoop:
         seq／lane／ticket（docs/adr/0051，只限關鍵字；agent.steering 開著才用）：這一輪在佇列裡的到達序號／種類／
         收訊端先佔好的位（reserve）。舊的呼叫端不用給。
         rerun／resume（docs/adr/0053，只限關鍵字；AI 延後工作放出來的那一輪才給）：rerun＝那一件的 id（這一輪又失敗＝
-        「還是失敗」卡、不再排）；resume＝deferred.Resume（〔▶ 接著做〕：給 AI 看的字與一開始的證據帳本）。"""
+        「還是失敗」卡、不再排）；resume＝deferred.Resume（〔▶ 接著做〕：給 AI 看的字與一開始的證據帳本）。
+        pick（docs/adr/0079，只限關鍵字）：觸發詞撞到時使用者選的工具（trigger_pick.Pick）；只影響這一輪先給哪些工具
+        與狀態裡的一行說明，權限照舊。"""
         extra = {}
         if rerun:
             extra["rerun"] = str(rerun)
@@ -1093,6 +1107,7 @@ class AgentLoop:
         try:
             self._ctx.thread = getattr(api, "thread", None)    # 網頁：這是哪一段對話（WebChannel.thread）
             privacy.touch(self.app, api)                       # 隱私瀏覽（docs/adr/0078）：有動靜，閒置計時重來
+            self._ctx.pick = pick                              # 觸發詞撞到時他選的（docs/adr/0079；None＝照舊）
             self._wakes.pop(self.memory_key(chat_id, user), None)  # 人說了話：叫醒 AI 的次數重新算（規劃 11.10）
             if self.steering:
                 said = self._lane_said(text, images, files)
@@ -1101,6 +1116,7 @@ class AgentLoop:
             if ticket is not None and self._lanes is not None:
                 self._lanes.drop(ticket)                   # 進 slot 之前出錯：放掉佔好的位，不讓這段對話卡住
             self._ctx.thread = None
+            self._ctx.pick = None
             raise
         try:
             if not self.steering:
@@ -1113,6 +1129,7 @@ class AgentLoop:
                     self._run_turn_inner(api, chat_id, user, text, images, files, quote, **extra)
         finally:
             self._ctx.thread = None
+            self._ctx.pick = None
 
     def _run_turn_inner(self, api, chat_id: int, user, text: str, images, files, quote, *, rerun: str = "",
                         resume=None) -> None:
@@ -1513,14 +1530,14 @@ class AgentLoop:
             logging.exception("[AGENT] alias tool keep failed (ignored)")
             return ()
 
-    def pick_tools(self, tools, text: str, also=()):
+    def pick_tools(self, tools, text: str, also=(), drop=()):
         """這一輪給 AI 看的工具（docs/adr/0014）：llm.max_tools（auto＝本地／弱來源 12、其他不限）。
         永遠保留做不到的出口、skill_read、工具登記索引說要保留的（load=always 的系統層＋登記的系統群組，ADR 0030）；
         命中觸發字的排前面（toolpick.pick_for）。權限仍只看 decision（清單只是提示）。"""
         limit = toolpick.limit_for(self.llm, self.adapter)
         if limit <= 0:
             return tools
-        picked = toolpick.pick_for(self.app, tools, text, limit, also)
+        picked = toolpick.pick_for(self.app, tools, text, limit, also, **({"drop": tuple(drop)} if drop else {}))
         if len(picked) < len(tools):
             logging.info("[AGENT] tool pick: offering %d of %d tools (llm.max_tools=%d)", len(picked), len(tools), limit)
         return picked
@@ -1802,7 +1819,12 @@ class AgentLoop:
             early.said = text
         full_tools = tools
         named = self.alias_keep(user, chat_id, asked)   # 他用自己取的指令名字說話：那個工具一定在這一輪的清單裡
-        tools = self.pick_tools(full_tools, asked, named)  # 每輪工具數上限（docs/adr/0014）；預設只對本地／弱來源
+        pick = getattr(self._ctx, "pick", None)         # 觸發詞撞到時他選的工具（docs/adr/0079）：一定在、其他撞到的不加分
+        if pick is not None:
+            named = tuple(named or ()) + (pick.keep,)
+        # 每輪工具數上限（docs/adr/0014）；預設只對本地／弱來源
+        tools = self.pick_tools(full_tools, asked, named, drop=pick.drop) if pick is not None else \
+            self.pick_tools(full_tools, asked, named)
         skill_turn = None
         if units:                                    # 這段對話之前讀說明書載入過的工具接在後面（只加不換；輪界才收）
             tools, skill_turn = self._skill_turn(chat_id, user, units, tools, full_tools)
@@ -1828,8 +1850,9 @@ class AgentLoop:
         def volatile(offered) -> list:
             # 6＝使用者偏好與自己取的指令名稱（資料，不是指令）；這一輪的狀態（暫時不能用的工具、圖裡的字是資料，
             # docs/adr/0021）；7＝本輪規則＋時間在最後一行
+            notes = ([vision.PROMPT_NOTE] if had_images else []) + ([pick.note()] if pick is not None else [])
             return [prompt_mod.preferences(soul, alias),
-                    prompt_mod.status(unavailable, [vision.PROMPT_NOTE] if had_images else []),
+                    prompt_mod.status(unavailable, notes),
                     self.turn_layer(offered, nonce)]
 
         def build_prompt(offered) -> str:
@@ -2489,13 +2512,15 @@ class AgentLoop:
             return asked.problem
         if self.claim_verdict(asked.question, st.ledger, st.guard, False).kind == claims_mod.REJECT:   # 問句不查承諾（「要提醒你嗎？」）
             return ask_mod.CLAIM_IN_QUESTION
-        token = ask_mod.desk_of(self.app).open(int(getattr(user, "tg_id", 0) or 0), int(chat_id),
-                                               ask_mod.surface_of(api), asked.question, asked.options)
+        desk = ask_mod.desk_of(self.app)
+        token = desk.open(int(getattr(user, "tg_id", 0) or 0), int(chat_id), ask_mod.surface_of(api),
+                          asked.question, asked.options, asked.recommended)
         text = self._with_lead(chat_id, st, st.ledger, asked.question) if keep else asked.question
         logging.info("[AGENT] chat %s: AI asked the user (%d option(s), %d left out)", chat_id, len(asked.options),
                      asked.dropped)
-        self._emit(api, chat_id, outbox_mod.ANSWER, text, ask_mod.markup(token, asked.options))
-        self.remember(chat_id, st.text, ask_mod.memory_text(text, asked.options), user)
+        self._emit(api, chat_id, outbox_mod.ANSWER, text, ask_mod.markup(token, asked.options, asked.recommended),
+                   on_sent=lambda out: desk.sent(token, api, out, text))
+        self.remember(chat_id, st.text, ask_mod.memory_text(text, asked.options, asked.recommended), user)
         self._sent(kernel.SENT_ANSWER)
         self._finish(kernel.EXIT_ASKED)
         return ""

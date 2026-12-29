@@ -107,6 +107,7 @@ docs/adr/0075-waiting-board-and-process-list.md
 docs/adr/0076-schedule-days-and-auto-pause.md
 docs/adr/0077-summary-cards.md
 docs/adr/0078-private-browsing-mode.md
+docs/adr/0079-ask-rules-and-trigger-conflicts.md
 docs/adr/README.md
 docs/advanced-install.md
 docs/apps-api.md
@@ -326,6 +327,7 @@ src/synox/agent/structured.py
 src/synox/agent/toolpick.py
 src/synox/agent/tools.py
 src/synox/agent/trace.py
+src/synox/agent/trigger_pick.py
 src/synox/agent/turnout.py
 src/synox/agent/usage_report.py
 src/synox/agent/validate.py

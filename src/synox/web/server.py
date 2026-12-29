@@ -1035,6 +1035,8 @@ class WebUI:
                 return _json(200, api_commands.help_view(self.app, user))
             if path == "/api/aliases":                # 設定 →「⌨️ 我的指令」
                 return _json(*api_commands.get(self.app, user))
+            if path == "/api/trigger_picks":          # 同一頁「觸發詞撞到時」（docs/adr/0079）
+                return _json(*api_commands.trigger_picks(self.app, user))
             return _err(404, "沒有這個 API。")
         if method != "POST":
             return _err(405, "只收 GET、POST。")
@@ -1138,6 +1140,8 @@ class WebUI:
             return _json(*api_commands.save(self.app, user, data))
         if path == "/api/aliases/preview":
             return _json(*api_commands.preview(self.app, user, data))
+        if path == "/api/trigger_picks":
+            return _json(*api_commands.trigger_picks_save(self.app, user, data))
         return _err(404, "沒有這個 API。")
 
     # ── 我 ───────────────────────────────────────────────────────────
