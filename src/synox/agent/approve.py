@@ -21,10 +21,14 @@
   經 AI 呼叫的工具回 needs_confirm 出的卡，從 CaptureApi.waker 拿）。按 ✅ 用 CardRunApi 執行（每一則照常送給使用者、
   順便記下結果），之後交給 waker.after_card：結果寫進 AI 記憶、開一輪叫醒 AI。取消、按的時候已經不能執行也交過去
   （「沒有執行」）。人自己打的指令出的卡沒有 waker：照舊。
+- 「在等你的」總表（docs/adr/0075）：waiting(主人) 只列「還在、沒過期、是他的」卡（代號＝token 的雜湊，不給 token）；
+  recall(…) 把**同一張卡**（同一段字、同一個 token 的按鈕）再送一次到主人的私訊——按了走的還是上面 on_button 這一條，
+  不新增任何會執行的路。
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import secrets
 from typing import Callable, List, Optional
@@ -40,6 +44,12 @@ EXPIRED = "⌛ 這張確認卡過期了（或不是你的），請重新跟 AI �
 IN_DM = "🔒 要你確認的卡已經私訊給你了（確認卡不在群組裡按）。"
 DM_FIRST = "🔒 這個動作要你確認，但我私訊不到你：先私訊我一次（打 /start）再重做一次。"
 NOT_YOURS = "這不是你的按鈕。"
+RECALLED = "🔁 叫回在等你的確認卡（跟原本那張是同一張，按哪一張都一樣；按過一張另一張就失效）：\n"
+
+
+def ref_of(token: str) -> str:
+    """給「在等你的」總表看的代號：token 的雜湊前 10 碼（不洩漏 token、按鈕的 callback_data 不能從它算回來）。"""
+    return hashlib.sha256(("approval:" + str(token)).encode("utf-8")).hexdigest()[:10]
 
 
 KEEP_EXPIRED = 50              # 被 put 清掉、還沒交給 AI 記憶的過期卡最多留幾張（docs/adr/0054）
@@ -118,6 +128,7 @@ class ApprovalDesk:
         markup = {"inline_keyboard": [[
             {"text": "✅ 執行", "callback_data": f"{PREFIX}go:{token}"},
             {"text": "❌ 取消", "callback_data": f"{PREFIX}no:{token}"}]]}
+        payload["card"] = (text, markup)                   # 「在等你的」叫回同一張卡用（docs/adr/0075）
 
         def send(quiet: bool = False) -> None:
             if quiet:
@@ -133,6 +144,34 @@ class ApprovalDesk:
             outbox.add(APPROVAL, send)
             return
         send()
+
+    def waiting(self, owner_id) -> List[dict]:
+        """這個人還沒按、沒過期的卡（docs/adr/0075）：[{ref, command, expires, ai}]，最快過期的在前。不給 token、不給參數。"""
+        now = self.pending._clock()
+        with self.pending._lock:
+            items = list(self.pending._items.items())
+        out = []
+        for token, (payload, owner, expires) in items:
+            if owner != owner_id or expires <= now or not isinstance(payload, dict):
+                continue
+            node = self.app.registry.node(str(payload.get("path") or ""))
+            out.append({"ref": ref_of(token), "command": node.command if node is not None else "/" + str(payload.get("path")),
+                        "expires": float(expires), "ai": payload.get("waker") is not None})
+        return sorted(out, key=lambda d: d["expires"])
+
+    def recall(self, api, owner_id, ref: str) -> bool:
+        """把代號 ref 的那張卡（同一段字、同一組按鈕）再送一次到主人的私訊。不是他的、過期、不認得＝False。"""
+        now = self.pending._clock()
+        with self.pending._lock:
+            found = next(((p, o, e) for t, (p, o, e) in self.pending._items.items() if ref_of(t) == ref), None)
+        if found is None:
+            return False
+        payload, owner, expires = found
+        if owner != owner_id or expires <= now or not isinstance(payload, dict) or not payload.get("card"):
+            return False
+        text, markup = payload["card"]
+        api.send_message(int(owner_id), RECALLED + text, reply_markup=markup)
+        return True
 
     def take_expired(self, waker, owner_id) -> List[dict]:
         """這個 AI（waker）發給這個人、已經過期沒人按的卡（還在 pending 裡的、被 put 清掉的都算）：拿出來（之後不會再給），

@@ -15,6 +15,8 @@ AI 問使用者：問題一句、選項畫成按鈕、最後一定有〔✏️ �
 - 誰能答：問的那個人、同一個聊天、同一個通道（網頁＝同一段對話）。按鈕綁 agent.ai（dispatcher 先 authorize 按的人）。
 - 只在記憶體：期限 ASK_TTL；同一段對話又問了新的＝舊的作廢；重開＝全部過期。沒有資料檔（ADR 0044 不適用）。
 - log 只寫個數與長度，不寫字。
+- 「在等你的」總表（docs/adr/0075）：waiting(主人) 列還沒回答的題目（代號＝token 的雜湊）；recall 只在**同一個聊天、同一個通道**
+  再送一次同一題、同一組按鈕（別的地方只說去哪裡回答），回答的規則照舊。
 """
 
 from __future__ import annotations
@@ -267,6 +269,35 @@ class AskDesk:
             del self._questions[key]
         for key in [k for k, w in self._listens.items() if w.expires <= now]:
             del self._listens[key]
+
+    def waiting(self, owner: int) -> List[dict]:
+        """這個人還沒回答的題目：[{ref, question, surface, chat_id, left_s}]（最快過期的在前）。"""
+        import hashlib
+        now = self.clock()
+        with self._lock:
+            self._prune(now)
+            mine = [(k, q) for k, q in self._questions.items() if q.owner == owner]
+        out = [{"ref": hashlib.sha256(("ask:" + k).encode("utf-8")).hexdigest()[:10], "question": q.question,
+                "surface": q.surface, "chat_id": q.chat_id, "left_s": max(0.0, q.expires - now)} for k, q in mine]
+        return sorted(out, key=lambda d: d["left_s"])
+
+    def recall(self, api, owner: int, ref: str, chat_id: int) -> str:
+        """再送一次同一題（同一組按鈕）：只在原本那個聊天＋通道。回 "sent"｜"elsewhere"（在別的地方問的）｜"gone"。"""
+        import hashlib
+        surface = surface_of(api)
+        now = self.clock()
+        with self._lock:
+            self._prune(now)
+            hit = next(((k, q) for k, q in self._questions.items()
+                        if q.owner == owner and hashlib.sha256(("ask:" + k).encode("utf-8")).hexdigest()[:10] == ref),
+                       None)
+        if hit is None:
+            return "gone"
+        token, q = hit
+        if q.chat_id != int(chat_id) or q.surface != surface:
+            return "elsewhere"
+        api.send_message(int(chat_id), "🔁 " + q.question, reply_markup=markup(token, q.options))
+        return "sent"
 
     def pending(self) -> int:
         with self._lock:

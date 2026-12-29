@@ -167,6 +167,7 @@ class LongJob:
     kill_at: Optional[float] = None       # 取消檔建了、寬限到這個時間（monotonic）還在跑就收
     finished_at: Optional[datetime] = None
     quiet: bool = False                   # 宣告了 "log": false（packs/quiet_jobs.py）：失敗訊息不帶輸出
+    group: str = ""                       # 聊天指令的群組（/<群組>_jobs；「在等你的」總表說去哪裡看，ADR 0075）
     _offset: int = field(default=0, repr=False)
     _buf: bytes = field(default=b"", repr=False)
     _mu: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -285,7 +286,7 @@ class LongJobs:
                 return None, f"⏳ {pack} 正在寫別的東西，同一個服務一次只寫一件；等一下再叫。"
             job = LongJob(str(next(self._ids)), pack, command, chat_id, getattr(user, "tg_id", None),
                           idle, hard, clock(), grace=grace_of(spec), cancel_file=cancel_file, runner=runner,
-                          quiet=getattr(cli, "quiet", False) is True)
+                          quiet=getattr(cli, "quiet", False) is True, group=group)
             self._jobs[job.id] = job
             self._trim()
 
