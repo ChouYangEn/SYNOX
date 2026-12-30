@@ -161,12 +161,18 @@ def test_login_page_warns_when_switching_account(make_bot, owner):
     assert status == 200 and "現在登入的是".encode() in body and f"id {owner}".encode() in body
 
 
-def test_login_token_expires_after_seven_days(tmp_path):
+def test_login_token_expires_after_ten_minutes(tmp_path):
+    """ADR 0074：/web、捷徑、精靈的登入連結 10 分鐘（原本 7 天）；登入後的 session 照舊 7 天；托盤的 15 分鐘（擁有者 2026-12-29 決定，原本 2 分鐘）。"""
+    from synox.tray import logic as tray
+    from synox.web import tokens as web_tokens
+    assert web_tokens.TOKEN_TTL == 600 and web_tokens.SESSION_TTL == 7 * 24 * 3600 and tray.LINK_TTL == 15 * 60 == web_tokens.TRAY_TOKEN_TTL
     now = [1000.0]
     tokens = LoginTokens(str(tmp_path / "t.json"), clock=lambda: now[0])
     token = tokens.issue(5)
-    now[0] += 7 * 24 * 3600 + 1
-    assert tokens.redeem(token) is None
+    now[0] += 9 * 60
+    assert tokens.peek(token) == 5                               # 9 分鐘：還能用
+    now[0] += 60 + 1
+    assert tokens.redeem(token) is None                          # 過了 10 分鐘
     fresh = tokens.issue(5)
     assert tokens.redeem(fresh) == 5
 
@@ -587,7 +593,7 @@ def test_settings_page_is_split_into_tabs():
                      "set-links": "packs", "set-packs": "packs", "set-library": "packs", "set-skills": "packs",
                      "set-sandbox": "packs",
                      "set-accounts": "accounts", "set-security": "security", "set-hub": "security", "set-awake": "system",
-                     "set-update": "system", "set-autostart": "system", "set-data": "system", "set-backup": "system",
+                     "set-workers": "system", "set-update": "system", "set-autostart": "system", "set-data": "system", "set-backup": "system",
                      "set-help": "help",
                      "set-look": "appearance", "set-wardrobe": "appearance", "set-bg": "appearance",
                      "set-custom": "appearance", "set-mode": "appearance",

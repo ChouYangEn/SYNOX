@@ -31,7 +31,7 @@ from test_web import Client
 pytestmark = pytest.mark.usefixtures("no_sockets")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC = "synox.example.com"
-POSTS = ("stage", "confirm", "reapprove", "unlink", "writer")
+POSTS = ("stage", "confirm", "reapprove", "unlink", "writer", "output_alive")
 
 
 @pytest.fixture(autouse=True)

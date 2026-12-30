@@ -414,6 +414,81 @@
       "cwd": ".", "env": {}, "expect": "exit 0",
       "needs": [], "since": "2026-12-29",
       "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5454 過；只剩分支上本來就壞的 test_check_version_consistency::test_this_repo）"
-    }
+    },
+    {
+      "id": "tool-return-files",
+      "what": "命令列工具回傳檔案與圖片（ADR 0074）：專用輸出資料夾、先搬再檢查、白名單與內容檢查、硬連結／junction 被拒、只在私訊、網頁下載當附件、SDK out_file 與 synox-sdk check（全部假的通道與 JobRunner）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_outfiles.py", "tests/test_tool_images.py", "tests/test_tool_protocol.py", "tests/test_sdk_app.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": ["windows"], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5857 過、24 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "login-link-ten-minutes",
+      "what": "/web、捷徑、精靈的一次性登入連結 10 分鐘（托盤 2 分鐘、登入後的 session 7 天不變；ADR 0074 決定 13）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_web.py", "tests/test_autostart.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5857 過、24 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "summary-cards",
+      "what": "聊天裡的摘要卡（ADR 0077）：合約與截斷、宣告、一事一卡原地改、改不動的退路、只在私訊、按鈕白名單與重驗、DANGER 先確認、別人的按鈕、不給 AI、cards.json 沒有內容與遷移、網頁、SDK 的 card()／check（假的通道、本機 Python 子程序）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_summary_cards.py", "tests/test_glance.py", "tests/test_sdk_app.py", "tests/test_tool_protocol.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5853 過、23 略過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "schedule-days-auto-pause",
+      "what": "排程指令限定星期、連續失敗 3 次自動暫停與恢復（指令、按鈕、網頁總表），schedule.json 資料版本 0→1（舊格式假資料、備份、太新不讀不寫；假時鐘、假通道）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_schedule_days_pause.py", "tests/test_schedule.py", "tests/test_remind_catchup.py", "tests/test_agenda.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5855 過；只剩 dev 本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "waiting-board-and-procs",
+      "what": "「在等你的」總表（核准卡、AI 提問、排程、重跑、長工作、收件夾只給張數；/pending 叫回同一張卡；不是這台電腦只給名字與狀態；API 只有 GET）與外部程式清單（只列帳本、停要這台電腦＋確認、安全紀錄；假的帳本項目、不開程序；含 node 跑 tests/js/test_waiting.js）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_waiting_procs.py", "tests/test_review_a.py", "tests/test_ask_buttons.py", "tests/test_process_lifecycle.py"],
+      "cwd": ".", "env": {}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5855 過；只剩 dev 本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "boot-service-nssm",
+      "what": "開機服務（ADR 0073）：虛擬帳號 SID、session 0 只放行這個資料夾的服務身分（不在 Administrators、沒提權）、NSSM 雜湊釘版與 zip 當資料解、setup/service.ps1 跟程式的雜湊一致且先複製再驗、裝之前的拒絕條件、裝／移除（假的提權）、二選一、不讓兩個帳號同時跑、保管箱金鑰交棒、service.json 版本、網頁卡、托盤、精靈（全部假的：服務管理員、UAC、身分、權限）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_service.py", "tests/test_autostart.py", "tests/test_autostart_ui.py", "tests/test_web_restart.py", "tests/test_vault.py", "tests/test_wizard_i18n.py"],
+      "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
+      "needs": ["windows"], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 5863 過、23 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {"id": "long-job-hard-cap-6h", "what": "長工作的硬上限改成 6 小時（21600 秒）：沒寫與寫太大都夾到 21600、沙盒 RuntimeMaxSec＝硬上限、所有工具的逾時天花板 21600、程式輸出延不了硬上限（擁有者 2026-12-29 決定）", "run": ["python", "-m", "pytest", "-q", "tests/test_link_jobs.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "tray-link-15-minutes", "what": "托盤「打開網頁介面」的一次性登入連結 15 分鐘（擁有者 2026-12-29 決定）：只有 tray=True 拿得到 15 分鐘、其他照舊最多 10 分鐘、托盤也拉不過 15 分鐘、登入失敗說明兩種效期都講", "run": ["python", "-m", "pytest", "-q", "tests/test_autostart.py", "tests/test_web.py", "-k", "tray_link or login_bad or expires_after"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "autostart-legacy-migration", "what": "更新時把 SYNOX 自己的舊「啟動」資料夾捷徑換成登入時常駐（擁有者 2026-12-29 決定）：只認自己指著這一份的、開機服務模式不動、同一套身分與權限檢查、建好讀回來是 LeastPrivilege 才收舊的、任何一步失敗都留舊的且不留新工作、通知只說一次（全部假的排程器）", "run": ["python", "-m", "pytest", "-q", "tests/test_autostart.py", "-k", "migrate or install_here"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": ["windows"], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "link-output-alive-switch", "what": "「舊程式有在印東西就算活著」（擁有者 2026-12-29 決定、暫定）：每個連接的服務一個開關、預設關、只在這台電腦＋要解鎖＋核准有效＋要有長工作指令、重新核准退回關、開了任何輸出只動閒置不動硬上限、packs.lock 2→3、網頁與命令列", "run": ["python", "-m", "pytest", "-q", "tests/test_link_jobs.py", "tests/test_pack_link.py", "tests/test_pack_link_web.py", "tests/test_data_core.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "links-js-output-alive", "what": "網頁「🔗 接本機服務」那一列：有長工作的服務才出現「舊程式輸出算活著」開關、不是這台電腦一個按鈕都沒有", "run": ["node", "--test", "tests/js/test_links.js"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "tool-protocol-l3-guidance", "what": "工具協定 L3：跨過 SYNOX 重開的超長工作只能由服務自己的背景程序做、SYNOX 只叫秒回的 start／status／cancel（擁有者 2026-12-29 決定），文件有建議做法與最小範例", "run": ["python", "-m", "pytest", "-q", "tests/test_tool_protocol.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "inbox-desktop-notice", "what": "收件夾紙條的電腦提醒（擁有者 2026-12-29 決定）：托盤開著才寫小檔、檔裡只有名字、托盤只跳「有一張來自「名字」（來源未驗證）的通知」、不帶內文與按鈕、略過的摘要不跳、太舊／名字不合／太大／版本不認得的丟掉（假的通知器）", "run": ["python", "-m", "pytest", "-q", "tests/test_inbox.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "unofficial-and-external-warnings", "what": "不是官方的工具（作者簽章、沒有簽章）報告寫「由你自己負責」、官方的沒有；連接的本機服務與遠端 MCP 的報告有外部來源警告（擁有者 2026-12-29）", "run": ["python", "-m", "pytest", "-q", "tests/test_pack_signing.py", "-k", "responsible"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "subagents-parallel-default-unlimited", "what": "小幫手同時跑幾個（擁有者 2026-12-29 決定預設不限）：同一步的派工真的同時跑、設 1 就一次一個、平分父輪剩下的步數、別的執行緒看得到父輪的來源與外部交辦狀態、整個 SYNOX 的排隊 Gate、設定解析與網頁設定（只有擁有者）", "run": ["python", "-m", "pytest", "-q", "tests/test_subagents.py", "tests/test_workers.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6046 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {
+      "id": "privacy-mode",
+      "what": "隱私瀏覽模式（ADR 0078）：誰能開（Telegram、代理、工具頁、AI、終端機）、開著時 data/ 解密後也找不到打的字與 AI 的回答、另一個登入看不到、結束清掉、晚到的回答丟掉、延後重跑與常駐助理跳過、log 遮罩、私人指令（隱私段以外不跑、裡面不留工作紀錄、AI 拿不到輸出）、第 1 關、SDK 0.2.11、網頁按鈕（node，沒有就跳過）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_privacy_mode.py", "tests/test_privacy_ui.py", "tests/test_sdk_app.py", "tests/test_tool_protocol.py", "tests/test_link_quiet.py"],
+      "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 6051 過、24 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {
+      "id": "ask-rules-trigger-pick",
+      "what": "問使用者的規則與觸發詞撞到時讓使用者選（ADR 0079）：建議只是標記、打號碼或原字＝按那一顆、新題明說取代舊題、提示守則只在給了 ask_user 時加；撞到才問、記住／照用／讓 AI 判斷／不用了、別人按與過期不動、選擇不是權限、trigger_picks 的版本與太新不寫、安裝提醒、網頁設定頁（假 AI、假通道，不連網、不開埠）",
+      "run": ["python", "-m", "pytest", "-q", "tests/test_ask_rules.py", "tests/test_ask_buttons.py", "tests/test_loop_opts.py", "tests/test_toolpick.py"],
+      "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0",
+      "needs": [], "since": "2026-12-29",
+      "status": "pass", "last_run": "2026-12-29", "last_result": "全過（全套 6054 過、24 跳過；只剩本來就壞的 test_check_version_consistency::test_this_repo）"
+    },
+    {"id": "startup-selfcheck", "what": "啟動時自檢（ADR 0080）：簽好的檔案清單、改過／少了／多出程式檔／unchecked .pyc／清單被動過或不見了＝紅燈、黃燈與開發版、紅燈時 synox run 不開、監工不重開、常駐與服務拒絕、doctor 一行、release.py sign 把清單放進 ZIP 且解開是綠燈、data/selfcheck.json 的版本", "run": ["python", "-m", "pytest", "-q", "tests/test_selfcheck.py", "tests/test_update.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6085 過、24 跳過；只剩本來就壞的 test_this_repo）"},
+    {"id": "service-exit-3-not-restarted", "what": "開機服務遇到結束碼 3（程式檔自檢紅燈、套件壞了）不重開：service.ps1 安裝時設 AppExit Default Restart 再設 AppExit 3 Exit，碼跟 selfcheck.EXIT_CODE、supervise.SELFCHECK_EXIT 一致，repair 不動服務設定（ADR 0080、0073）", "run": ["python", "-m", "pytest", "-q", "tests/test_service.py"], "cwd": ".", "env": {"PYTHONUTF8": "1"}, "expect": "exit 0", "needs": [], "since": "2026-12-29", "status": "pass", "last_run": "2026-12-29", "last_result": "全過（Windows 全套 6160 過、24 跳過；只剩本來就壞的 test_this_repo）"}
   ]
 }

@@ -46,7 +46,10 @@
 | `config.json` | 1 | 補上 `schema_version` |
 | `data/packs.lock` | 1 | 補上 `version` 與 `packs` 物件 |
 | `data/packs.lock` | 2 | 連接的本機服務（`linked: true`）的 `link.binding`、`link.writer`（[ADR 0067](adr/0067-local-service-bridge.md)）：1→2 把沒有 `writer` 的補成關；`binding` 不補（載入時當作 `changed`，在這台電腦重新核准一次）。沒連接的那幾筆不動 |
+| `data/packs.lock` | 3 | 連接的本機服務的 `link.output_alive`（「舊程式有在印東西就算活著」開關，擁有者 2026-12-29 決定、**暫定**；ADR 0067）：2→3 把沒有的補成關。沒連接的那幾筆不動。升級後退回比較舊的 SYNOX 會說 packs.lock 太新（要退回先把 `data/_migration_backups/` 的備份放回去） |
 | `data/pack_data.json` | 1 | 新檔 |
+| `data/selfcheck.json` | 1 | 新檔（[ADR 0080](adr/0080-startup-selfcheck.md)）：哪一版看過有效的簽好檔案清單（`version`、`list_sha256`）、黃燈說過了沒（`told`）。0→1 只拿掉不是字串的欄位；讀不懂或比這版新＝當作沒看過（不會讓自檢變紅燈） |
+| `data/schedule.json(.enc)`（伺服器版每人一份） | 1 | 最外層從清單包成 `{"schema_version": 1, "items": […]}`；排程指令的 `days`、`fails`、`paused`、`paused_at` 是選填（沒有＝每天、沒失敗、沒暫停），0→1 只清掉壞掉的值（[ADR 0076](adr/0076-schedule-days-and-auto-pause.md)）。保管箱、每人一把金鑰，所以**不在啟動的 `DATA_FILES`**：`schedule/store.py` 第一次讀時用 `upgrade_file` 升（`ListCodec` 把清單讀成 0 版物件） |
 
 ## 核心開發者：改一個核心檔的格式
 
@@ -146,10 +149,10 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/runtime_soul.json.enc`、`runtime_soul_ledger.json.enc`（`v: 1`） | 保管箱 | 部分有 `v` | 物件 | runtime/soul、ledger | 使用者資料 | 待接 |
 | `D/runtime_soul_audit.json.enc`、`runtime_mother_memory.json.enc` | 保管箱 | 無 | **清單** | runtime/soul、mother | 使用者資料 | 待接（要包成物件或旁檔） |
 | `D/health/tools.json.enc` | 保管箱 | `v: 1`（讀時只收 1） | 物件 | health/store | 狀態 | 待接 |
-| `D/(users/<id>/)schedule.json(.enc)` | 保管箱｜JSON | 無（每筆 `v: 2`） | **清單** | schedule/store | 使用者資料 | 待接（要包成物件或旁檔） |
+| `D/(users/<id>/)schedule.json(.enc)` | 保管箱｜JSON | `schema_version`（每筆提醒另有 `v: 2`） | 物件（0 版是清單） | schedule/store | 使用者資料 | ✅（讀的時候升，ADR 0076） |
 | `D/notifications/<id>.json(.enc)`、`outbox/<id>`（`v: 1`） | 保管箱｜JSON | 部分有 `v` | 物件 | notify/store、outbox | 使用者資料／佇列 | 待接 |
 | `D/web_chats/<id>.json(.enc)`、`media/` | 保管箱｜JSON／二進位 | 無 | 物件 | web/chats、chatmedia | 使用者資料 | 待接 |
-| `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
+| `D/web_prefs/`、`D/user_prefs/`、`D/tour/<id>.json(.enc)` | 保管箱｜JSON | 巢狀 `version: 1`（版面、別名、觸發詞的選擇〔ADR 0079〕） | 物件 | web/toolpage.UserPrefs | 設定 | 待接 |
 | `D/web_prefs/<id>.json.enc` 的 `toolbar` 鍵（2026-12-08，[adr/0060](adr/0060-pack-glance-cards.md)） | 保管箱 | `schema_version: 1`（沒有＝0 版；比較新的：只讀、不覆蓋，存的時候 409） | 物件 | web/toolbar.read → `TOOLBAR`（Chain `web_toolbar`，0→1） | 設定（🔔 面板釘了哪些工具、順序、提示過哪些） | ✅ |
 | `D/llm_usage.json`、`D/ai_budgets.json`、`D/stepup_hints.json`（**清單**）、`D/discord_last_bot.json`、`D/packs_tamper_notified.json` | JSON | 無 | 物件／清單 | agent/loop、budget、guard/commands、discord、lock | 狀態／設定 | 待接 |
 | `D/apps.json`、`D/remote.json`、`D/update_check.json`、`D/remind/settings.json`、`D/runtime/state.json` | JSON | 無 | 物件 | web/apps、web/remote、update/check、notify/deskapp、runtime/loop | 設定／狀態 | 待接 |
@@ -168,7 +171,10 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 | `D/install_files.json`（2026-12-08，[adr/0062](adr/0062-one-synox-per-computer.md)） | JSON | `schema_version: 1`（比較新的版本寫的：不讀、不覆蓋） | 物件 | instances.tidy（Setup.bat／Update.bat 之後的 `synox install-here`） | 狀態（上次裝好時的檔案清單） | ✅（沒有＝舊版裝的） |
 | 使用者資料夾的 `SYNOX/installs.json`（`%LOCALAPPDATA%`；其他系統 `~/.local/share/synox/`；同 0062） | JSON | `schema_version: 1`（讀不懂＝當作空的） | 物件 | instances.remember／read_registry；setup/bootstrap.ps1 也讀 | 狀態（這台電腦有哪幾份 SYNOX） | ✅ |
 | `D/supervise.json`（2026-12-29，[adr/0070](adr/0070-autostart-supervisor-tray.md)） | JSON（只有重開的時間、上次結束的原因代碼與結束碼、放棄了沒有） | `schema_version: 1`（`supervise.STATE`，0→1 有步驟；太新＝不讀不寫） | 物件 | supervise.Supervisor（讀時 `upgrade_file`） | 狀態 | ✅ |
+| `D/autostart_migrated.json`（2026-12-29，[adr/0070](adr/0070-autostart-supervisor-tray.md)「擁有者的調整」A2） | JSON（結果代碼、一句給人看的話、時間；沒有路徑以外的個人資料） | `"v": 1`（不認得的版本＝丟掉不顯示） | 物件 | `install-here`（autostart.migrate_legacy）寫 → SYNOX 開起來時 `announce_migrated` 讀了就刪 | 一次性通知 | 不需要（短命） |
 | `D/supervise.lock`、`D/tray.lock`、`D/supervise.stop`、`D/supervise.restart`、`D/update.inprogress`（同上） | JSON | 無 | 物件 | supervise、tray、`synox stop`、update.ps1 | 鎖／記號 | 不需要（短命） |
+| `D/service.json`（2026-12-29，[adr/0073](adr/0073-boot-service-low-privilege.md)） | JSON（服務名稱、身分種類、裝的時間、托盤登入項目有沒有放） | `schema_version: 1`（`service.STATE`，0→1 有步驟；太新＝不讀不寫） | 物件 | service（讀時 `upgrade_file`） | 狀態 | ✅ |
+| `D/.synox.key.svc`、`D/service-handoff.key`（同上） | 文字（`SYNOXKEY1 dpapi …`／`SYNOXKEY1 handoff …`，跟 `.synox.key` 同一個格式頭） | `SYNOXKEY1` | 一行 | vault/keyring（服務身分才讀） | 金鑰 | 不需要（格式頭就是版本；交棒檔收下就刪） |
 | `D/hub/settings.json.enc`（2026-12-29，[adr/0071](adr/0071-cli-hub-external-callers.md)）＋`D/hub/off`（明文記號） | 保管箱（SYNOX 的金鑰；沒有保管箱＝外部入口打不開） | `schema_version: 1`（`hub/settings.HUB_SETTINGS`，0→1 有步驟；解不開＝當作關、改名 `.corrupt-<時間>`；比較新的：當作關、不覆蓋） | 物件 | hub/settings.HubSettings（網頁打開；`off` 記號、到期關掉） | 設定（外部入口開著沒、到期、直接寫入） | ✅ |
 | `D/hub/tasks.json.enc`（同上） | 保管箱（擁有者的金鑰；沒有保管箱＝只在記憶體） | `schema_version: 1`（`hub/tasks.HUB_TASKS`，0→1 有步驟；壞檔改名 `.corrupt-<時間>`；太新＝只在記憶體、不寫回） | 物件（`tasks`、`chats`） | hub/tasks.TaskStore | 使用者資料（外部交辦的事、答案、用過的工具名；外部交辦過的對話代號） | ✅（讀時升級；不進 `DATA_FILES`） |
 | 使用者資料夾的 `SYNOX/hub/<代號>/`（`state.json`、`in/`、`work/`、`out/`；同 0071） | JSON（線上格式 `synox_hub: 1`） | 請求與回覆自帶 `synox_hub`（不對＝回 `bad_request`，不遷移） | 物件 | 命令列寫請求、SYNOX 回覆 | 暫存（2 分鐘沒拿走的請求作廢、15 分鐘的回覆刪掉） | 不需要（短命） |
@@ -181,7 +187,11 @@ def migrate_1_to_2_dir(path):      # dir：就地改這個資料夾（SYNOX 先�
 ADR 0051 在同一塊多了 `steering`、`stop_phrases`、`steer_ack` 三個選填鍵（同樣只加不改、不升版；佇列與收件匣只在記憶體，沒有新的資料檔）。
 ADR 0054 再多 `keep_text`、`forged_marks`、`plain_errors`、`answer_rules`、`note_expired` 五個布林鍵（同樣只加不改、不升版；過期卡的清單只在記憶體，沒有新的資料檔）。
 ADR 0059 再多一個布林鍵 `ask_buttons`（同樣只加不改、不升版；還沒回答的問題與「我正在聽」只在記憶體，沒有新的資料檔）。
+ADR 0079 再多一個布林鍵 `trigger_pick`（同樣只加不改、不升版；收著的句子只在記憶體）。記住的選擇放在 `D/user_prefs/<id>.json(.enc)`
+新的巢狀鍵 `trigger_picks`（`{"version": 1, "picks": {…}}`，跟別名的 `aliases` 同一種做法）：0→1 的升級（沒有 `version` 的）與
+「比這支程式新＝不讀不寫」在 `agent/trigger_pick.upgrade`，測試 `tests/test_ask_rules.py`；檔案本身的其他鍵不動。
 ADR 0052 再多 `subagents`、`subagent_depth`、`subagents_per_turn`、`subagent_steps`、`subagent_seconds` 五個鍵（同樣只加不改、不升版；子輪只在記憶體，沒有新的資料檔）。
+2026-12-29 再多 `subagent_parallel`（小幫手同時跑幾個，0＝不限＝沒寫；同樣只加不改、不升版；ADR 0069「修訂」）。
 ADR 0069（有名字的工作者）**沒有新的設定鍵**（跟著 `agent.subagents`；位置固定、不給設定），新的資料檔只有 `D/workers.lock`（見上表）。
 ADR 0050 再多 `status_card`、`status_card_end` 兩個鍵（同樣只加不改、不升版；狀態卡與送出匣只在記憶體）。網頁對話紀錄（`D/web_chats/`）的「拿掉」（`hidden`）是直接刪掉那一則＋只在記憶體的 tombstone，**檔案格式不變**。
 ADR 0056 再多 `skill_load`、`remote_skills` 兩個鍵（同樣只加不改、不升版；讀說明書載入過的工具只在記憶體）。`data/agent_index.json` 的項目

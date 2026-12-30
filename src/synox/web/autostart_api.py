@@ -13,6 +13,10 @@ r"""
                  自己結束。監工沒在跑＝409（說用 Stop.bat）。
         restart  跟使用者選單的「🔄 重新啟動」同一個 Restarter（監工底下＝寫 data/supervise.restart；同一套限速）。
 
+開機服務（NSSM，docs/adr/0073）也在這張卡顯示：裝了沒、Windows 說它現在怎樣、服務的身分（虛擬帳號名稱）。跟登入時常駐
+**二選一**；裝、移除只在這台電腦的命令列（要打 yes＋按一次 UAC），網頁只給指令。服務模式下「停止」不在網頁做
+（服務自己沒有停止自己服務的權限；用托盤或 synox service stop），「重新啟動」照常（SYNOX 正常結束，NSSM 開回來）。
+
 **開啟（on）不在這裡**：網頁、聊天都開不了（ADR 0070 決定 2）。卡片只顯示「在這台電腦的終端機執行 …、打 yes」的指引；
 關掉（off）也只給指令（網頁不碰工作排程器：網頁只碰 data/ 裡的記號檔）。
 
@@ -44,10 +48,14 @@ TEXT = {
         "update": "上次是為了更新而停止。",
         "gave_up": "SYNOX 一小時內當掉太多次，監工先放棄了（不再自己重開）。看 data\\logs\\supervise-run.log 的最後幾行。",
     },
-    "legacy": "這台還在用舊的「開機自動啟動」（「啟動」資料夾裡的 SYNOX 捷徑）：當掉不會自己回來。建議改用新的登入時常駐"
-              "（開的時候會自己收掉舊的）。",
+    "legacy": "這台還在用舊的「開機自動啟動」（「啟動」資料夾裡的 SYNOX 捷徑）：當掉不會自己回來。下次更新時會自動換成新的"
+              "登入時常駐（換不成就留著舊的）；也可以現在自己開（開的時候會收掉舊的）。",
     "not_windows": "登入時常駐目前只支援 Windows。",
     "how_off": "要關：在 SYNOX 資料夾開命令列執行 {cmd}，或打開 Windows 的「工作排程器」刪掉「{name}」。",
+    "service_stop": "這個 SYNOX 是開機服務開的：停止請用托盤的「停止」，或在這台電腦的命令列執行 synox service stop。",
+    "service_how": "裝成開機服務（開機就跑、不用登入；跟登入時常駐二選一）：先把官方 NSSM 2.24-101 的 zip 放到 SYNOX 資料夾的"
+                   " tools\\nssm\\，再在這台電腦的一般命令列執行 {cmd}（要打 yes，Windows 會問一次「是否允許」）。",
+    "service_off": "要移除：在這台電腦的命令列執行 {cmd}（Windows 會問一次「是否允許」）。",
 }
 
 
@@ -118,6 +126,18 @@ def _checks(web) -> Dict[str, object]:
     out["folder_problems"] = problems
     out["folder_fix"] = osident.fix_hint(root) if problems else ""
     out["pythonw"] = os.path.isfile(autostart.pythonw(root))
+    from synox import service
+    try:
+        sv = service.status(root, data_dir)
+    except Exception:                                      # noqa: BLE001 — 讀不到就當沒裝
+        logging.warning("[WEB] service status failed", exc_info=True)
+        sv = {"supported": False, "state": None, "installed": False, "name": "", "account": "", "error": "?"}
+    out["service"] = {"supported": bool(sv.get("supported")), "installed": bool(sv.get("installed")),
+                      "state": sv.get("state") or "", "name": str(sv.get("name") or ""),
+                      "account": str(sv.get("account") or ""), "error": bool(sv.get("error")),
+                      "nssm_ready": bool(sv.get("nssm_ready")), "handoff_pending": bool(sv.get("handoff_pending")),
+                      "install_command": r".venv\Scripts\python.exe -m synox service install",
+                      "uninstall_command": r".venv\Scripts\python.exe -m synox service uninstall"}
     web._autostart_cache = (now, out)
     return out
 
@@ -155,8 +175,14 @@ def status(web, headers) -> Dict[str, object]:
         "legacy_text": TEXT["legacy"] if out.get("legacy") else "",
         "not_here": "" if local else TEXT["not_here"],
     })
+    svc = out.get("service") or {}
+    out["service_mode"] = r.mode == "service"
+    out["service_text"] = (TEXT["service_off"].format(cmd=svc.get("uninstall_command", "")) if svc.get("installed")
+                           else TEXT["service_how"].format(cmd=svc.get("install_command", "")))
+    if out["service_mode"]:
+        out["can_stop"] = False
     out["can_enable_here"] = bool(out["supported"] and not out["registered"] and out["identity_ok"]
-                                  and out["folder_ok"] and out["pythonw"])
+                                  and out["folder_ok"] and out["pythonw"] and not svc.get("installed"))
     if not out["supported"]:
         out["not_supported"] = TEXT["not_windows"]
     return out
@@ -203,6 +229,9 @@ def route(web, user, method: str, path: str, headers, body: bytes) -> tuple:
         return _json(code, out)
     from synox import supervise
     data_dir = web.config.data_dir
+    if r.mode == "service":                           # 服務不能停自己的服務（沒有那個權限，也不該有）
+        note(False, "service_mode")
+        return _json(409, {"error": TEXT["service_stop"]})
     if not supervise.supervisor_pid(data_dir):
         note(False, "no_supervisor")
         return _json(409, {"error": TEXT["no_supervisor"]})

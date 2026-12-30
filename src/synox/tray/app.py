@@ -6,6 +6,7 @@
   執行緒安全的）：選單的按鈕只把動作丟進佇列，由那條執行緒執行、重新看狀態、更新圖示與選單。
 - 看到更新記號（data/update.inprogress）就自己結束：放掉 .venv 的檔案鎖，更新完由監工再開。
 - 不收任何輸入、不顯示驗證碼或連結內容；沒有「結束」選項。
+- 收件夾的紙條：跳一則 Windows 桌面通知「有一張來自「名字」（來源未驗證）的通知」（tray/notices.py；不帶內文、沒有按鈕）。
 """
 
 from __future__ import annotations
@@ -13,10 +14,13 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import time
 import webbrowser
 from typing import Optional
 
 from synox.tray import logic
+
+SERVICE_TTL = 10.0               # 秒：開機服務的狀態（sc query）多久重看一次
 
 
 def _image(state: str):
@@ -69,25 +73,45 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
     import pystray
 
     from synox import instances, supervise
+    from synox.tray import notices
     from synox.web import issue_owner_link
 
     jobs: "queue.Queue[str]" = queue.Queue()
     current = {"snap": logic.Snapshot("unsure", "看狀態中…", False, False)}
 
-    def look() -> logic.Snapshot:
-        return logic.snapshot(supervise.status(data_dir), lambda: instances.port_state(data_dir, port))
+    from synox import service
+
+    svc_cache = {"at": -1e9, "state": None}
+
+    def service_state(force: bool = False):
+        """開機服務的狀態（sc.exe 不要每 3 秒叫一次：記 SERVICE_TTL 秒；按了按鈕就重看）。"""
+        now = time.monotonic()
+        if force or now - svc_cache["at"] >= SERVICE_TTL:
+            svc_cache["state"] = service.service_state(root)
+            svc_cache["at"] = now
+        return svc_cache["state"]
+
+    def look(force: bool = False) -> logic.Snapshot:
+        return logic.snapshot(supervise.status(data_dir), lambda: instances.port_state(data_dir, port),
+                              service_state(force))
+
+    def svc_stop() -> None:
+        service.stop(root)
+        service.wait_stopped(root, timeout=30)
 
     def ctx() -> logic.Ctx:
         return logic.Ctx(
             snap=current["snap"],
-            issue_link=lambda ttl: issue_owner_link(config, ttl=ttl),
+            issue_link=lambda ttl: issue_owner_link(config, ttl=ttl, tray=True),
             open_url=webbrowser.open,
             request_stop=lambda: supervise.request_stop(data_dir, by="tray"),
             start_supervisor=lambda: supervise.start_supervisor_detached(root, config_arg),
             write_restart=lambda: supervise.write_mark(data_dir, supervise.RESTART_MARK, "tray"),
             open_path=_open_path,
             logs_dir=os.path.join(data_dir, "logs"),
-            help_path=os.path.join(root, "docs", "autostart.md"))
+            help_path=os.path.join(root, "docs", "service.md" if current["snap"].service else "autostart.md"),
+            service_start=lambda: service.start(root),
+            service_stop=svc_stop)
 
     def item(model_id: str) -> pystray.MenuItem:
         def text(_item):
@@ -121,7 +145,13 @@ def _loop(config, root: str, data_dir: str, port: int, config_arg: str) -> int:
             if supervise.updating(data_dir):      # 更新中：讓位（放掉 .venv 的檔案鎖）
                 ic.stop()
                 return
-            snap = look()
+            try:                                  # 收件夾的紙條：只說誰寄的（不帶內文、沒有按鈕）
+                names = notices.take(data_dir)
+                if names:
+                    ic.notify(notices.text_for(names), notices.TITLE)
+            except Exception:                     # noqa: BLE001 — 通知跳不出來不能讓托盤掛掉
+                logging.exception("[TRAY] desktop notice failed")
+            snap = look(force=bool(job))
             current["snap"] = snap
             if snap != shown:
                 ic.icon = _image(snap.state)

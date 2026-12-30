@@ -164,6 +164,46 @@ def _no_real_task_scheduler(monkeypatch):
     monkeypatch.setattr(autostart, "default_scheduler", lambda: FakeScheduler(refuse=True))
 
 
+class FakeServiceControl:
+    """假的 Windows 服務管理員（service.ServiceControl）：服務只存在這個物件裡。refuse＝啟動／停止一律讓測試失敗。"""
+
+    def __init__(self, services=None, refuse=False):
+        self.services = dict(services or {})
+        self.refuse = refuse
+        self.calls = []
+
+    def query(self, name):
+        self.calls.append("query")
+        return self.services.get(name)
+
+    def start(self, name):
+        if self.refuse:
+            raise AssertionError("tests must not start a real Windows service (pass a FakeServiceControl)")
+        self.calls.append("start:" + name)
+        if name in self.services:
+            self.services[name] = "running"
+
+    def stop(self, name):
+        if self.refuse:
+            raise AssertionError("tests must not stop a real Windows service (pass a FakeServiceControl)")
+        self.calls.append("stop:" + name)
+        if name in self.services:
+            self.services[name] = "stopped"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_windows_service(monkeypatch):
+    """Windows 服務管理員（synox/service.default_control → sc.exe）與提權（default_elevate → UAC）在測試裡換成假的：
+    查詢讀得到「沒有服務」，任何啟動／停止／提權都讓測試失敗（ADR 0073）。要測的測試自己傳 FakeServiceControl／elevate。"""
+    from synox import service
+
+    def no_uac(*_a, **_k):
+        raise AssertionError("tests must not elevate (UAC); pass elevate=")
+    monkeypatch.setattr(service, "default_control", lambda: FakeServiceControl(refuse=True))
+    monkeypatch.setattr(service, "default_elevate", no_uac)
+    monkeypatch.setattr(service, "_runas", no_uac)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_budget_notes():
     """context 預算提醒的「12 小時內不重複」記在模組裡（agent/loop.py）：每個測試從空的開始。"""

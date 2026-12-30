@@ -854,6 +854,9 @@ def grants_for(m, config, ph: Dict[str, str], *, pass_env: Sequence[str] = (),
     if ph.get("cancel_file"):
         # 長工作的取消檔（packs/link_jobs.py，SYNOX_CANCEL_FILE）：只放行這一次的 data/link_jobs/<亂數>/
         read.append(os.path.dirname(ph["cancel_file"]))
+    if ph.get("out_dir"):
+        # 回檔（packs/outfiles.py、ADR 0074，SYNOX_OUT_DIR）：只放行這一次的 data/tool_out/<亂數>/ 可寫（容器不給）
+        write.append(ph["out_dir"])
     for p in (sys.prefix, getattr(sys, "base_prefix", sys.prefix)):
         if p and p not in read:
             read.append(p)

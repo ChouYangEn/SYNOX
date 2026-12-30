@@ -56,6 +56,8 @@ BaseHTTPRequestHandler 只是薄殼（讀 body、呼叫 handle、寫回去）。
     GET  /api/usage?period=hour|day|week|month   擁有者：AI 用量與花費（依期間分組；agent/usage_report.py）
     GET  /api/settings/channels     擁有者：Telegram／Discord 的狀態（存了沒、bot 名字、要不要重開；token 永遠不回）
     /api/agenda, /api/agenda/<id>/<action>   排程與自動化的總表與按鈕（ADR 0061；runtime/agenda_api.py、docs/runtime-api.md）
+    /api/waiting                             「在等你的」總表（ADR 0075；runtime/waiting.py）：只讀
+    /api/settings/procs, …/procs/<n>/stop    SYNOX 開的外部程式（ADR 0075；web/procs_api.py）：停只收這台電腦＋確認
     /api/runtime/...                擁有者：主控面板（心跳、常駐助理、soul.md、任務狀態；合約 docs/runtime-api.md，
                                     `PUT /api/runtime/soul` 是唯一收 PUT 的）
     POST /api/settings/channels/telegram|discord   {"token"}：跟精靈一樣先驗（getMe）再存；重開 SYNOX 才生效
@@ -165,8 +167,8 @@ LOGIN_FORMS_MAX = 200
 LOGIN_HOW = ("在跑 SYNOX 的這台電腦上雙擊桌面的「SYNOX」捷徑（或 SYNOX 資料夾裡的 Open-SYNOX.bat）會打開新的登入連結；"
              "有接 Telegram／Discord 的話，也可以跟 bot 打 /web。")
 # 效期依發連結的地方不同（聊天、捷徑：TOKEN_TTL；托盤：tray/logic.LINK_TTL，ADR 0070）：兌換時已經看不出是哪一種，兩種都說
-LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {days} 天內有效；托盤「打開網頁介面」的只有 {mins} 分鐘），或打錯了。"
-             .format(days=int(TOKEN_TTL // 86400), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
+LOGIN_BAD = ("這個連結用過了、過期了（聊天或捷徑拿的連結 {chat} 分鐘內有效；托盤「打開網頁介面」的 {mins} 分鐘），或打錯了。"
+             .format(chat=max(1, int(TOKEN_TTL // 60)), mins=max(1, int(TRAY_LINK_TTL // 60))) + LOGIN_HOW)
 CSRF_HEADER = "x-synox-csrf"
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 MAX_BODY = 256 * 1024
@@ -383,6 +385,11 @@ class WebUI:
         from synox.web.chatmedia import ChatMedia
         self.chats.media = ChatMedia(os.path.join(data, "web_chats", "media"), vault)   # 工具回覆帶的圖（chatmedia.py）
         self.chats.on_drop = self._forget_thread          # 整段對話沒了（擠掉、徹底刪除）：AI 對那段的記憶一起忘掉
+        self.chats.private_alive = self._private_alive    # 隱私瀏覽（ADR 0078）：那一段還開著才收它的訊息
+        from synox import privacy
+        reg = privacy.of(app)
+        if reg is not None:
+            reg.on_end.append(self._private_ended)        # 隱私段結束：那段的訊息從記憶體拿掉、說一句（不存）
         from synox.web.uploads import UploadStore
         self.uploads = UploadStore(clock=clock)          # 對話的附件：只在記憶體（web/uploads.py）
         self.prefs = toolpage.UserPrefs(os.path.join(data, "web_prefs"), vault)   # 每個人的工具頁排版、外觀
@@ -753,9 +760,14 @@ class WebUI:
     # 舊的 /packs/<name>/panel（同源、靠 cookie）拿掉了：留著就是一個「直接開網址就同源跑作者 JS」的門。
 
     def _drop_session(self, sid: Optional[str]) -> None:
-        """登出（含重新登入時換掉舊的）：那個登入發的面板票一起作廢。"""
+        """登出（含重新登入時換掉舊的）：那個登入發的面板票一起作廢；它開的隱私瀏覽一起結束（ADR 0078）。"""
         if sid:
             self.panel_tickets.drop_session(digest(sid))
+            old = self.sessions.get(sid)
+            from synox import privacy
+            reg = privacy.of(self.app)
+            if old is not None and reg is not None:
+                reg.end_surface(web_origin(old).surface, privacy.LOGOUT)
         self.sessions.drop(sid)
 
     def panel_ticket(self, user, name: str, headers: Dict[str, str]) -> Resp:
@@ -945,6 +957,14 @@ class WebUI:
             return autostart_api.route(self, user, method, path, headers, body)
         if path == "/api/settings/restart":            # 🔄 重新啟動 SYNOX（只有擁有者；web/restart.py）
             return restart_api.route(self, user, method, path, body)
+        from synox.web import procs_api
+        if procs_api.handles(method, path):            # 外部程式清單（ADR 0075）：擁有者；停只收這台電腦＋確認（解鎖在上面）
+            return procs_api.route(self, user, method, path, headers, body)
+        if path == "/api/waiting":                     # 「在等你的」總表（ADR 0075）：只有 GET、沒有任何動作；不是這台電腦只給名字與狀態
+            if method != "GET":
+                return _err(405, "只收 GET。")
+            from synox.runtime import waiting
+            return _json(200, waiting.collect(self.app, user, full=_local_request(self, headers)))
         if path.startswith("/api/runtime/"):          # 主控面板：常駐助理／心跳／任務（docs/runtime-api.md；含 PUT）
             from synox.runtime import web_api as runtime_api
             return runtime_api.route(self, user, method, path, body)
@@ -970,6 +990,9 @@ class WebUI:
             m = re.match(r"^/api/chat/([a-z0-9]+)/events$", path)
             if m:
                 return self.events(user, m.group(1), (query.get("since") or ["0"])[0])
+            m = re.match(r"^/api/chat/([a-z0-9]+)/file/([A-Za-z0-9_-]{8,40})$", path)
+            if m:
+                return self.chat_file(user, m.group(1), m.group(2))
             m = re.match(r"^/api/chat/([a-z0-9]+)/image/([A-Za-z0-9_-]{8,40})$", path)
             if m:
                 return self.chat_image(user, m.group(1), m.group(2))
@@ -1012,6 +1035,8 @@ class WebUI:
                 return _json(200, api_commands.help_view(self.app, user))
             if path == "/api/aliases":                # 設定 →「⌨️ 我的指令」
                 return _json(*api_commands.get(self.app, user))
+            if path == "/api/trigger_picks":          # 同一頁「觸發詞撞到時」（docs/adr/0079）
+                return _json(*api_commands.trigger_picks(self.app, user))
             return _err(404, "沒有這個 API。")
         if method != "POST":
             return _err(405, "只收 GET、POST。")
@@ -1066,6 +1091,8 @@ class WebUI:
             return self.local_reload(user, data)
         if path == "/api/settings/llm/models":             # 來源目錄上的來源：列模型（會連使用者填的網址，所以是 POST）
             return self.llm_models(user, data)
+        if path == "/api/settings/agent/workers":          # 小幫手同時跑幾個（擁有者 2026-12-29 決定預設不限）
+            return self.save_workers(user, data)
         if path == "/api/settings/llm/waterfall":          # 備援（docs/adr/0046）
             return self.save_waterfall(user, data)
         if path == "/api/settings/channels/telegram":
@@ -1113,6 +1140,8 @@ class WebUI:
             return _json(*api_commands.save(self.app, user, data))
         if path == "/api/aliases/preview":
             return _json(*api_commands.preview(self.app, user, data))
+        if path == "/api/trigger_picks":
+            return _json(*api_commands.trigger_picks_save(self.app, user, data))
         return _err(404, "沒有這個 API。")
 
     # ── 我 ───────────────────────────────────────────────────────────
@@ -1185,8 +1214,14 @@ class WebUI:
             since_n = max(0, int(since))
         except ValueError:
             since_n = 0
-        messages, rev = self.chats.events(user.tg_id, chat_id, since_n)
-        return _json(200, {"messages": messages, "rev": rev})
+        tag = self._private_tag(user, chat_id)
+        if tag:                                           # 開那一段的登入還在看：不算「關掉網頁」（ADR 0078）
+            from synox import privacy
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.seen(tag)
+        messages, rev = self.chats.events(user.tg_id, chat_id, since_n, private_ok=tag)
+        return _json(200, {"messages": messages, "rev": rev, "private": self._private_state(user, chat_id)})
 
     def chat_image(self, user, chat_id: str, image_id: str) -> Resp:
         """工具回覆帶的圖（chatmedia.py）：只給這個人、這段對話裡真的有這張圖的訊息。網頁用 <img src> 拿，不 inline 進 DOM；
@@ -1207,8 +1242,96 @@ class WebUI:
                      ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
                      ("Content-Disposition", "inline")], data
 
+    def chat_file(self, user, chat_id: str, file_id: str) -> Resp:
+        """工具回傳的檔案（ADR 0074）：只給這個人、這段對話裡真的有這個檔的訊息。一律當附件下載
+        （application/octet-stream＋attachment、nosniff、CSP 什麼都不准＋sandbox），瀏覽器不會在頁面裡打開它。"""
+        chat = self._chat(user, chat_id)
+        media = self.chats.media
+        if chat is None or media is None:
+            return _err(404, "沒有這個檔。")
+        if not any(i.get("id") == file_id for m in chat.get("messages") or [] for i in (m.get("files") or [])
+                   if isinstance(i, dict)):
+            return _err(404, "沒有這個檔。")
+        got = media.get_file(user.tg_id, file_id)
+        if got is None:
+            return _err(404, "沒有這個檔。")
+        name, _mime, data = got
+        from urllib.parse import quote
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:100] or "file"
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+        return 200, [("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Cache-Control", "private, no-store"), ("Content-Type", "application/octet-stream"),
+                     ("Content-Security-Policy", "default-src 'none'; sandbox"),
+                     ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
+                     ("Content-Disposition", disposition)], data
+
     def channel(self, user, chat_id: str) -> WebChannel:
-        return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home)
+        return WebChannel(self.chats, user.tg_id, chat_id, home=self.app.home, private_tag=self._private_tag(user, chat_id))
+
+    # ── 隱私瀏覽（ADR 0078，synox/privacy）────────────────────────────────
+
+    def _private_alive(self, tag: str) -> bool:
+        from synox import privacy
+        reg = privacy.of(self.app)
+        return reg is not None and reg.alive(tag)
+
+    def _private_session(self, user, chat_id: str):
+        from synox import privacy
+        reg = privacy.of(self.app)
+        return reg.find("web", user.tg_id, chat_id) if reg is not None else None
+
+    def _private_tag(self, user, chat_id: str) -> Optional[str]:
+        """這個請求（這台電腦、開那一段的那個登入）看得到的隱私段代號；這段沒開或不是那個登入＝None。"""
+        s = self._private_session(user, chat_id)
+        o = guard_origin.current()
+        if s is None or o.kind != "web" or o.local is not True or o.surface != s.surface:
+            return None
+        return s.tag
+
+    def _private_blocked(self, user, chat_id: str) -> Optional[Resp]:
+        """這段在隱私瀏覽中、而這個請求不是開它的那個登入：拒（別的登入、手機、對外網址都不能看、不能打字）。"""
+        if self._private_session(user, chat_id) is not None and self._private_tag(user, chat_id) is None:
+            from synox.privacy import texts
+            return _err(409, texts.t("other_login", texts.lang_of()))
+        return None
+
+    def _private_ended(self, session, reason: str) -> None:
+        """隱私段結束：那段的訊息從記憶體拿掉，說一句不存的（`/private off` 自己會說）。"""
+        if session.channel != "web":
+            return
+        n = self.chats.purge_private(session.user_id, session.base, session.tag)
+        if reason != "off" and self.chats.get(session.user_id, session.base) is not None:
+            from synox import privacy
+            from synox.privacy import texts
+            from synox.web.chats import TRANSIENT
+            self.chats.append(session.user_id, session.base, "note",
+                              texts.t("ended_" + reason, texts.lang_of(), hours=privacy.MAX_S // 3600),
+                              private=TRANSIENT)
+        logging.info("[WEB] private browsing ended (%s): %d message(s) cleared from memory", reason, n)
+
+    def _private_state(self, user, chat_id: str) -> dict:
+        """events 帶的隱私瀏覽狀態（給 static/privacy.js）：字由伺服器照 lang.txt 給，網頁只用 textContent 畫。"""
+        from synox import privacy
+        from synox.privacy import commands as private_cmd
+        from synox.privacy import texts
+        lang = texts.lang_of()
+        s = self._private_session(user, chat_id)
+        if s is not None:
+            if self._private_tag(user, chat_id) is None:
+                return {"on": True, "mine": False, "text": texts.t("other_login", lang)}
+            return {**s.public(self._clock()), "mine": True, "title": texts.t("banner_title", lang),
+                    "lines": [texts.t("ai_sees", lang) + " " + private_cmd._ai_line(self.app, lang),
+                              texts.t("banner_saved", lang, idle=privacy.IDLE_S // 60),
+                              texts.t("banner_kept", lang)],
+                    "end": texts.t("button_end", lang), "command": "/private off"}
+        o = guard_origin.current()
+        can = privacy.of(self.app) is not None and o.local is True and self.is_owner(user) and \
+            chat_id not in (TOOLS_CHAT, MOTHER_CHAT)
+        out = {"on": False, "can": bool(can)}
+        if can:
+            out.update({"label": texts.t("button_start", lang), "title": texts.t("button_start_title", lang),
+                        "command": "/private on"})
+        return out
 
     def chat_upload(self, user, chat_id: str, body: bytes, headers: Optional[Dict[str, str]], *, drop: bool) -> Resp:
         """對話的附件（web/uploads.py）：原始位元組放 body，檔名放 X-SYNOX-Filename（encodeURIComponent 過的）。
@@ -1219,6 +1342,9 @@ class WebUI:
             return _err(404, "沒有這段對話（常駐助理不收附件）。")
         if chat.get("archived"):
             return _err(409, "這段對話封存了：先還原才能繼續。")
+        blocked = self._private_blocked(user, chat_id)
+        if blocked is not None:
+            return blocked
         from synox.web import uploads
         if drop:
             try:
@@ -1247,9 +1373,13 @@ class WebUI:
             return _err(400, f"太長了（最多 {MAX_TEXT} 字）。")
         if (self._chat(user, chat_id) or {}).get("archived"):
             return _err(409, "這段對話封存了：先還原才能繼續。")
+        blocked = self._private_blocked(user, chat_id)       # 隱私瀏覽（ADR 0078）：只有開它的那個登入能打字
+        if blocked is not None:
+            return blocked
+        tag = self._private_tag(user, chat_id)
         target = None
         if data.get("reply_to") not in (None, ""):          # 回覆某一則：只能是這一段對話裡、還在的訊息（web/chats.py）
-            target = self.chats.reply_target(user.tg_id, chat_id, data.get("reply_to"))
+            target = self.chats.reply_target(user.tg_id, chat_id, data.get("reply_to"), private_ok=tag)
             if target is None:
                 return _err(400, "要回覆的那則訊息不在這段對話裡（可能刪掉或太舊了）。")
         files = self.uploads.take(user.tg_id, chat_id, ids) if ids else []
@@ -1259,7 +1389,8 @@ class WebUI:
         shown = (mask_code(text) + ("\n" if text and files else "") + placeholder(files)).strip()
         reply_to = ({"id": target["id"], "from": target.get("from", ""), "excerpt": excerpt(target.get("text", ""))}
                     if target else None)
-        self.chats.append(user.tg_id, chat_id, "me", shown, reply_to=reply_to)   # 驗證碼不進對話紀錄（ADR 0025 §5.3）；附件只留名字
+        self.chats.append(user.tg_id, chat_id, "me", shown, reply_to=reply_to,   # 驗證碼不進對話紀錄（ADR 0025 §5.3）；附件只留名字
+                          private=tag)                                      # 隱私瀏覽：只在記憶體（ADR 0078）
         quote = reply_quote(target) if target else None      # 給 AI 的引用（agent/quote.py）
         if chat_id == MOTHER_CHAT:
             return self._send_mother(user, text, quote)
@@ -1272,7 +1403,13 @@ class WebUI:
             channel.reply_to_id = target["id"]       # 回覆的是哪一則（AI 問使用者的「我正在聽」，agent/ask.py，docs/adr/0059）
         said = text or "（使用者只傳了附件）"
         inbound = Inbound(WEB, user.tg_id, user.tg_id, said, username=user.username or "web", sent_at=time.time())
-        route = self.app.dispatcher.handle(channel, inbound)
+        from synox import privacy
+        if tag:
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.touch(tag)
+        with privacy.quiet_logs(bool(tag)):                  # 隱私瀏覽：[ROUTE] 那一行不印打的字（ADR 0078）
+            route = self.app.dispatcher.handle(channel, inbound)
         return _json(200, {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)})
 
     def _send_mother(self, user, text: str, quote=None) -> Resp:
@@ -1303,18 +1440,28 @@ class WebUI:
             message_id = int(data.get("message_id"))
         except (TypeError, ValueError):
             return _err(400, "message_id 要是數字。")
+        blocked = self._private_blocked(user, chat_id)       # 隱私瀏覽（ADR 0078）：只有開它的那個登入能按
+        if blocked is not None:
+            return blocked
+        tag = self._private_tag(user, chat_id)
         callback = str(data.get("data") or "")
-        msg = self.chats.has_button(user.tg_id, chat_id, message_id, callback)
+        msg = self.chats.has_button(user.tg_id, chat_id, message_id, callback, private_ok=tag)
         if msg is None:
             return _err(409, "這顆按鈕已經不在了（可能按過或過期了）。")
         label = next((b.get("text", "") for row in msg.get("buttons") or [] for b in row
                       if b.get("data") == callback), "")
-        self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」")
+        self.chats.append(user.tg_id, chat_id, "note", f"你按了「{label}」", private=tag)
         cb = CallbackInfo(chat_id=user.tg_id, message_id=message_id, cq_id="web", clicker_id=user.tg_id,
                           data=callback, text=msg.get("text", ""), message_date=float(msg.get("at") or time.time()))
         channel = self.channel(user, chat_id)
-        route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
-                                                            username=user.username or "web"))
+        from synox import privacy
+        if tag:
+            reg = privacy.of(self.app)
+            if reg is not None:
+                reg.touch(tag)
+        with privacy.quiet_logs(bool(tag)):
+            route = self.app.dispatcher.handle(channel, Inbound(WEB, user.tg_id, user.tg_id, button=cb,
+                                                                username=user.username or "web"))
         out = {"ok": True, "route": getattr(route, "kind", ""), "rev": self.chats.rev(user.tg_id)}
         listen = getattr(channel, "listen_reply", None)   # 按了〔我自己輸入〕：畫面把輸入框接成回覆那一則（docs/adr/0059）
         if isinstance(listen, dict) and isinstance(listen.get("id"), int):
@@ -1671,6 +1818,7 @@ class WebUI:
             out["ai_budget"] = {"used": round(budget.month_usd(user.tg_id), 4), "limit": budget.limit(user.tg_id)}
         if not self.is_owner(user):
             return out
+        out["workers"] = self._workers_view()
         from synox.wizard import logic
         llm = dict(self.config.llm or {})
         out["llm"] = {"kind": llm.get("kind", "none"), "model": llm.get("model", ""),
@@ -1943,6 +2091,49 @@ class WebUI:
         logging.info("[WEB] waterfall saved by the owner: mode=%s backups=%d", mode, len(backups))
         return _json(200, {"ok": True, "waterfall": view,
                            "message": view["status"] + ("" if applied.get("applied") else "　" + applied["message"])})
+
+    def _workers_view(self) -> dict:
+        """設定頁「小幫手同時跑幾個」：現在的值（0＝不限）與小幫手開了沒（agent.subagents）。"""
+        from synox.agent import delegate
+        loop = self.app.extras.get("synox_agent")
+        agent = getattr(loop, "agent", None)
+        if not isinstance(agent, dict):
+            from synox.config import parse_agent
+            agent, _problems = parse_agent((getattr(self.config, "raw", None) or {}).get("agent") or {})
+        return {"parallel": delegate.parallel_limit(agent), "subagents": agent.get("subagents") is True,
+                "max": 5}
+
+    def save_workers(self, user, data: dict) -> Resp:
+        """POST /api/settings/agent/workers {"parallel": 0–5}：0＝不限（預設）、1＝一次一個（低效能電腦，整個 SYNOX 排隊）。
+        只給擁有者；寫 config.json 的 agent.subagent_parallel，馬上生效（下一次派工起）。"""
+        denied = self._owner_only(user)
+        if denied:
+            return denied
+        value = data.get("parallel")
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 5:
+            return _err(400, "parallel 要是 0–5 的整數（0＝不限、1＝一次一個）。")
+        from synox.wizard import logic
+        cfg = logic.read_existing(self.config_path)
+        agent_cfg = dict(cfg.get("agent") or {})
+        if value == 0:
+            agent_cfg.pop("subagent_parallel", None)       # 0＝預設：不寫（config.json 保持乾淨）
+        else:
+            agent_cfg["subagent_parallel"] = value
+        if agent_cfg:
+            cfg["agent"] = agent_cfg
+        else:
+            cfg.pop("agent", None)
+        logic.write_config(self.config_path, cfg)
+        loop = self.app.extras.get("synox_agent")
+        if isinstance(getattr(loop, "agent", None), dict):
+            loop.agent["subagent_parallel"] = value
+        raw = getattr(self.config, "raw", None)
+        if isinstance(raw, dict):
+            raw.setdefault("agent", {})
+            if isinstance(raw["agent"], dict):
+                raw["agent"]["subagent_parallel"] = value
+        logging.info("[WEB] subagent_parallel set to %d by the owner", value)
+        return _json(200, {"ok": True, "workers": self._workers_view()})
 
     def save_llm(self, user, data: dict) -> Resp:
         denied = self._owner_only(user)

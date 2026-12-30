@@ -92,13 +92,16 @@ def ask_spec() -> ToolSpec:
         ASK_USER,
         "要使用者在幾個做法裡選一個、或要他回答一個短問題時呼叫：寫一句問題和 2～5 個選項（每個是使用者會說的一句短話），"
         "系統把選項畫成按鈕，最後一定多一顆「我自己輸入」。呼叫之後這一輪就結束；使用者的回答會在下一輪交給你。"
-        "不要再把選項寫成一大段文字；不要用它要驗證碼、密碼或金鑰；危險的動作不用問，直接呼叫那個工具（系統會出確認卡）。",
+        "不要再把選項寫成一大段文字；不要用它要驗證碼、密碼或金鑰；危險的動作不用問，直接呼叫那個工具（系統會出確認卡）。"
+        "一輪只問一題：缺好幾樣資料就寫在同一題裡一次問完；有建議的做法就用 recommended 標出來。",
         {"type": "object",
          "properties": {
              "question": {"type": "string", "maxLength": ASK_QUESTION_MAX, "description": "問題（一兩句）"},
              "options": {"type": "array", "maxItems": ASK_OPTIONS_MAX,
                          "items": {"type": "string", "maxLength": ASK_LABEL_MAX},
-                         "description": "選項，每個一句短話（例如「先刪錯的再重記」）；沒有固定選項可以不給"}},
+                         "description": "選項，每個一句短話（例如「先刪錯的再重記」）；沒有固定選項可以不給"},
+             "recommended": {"type": "integer", "minimum": 1, "maximum": ASK_OPTIONS_MAX,
+                             "description": "你建議的是第幾個選項（從 1 開始；按鈕會標 ⭐）。只是建議，使用者不按就不會套用"}},
          "required": ["question"], "additionalProperties": False})
 
 

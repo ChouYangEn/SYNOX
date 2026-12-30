@@ -12,6 +12,9 @@
 
 事件的認法跟 SYNOX 讀長工作輸出的那一份一樣（一行最多 4096 字元、progress 要遞增、不認得的種類忽略、事件不會被當成結果）。
 這裡只看、不改任何東西；`--exec` 會真的跑你給的程式（你自己的程式；有逾時、整棵收掉）。
+
+結果帶 "files"（回傳檔案，ADR 0074）：--output 只看形狀與檔名；--exec 另外給程式一個暫時的 SYNOX_OUT_DIR，
+跑完照 SYNOX 一樣的規則（packs/outfiles.collect：只收那個資料夾正下方、不是連結、白名單類型、內容對得上）逐個檢查，看完刪掉。
 """
 
 from __future__ import annotations
@@ -185,12 +188,14 @@ def _l1(rep: Report, res: dict, at: int, total_lines: int, exit_code: Optional[i
             rep.problems.append("\"failure\" 要是 {\"v\": 1, …}")
         elif res.get("code") not in author.FAILURE_CODES:
             rep.problems.append(f"失敗信封 v1 的 code {res.get('code')!r} 不在固定的類別碼裡（SYNOX 當 unclassified）")
+    _card(rep, res)
     for key in ("message", "error"):
         if key in res and not isinstance(res[key], str):
             rep.problems.append(f"結果的 \"{key}\" 要是字串")
     if at != total_lines:
         rep.notes.append(f"結果（第 {at} 行）後面還有 {total_lines - at} 行：SYNOX 取最後一個不是事件的 JSON 行，"
                          "但結果放最後一行最不會出錯")
+    _files(rep, res)
     if len(rep.problems) == before:
         rep.level = "L1"
         rep.passed.append(f"第 {at} 行是結果信封" + (f"（ok: {str(ok).lower()}）" if isinstance(ok, bool) else "") + "——L1")
@@ -209,6 +214,60 @@ def _l1(rep: Report, res: dict, at: int, total_lines: int, exit_code: Optional[i
         rep.notes.append("有 status 卻沒有 job_id：L3 的回覆要兩個都有")
 
 
+def _files(rep: Report, res: dict) -> None:
+    """結果信封的 "files"（ADR 0074）：形狀與檔名（--exec 另外看檔本身）。"""
+    if "files" not in res:
+        return
+    from synox.packs import outfiles
+    spec = res.get("files")
+    if not isinstance(spec, list) or not spec:
+        rep.problems.append("\"files\" 要是不空的清單（檔名，或 {\"name\": 檔名, \"caption\": 說明}）")
+        return
+    if res.get("ok") is False:
+        rep.notes.append("失敗的結果帶 files：SYNOX 不會送（只有成功的結果才送檔）")
+    if len(spec) > outfiles.MAX_FILES:
+        rep.problems.append(f"一次最多 {outfiles.MAX_FILES} 個檔（SYNOX 後面的不送）")
+    for i, item in enumerate(spec, 1):
+        name = item.get("name", item.get("path")) if isinstance(item, dict) else item
+        if not isinstance(name, str):
+            rep.problems.append(f"files 第 {i} 項要是檔名，或 {{\"name\": 檔名, \"caption\": 說明}}")
+            continue
+        if os.path.isabs(name):
+            rep.notes.append(f"files 第 {i} 項是絕對路徑：只有在 SYNOX_OUT_DIR 正下方才收；給檔名就好（結果裡不要放本機路徑）")
+            name = os.path.basename(name)
+        problem = outfiles.name_problem(name)
+        if problem:
+            rep.problems.append(f"files 第 {i} 項 {name!r}：{problem}")
+    rep.notes.append("有 files：pack.json 那個指令要寫 \"files\": true，SYNOX 才給輸出資料夾、才送檔")
+
+
+def check_out_dir(rep: Report, out_dir: str) -> None:
+    """--exec 跑完：照 SYNOX 的規則把 files 指的檔逐個檢查一次（outfiles.collect），看完整個資料夾刪掉。"""
+    from synox.packs import outfiles
+    try:
+        spec = (rep.result or {}).get("files") if isinstance(rep.result, dict) else None
+        if spec is None or (rep.result or {}).get("ok") is False:
+            return
+        files, problems, _codes = outfiles.collect(out_dir, spec)
+        rep.problems.extend(problems)
+        if files:
+            rep.passed.append(f"{len(files)} 個檔都過了 SYNOX 的檢查（" + "、".join(f.name for f in files) + "）")
+    finally:
+        outfiles.remove(out_dir)
+
+
+def _card(rep: Report, res: dict) -> None:
+    """結果信封的 "card"（聊天裡的摘要卡，ADR 0077）：照 SYNOX 同一份規則（packs/cards.problems）看形狀。"""
+    if "card" not in res:
+        return
+    from synox.packs import cards as pack_cards
+    if res.get("ok") is False:
+        rep.notes.append("失敗的結果帶 card：SYNOX 不會畫（只有成功的結果才畫卡）")
+    rep.problems.extend(f"card：{p}" for p in pack_cards.problems(res.get("card")))
+    rep.notes.append("有 card：pack.json 那個指令要寫 \"card\": true，SYNOX 才畫；按鈕的指令要列在 \"cards\": {\"actions\": [...]}"
+                     "（synox-sdk check <資料夾> 會對照）")
+
+
 def _l2(rep: Report, lines: List[str], event_after_result: bool) -> None:
     if not rep.events:
         rep.notes.append("沒有進度事件：跑得久的話先印 {\"synox\": \"progress\", \"progress\": 1, \"total\": 10}（印完 flush）就是 L2")
@@ -224,9 +283,11 @@ def _l2(rep: Report, lines: List[str], event_after_result: bool) -> None:
         rep.passed.append(f"{rep.events} 行進度事件格式都對（但還沒有結果信封，所以算不到 L2）")
 
 
-def run_and_capture(argv: Sequence[str], *, timeout: float = EXEC_TIMEOUT, cwd: Optional[str] = None):
+def run_and_capture(argv: Sequence[str], *, timeout: float = EXEC_TIMEOUT, cwd: Optional[str] = None,
+                    extra_env: Optional[Dict[str, str]] = None):
     """跑一次（stdout＋stderr 併成一份，跟 SYNOX 一樣；stdin 接 DEVNULL；PYTHONUNBUFFERED=1）。回 (輸出, 結束碼)；逾時結束碼 None。"""
     env = dict(os.environ)
+    env.update(extra_env or {})
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
     kwargs: Dict[str, Any] = {}
@@ -268,10 +329,19 @@ def read_output_file(path: str) -> str:
 
 
 def check_command(argv: Sequence[str], *, timeout: float = EXEC_TIMEOUT, cwd: Optional[str] = None) -> Report:
-    out, code = run_and_capture(argv, timeout=timeout, cwd=cwd)
-    rep = check_output(out, code)
-    if code is None:
-        rep.problems.append(f"跑超過 {timeout:g} 秒被停掉（--timeout 可以調）")
+    """跑一次再檢查。給程式一個暫時的輸出資料夾（SYNOX_OUT_DIR，ADR 0074），結果帶 files 就照 SYNOX 的規則看檔，看完刪掉。"""
+    import tempfile
+    from synox.packs import outfiles
+    base = tempfile.mkdtemp(prefix="synox-check-")
+    try:
+        out_dir = outfiles.new_dir(base)
+        out, code = run_and_capture(argv, timeout=timeout, cwd=cwd, extra_env={outfiles.OUT_ENV: out_dir})
+        rep = check_output(out, code)
+        if code is None:
+            rep.problems.append(f"跑超過 {timeout:g} 秒被停掉（--timeout 可以調）")
+        check_out_dir(rep, out_dir)
+    finally:
+        outfiles._rm_tree(base)
     return rep
 
 
@@ -292,4 +362,4 @@ def main_check(args, out=None) -> int:
     return 0 if rep.ok else 1
 
 
-__all__ = ["Report", "check_command", "check_output", "main_check", "read_output_file", "run_and_capture"]
+__all__ = ["Report", "check_command", "check_out_dir", "check_output", "main_check", "read_output_file", "run_and_capture"]

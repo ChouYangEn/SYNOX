@@ -499,3 +499,16 @@ def test_install_card_shows_official_trust_instead_of_a_choice():
     html = open(os.path.join(ROOT, "src", "synox", "web", "static", "app.html"), encoding="utf-8").read()
     i = html.index("if (s.trust_fixed)")
     assert html.index('var sel = el("select");', i) > i and "return null;" in html[i:i + 300]
+
+
+def test_not_official_says_you_are_responsible_and_external_sources_warn():
+    """擁有者 2026-12-29 決定：裝不是官方的工具、用外部來源時都要明確警告。
+    不是官方的（作者簽章、沒有簽章）報告上一定有「由你自己負責」；官方的沒有；連接的本機服務、遠端 MCP 也有警告。"""
+    from synox.packs import link
+    assert signing.OWN_RISK in signing.TEXTS[signing.NONE] and signing.OWN_RISK in signing.TEXTS[signing.AUTHOR]
+    assert signing.OWN_RISK not in signing.TEXTS[signing.OFFICIAL]
+    assert "由你自己負責" in link._no_signature().text
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "src", "synox", "web", "static", "app.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert "⚠️ 外部來源：這些工具在「" in page and "不是官方的就由你自己負責" in page

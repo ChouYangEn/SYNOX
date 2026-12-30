@@ -7,6 +7,7 @@
     python -m synox links show <名字>             改過了（changed）的細節：改了哪些檔、pack.json 改了什麼（紅字）、要跑的程式
     python -m synox links reapprove <名字> [--trust-publisher NAME]
     python -m synox links writer <名字> on|off   寫入權（預設關）
+    python -m synox links output-alive <名字> on|off   長工作「有在印東西就算活著」（預設關；暫定，ADR 0067）
 
 - 發行者每次連接、重新核准都要輸入（沒給 --trust-publisher 就問一次；非互動又沒給＝拒）。
 - 手機驗證器：開著「危險的動作要先解鎖」、或要開寫入權時，在這裡問 6 位數（碼只交給驗證器核對，不印、不存）。
@@ -178,6 +179,8 @@ def cmd_links(args, config, config_path: str, console: Console) -> int:
             out(f"{i['status_text']}  {i['name']}　寫入權：{i['writer_text']}　{i['source']}")
             if i["detail"]:
                 out(f"    {i['detail']}")
+            if i.get("long"):
+                out(f"    長工作：{i['output_alive_text']}（python -m synox links output-alive {i['name']} on|off）")
             if not i["in_dirs"]:
                 out("    ⚠️ 不在 config.json 的 packs.dirs 裡：不會載入（重新連接一次，或取消連接）")
         return 0
@@ -252,6 +255,20 @@ def cmd_links(args, config, config_path: str, console: Console) -> int:
             out(f"❌ {e}")
             return 2
         out(f"✍️ {name} 的寫入權：{pack_link.WRITER_TEXT[on]}（馬上生效）")
+        return 0
+    if action == "output-alive":
+        state = getattr(args, "state", None)
+        if state not in ("on", "off"):
+            out("❌ 要寫 on 或 off（python -m synox links output-alive <名字> on|off）")
+            return 2
+        on = state == "on"
+        u = console.unlock(writer=True) if on else None
+        try:
+            pack_link.set_output_alive(data_dir, name, on, by=_owner(config), via=VIA, unlock=u)
+        except pack_link.LinkError as e:
+            out(f"❌ {e}")
+            return 2
+        out(f"⏳ {name} 的長工作：{pack_link.OUTPUT_ALIVE_TEXT[on]}（下一次叫的長工作起生效；最長能跑多久的上限不變）")
         return 0
     out(f"❌ 不認得 {action}")
     return 2

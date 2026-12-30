@@ -105,7 +105,9 @@ gh release download <tag> -R ChouYangEn/SYNOX -p "SYNOX-Setup-*.exe" -D dist    
 - `release.py sign` 會在終端機上**問密語**（打字不顯示）。不在終端機上跑（腳本）時改讀環境變數 `SYNOX_RELEASE_KEY_PASSWORD`。
   `--key` 也可以改用環境變數 `SYNOX_RELEASE_KEY_FILE`（放路徑）。
 - 寫出 `dist\SHA256SUMS.txt`、`dist\release.json`、`dist\release.json.sig`；安全修正加 `--security`。`dist\` 裡要先有 `SYNOX-<版本>.zip`。
-- 上傳四個檔：`SYNOX-<版本>.zip`、`SHA256SUMS.txt`、`release.json`、`release.json.sig`。
+- `sign` 也會把「簽好的檔案清單」放進 ZIP（`SYNOX/setup/signed-files.json`＋`.sig`，同一把發佈鑰匙；SYNOX 每次開機拿它自檢，
+  [selfcheck.md](selfcheck.md)、[adr/0080](adr/0080-startup-selfcheck.md)），另寫 `dist\signed-files.json(.sig)`。**先 make_zip 再 sign**，簽完 ZIP 不要再動。
+- 上傳六個檔：`SYNOX-<版本>.zip`、`SHA256SUMS.txt`、`release.json`、`release.json.sig`、`signed-files.json`、`signed-files.json.sig`。
 - `release.py sign --key D:\keys\synox-release.pem --show-public` 只印公鑰（對照 `RELEASE_PUBLIC_KEYS` 貼對沒）。
 
 ## 6. 給其他作者

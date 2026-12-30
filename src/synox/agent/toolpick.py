@@ -100,10 +100,16 @@ def keep_for(app) -> Tuple[str, ...]:
     return index.keep_prefixes(app)
 
 
-def pick_for(app, tools: Sequence[ToolSpec], query: str, limit: int, also: Iterable[str] = ()) -> List[ToolSpec]:
-    """pick＋這個 app 的 keep（keep_for）＋觸發字（index.trigger_map）。also＝這一輪另外一定要給的開頭（例如自訂名字）。"""
+def pick_for(app, tools: Sequence[ToolSpec], query: str, limit: int, also: Iterable[str] = (),
+             drop: Iterable[str] = ()) -> List[ToolSpec]:
+    """pick＋這個 app 的 keep（keep_for）＋觸發字（index.trigger_map）。also＝這一輪另外一定要給的開頭（例如自訂名字）。
+    drop＝這一輪觸發字不算的開頭（觸發詞撞到、使用者選了別的，docs/adr/0079）；沒給＝跟以前一字不差。"""
     from synox.agent import index
-    return pick(tools, query, limit, keep=keep_for(app) + tuple(also or ()), triggers=index.trigger_map(app))
+    triggers = index.trigger_map(app)
+    gone = tuple(drop or ())
+    if gone:
+        triggers = {k: v for k, v in triggers.items() if k not in gone}
+    return pick(tools, query, limit, keep=keep_for(app) + tuple(also or ()), triggers=triggers)
 
 
 def outside(calls, offered: Sequence[ToolSpec], full: Sequence[ToolSpec]) -> List[str]:

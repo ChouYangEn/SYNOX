@@ -72,6 +72,8 @@ python scripts/make_zip.py --tools <SYNOX_Libs>/dist
 #   tools-<版本>.zip（先對 sha256，release-build.md）解開的 tools/ 資料夾（0.2.2-alpha.3 的 ZIP 帶到本機較舊的 dist）
 gh release download v0.2.2-alpha.1 -R $REPO -p 'SYNOX-Setup-*.exe' -D dist || true   # 有 exe 就一起簽進去
 python scripts/release.py sign --dist dist --key <repo 以外的私鑰檔> [--security] [--summary "一句白話"]
+#   sign 會自動把「簽好的檔案清單」放進 ZIP（SYNOX/setup/signed-files.json＋.sig，啟動時自檢用，ADR 0080），
+#   另寫 dist/signed-files.json(.sig)、release.json 多記 signed_files.sha256。不用多做任何事；ZIP 簽完不要再動（要動就重跑 sign）
 #   還沒有私鑰（創始維護者還沒 keygen）：照樣要 SHA256SUMS.txt。沒有 sign 時自己做：
 #   (cd dist && sha256sum SYNOX-0.2.2-alpha.1.zip > SHA256SUMS.txt)
 #   Windows：certutil -hashfile dist\SYNOX-0.2.2-alpha.1.zip SHA256
@@ -81,7 +83,7 @@ python scripts/release.py notes --version 0.2.2-alpha.1 [--exe] > dist/notes.md 
 
 # 6. 發佈成 pre-release（草稿已經在：上傳＋改說明＋公開；沒有草稿：gh release create）
 gh release upload v0.2.2-alpha.1 -R $REPO --clobber dist/SYNOX-0.2.2-alpha.1.zip dist/SHA256SUMS.txt \
-    dist/release.json dist/release.json.sig          # 沒有簽章就不傳後兩個
+    dist/release.json dist/release.json.sig dist/signed-files.json dist/signed-files.json.sig   # 沒有簽章就只傳前兩個
 gh release edit v0.2.2-alpha.1 -R $REPO --title "SYNOX 0.2.2-alpha.1" --notes-file dist/notes.md \
     --prerelease --draft=false
 #   沒有草稿時：gh release create v0.2.2-alpha.1 -R $REPO --verify-tag --prerelease \

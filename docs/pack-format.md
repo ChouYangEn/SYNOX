@@ -75,6 +75,8 @@ Web UI 設定頁上傳、點兩下 `.synoxpack`（精靈裡勾過的話，`Insta
 **簽章**：`synox-sdk zip` 之後可以 `synox-sdk sign <檔>.synoxpack --key <你的私鑰>.pem`，zip 裡多一個 `pack.sig.json`（其他每個檔的 sha256 清單＋Ed25519 簽章＋公鑰）。
 簽章檔 `pack.sig.json` 在**所有種類**的 pack 都允許（包括檔案有白名單的外觀包）：只認 pack 根目錄、一字不差的這個檔名，它不算 pack 的內容。
 安裝報告第一列是 SYNOX 自己驗出來的標章：✅ 官方（擁有者的鑰匙）／✍️ 作者簽章（你的鑰匙；不是官方）／⚠️ 不是官方（沒簽）／⛔ 被改過（驗不過，拒裝）。
+不是官方的（✍️、⚠️）標章旁邊一定寫「裝了就由你自己負責」；遠端 MCP（連到別人的伺服器）的報告多一行「⚠️ 外部來源」；連接的本機服務的報告也寫「做什麼由你自己負責」
+（擁有者 2026-12-29 決定：裝不是官方的工具、用外部來源時都要明確警告）。
 `name`、`title`、`summary`、`publisher`、SKILL.md 的 description 裡寫「官方」「official」「SYNOX」「✅」而不是官方鑰匙簽的 → 報告紅字（不拒裝）；
 安裝時 `title`／`summary`／`publisher` 不能有看不見的字元（雙向控制、零寬）或換行。細節：[adr/0028](adr/0028-pack-signatures-official-badge.md)、[sdk.md](sdk.md)「簽章」。
 官方工具的 `.synoxpack` 由 SYNOX 工具庫（SYNOX_Libs）的 `scripts/build.py` 產生，旁邊有一份目錄 `index.json`；
@@ -218,7 +220,7 @@ SYNOX 載入完所有工具後，把系統能力（提醒、排程…）和每�
 | 欄位 | 意思 | 規則（安裝時寫錯＝拒裝；已裝的寫壞了＝那一項當作沒寫、照樣載入） |
 |---|---|---|
 | `index` | AI 能力清單裡的那一行：「什麼時候找我」 | 一行、60 字內；沒寫＝用 `summary`（安裝報告提醒）。跟 `commands[].ai.scenario` 同一套檢查：不准網址、信箱、像在對 AI 下指令、要跳過確認、分隔符 |
-| `triggers` | 使用者說到這些字時，這個工具的指令優先排進這一輪 | 最多 12 個、每個 12 字內，同上的檢查。本地模型每輪只給一部分工具（`llm.max_tools`）時，命中觸發字的工具分數加很多、排在前面 |
+| `triggers` | 使用者說到這些字時，這個工具的指令優先排進這一輪 | 最多 12 個、每個 12 字內，同上的檢查。本地模型每輪只給一部分工具（`llm.max_tools`）時，命中觸發字的工具分數加很多、排在前面。**跟別的工具的觸發字重疊**（一樣，或一個包含另一個）：使用者說到時 SYNOX 先問他要用哪一個（可以記住），安裝報告也會提醒（[ADR 0079](adr/0079-ask-rules-and-trigger-conflicts.md)）；挑別人不常用的字比較好 |
 | `load` | `on_trigger`（預設：索引一行＋命中觸發字或字面相近才給工具規格）｜`on_call`（只有索引一行）｜`always`（每輪都給規格、挑工具時永遠保留） | `always` 只給**信任選「核心（core）」**的工具，規則同 `always` 欄位 |
 | `skill.file`、`skill.topics` | 說明書與主題檔：AI 先讀總表（`skill_read`），要細節再帶 `topic` 讀那一章 | 檔要存在、在工具資料夾裡（相對路徑、不能有 `..`）；`file` 要跟最上層的 `skill` 一樣（沒寫＝最上層的 `skill`）；主題名小寫英數字、`-`、`_`，最多 20 個。主題檔永遠不自動進 AI 的脈絡 |
 | `provides` | 能力代號（`工具.動作`），給能力自述與相依檢查 | 小寫英數字、`_`，至少一個點；最多 16 個 |
@@ -323,6 +325,7 @@ AI 呼叫 `skill_read(name)` 讀你的說明書，**你在這裡宣告的工具�
 | `commands[].effect` | cli 的每個 command：`READ`／`WRITE`／`DANGER`（大小寫都收）。`commands` 也可以放最上層（等於 `cli.commands`） |
 | `commands[].ai`、`commands[].confirm` | cli 的 command：`"ai": false`＝不給 AI 當工具；`"ai": {"scenario": "使用者說『記一下…』時"}`＝給 AI，附一句使用情境（120 字內、一行、不准網址或像指令的字；給 AI 的說明變成「用途。情境：…」，不放人打的用法，[ADR 0013](adr/0013-tool-scenario-descriptions.md)）；`"confirm": true`＝AI 呼叫前先送確認卡給人按（effect 照寫的算）。`confirm` 一定要是 true／false。synox_sdk 的 `@tool(ai=…, confirm=…, scenario=…)` 會產生。跟工具執行中回的 `needs_confirm`（下一列）並存 |
 | 回 `needs_confirm`（確認來回） | cli 工具最後一行印 `{"ok": true, "needs_confirm": true, "summary": "要刪 3 筆", "confirm_token": "…"}`（結束碼 0）→ SYNOX 出核准卡給下令的人（人打字、AI 呼叫都一樣），按 ✅ 用**同一組參數**重跑，那一次環境變數 `SYNOX_CONFIRMED=1`、`SYNOX_CONFIRM_TOKEN`＝你給的 `confirm_token`（只收英數字與 `. _ : -`、128 字內）；其他每一次都是 `SYNOX_CONFIRMED=0`（`cli.env` 寫了也會被蓋掉）。❌、過期、參數對不上＝不執行。任何語言都能用：自己讀這兩個環境變數。說明見 [sdk.md](sdk.md)「確認來回」 |
+| `cards`、`commands[].card`、成功信封的 `card`（聊天裡的摘要卡） | cli 工具：`"cards": {"actions": ["lunch_log"]}`＝卡上可以按的自己的指令（白名單，最多 8 個）；`"card": true`＝這個指令的結果可以帶一張卡。成功信封最上層 `"card": {"card": 1, "key", "title", "lines", "buttons", "done"}`：同一個 key＝同一張卡，之後原地改；只在私訊；按鈕＝使用者自己下那個指令（同一套權限）；卡的內容不給 AI。沒宣告 `card` 的指令照舊（`card` 當一般資料）。格式與上限見 [sdk.md「摘要卡（聊天）」](sdk.md)、[ADR 0077](adr/0077-summary-cards.md) |
 | 成功信封的 `ai`（給 AI 的結構化結果） | 成功時最後一行可以多帶 `"ai": {…}`（任何 JSON；SDK 0.2.4 的 `Ok(message, data, ai=…)`）。經 AI 呼叫時（以及 AI 發的核准卡按 ✅ 之後）交回 AI 的是 `message`＋一段精簡 JSON：有 `ai` 用它，沒有用 `data`，都沒有＝照舊（給人看的那幾行）。上限照 `llm.tool_result_chars`（沒有上限時 4000 字），太長結構化地截（清單留前幾項＋`{"_more": 剩幾項}`），一定是合法 JSON；使用者存的 secret 先遮掉；一樣包在第 5 關的分隔符裡。**人看到的不變**（`ai` 不進給人看的字）。說明見 [sdk.md](sdk.md)「給 AI 的結構化結果」 |
 | 失敗信封 v1 | 失敗時最後一行印 `{"ok": false, "error": "<人話原因>", "code": "<類別碼>", "failure": {"v": 1, "scope": …, "retry": {"ok": …, "after_s": …}, "remedy": {"kind": …, "id": …, "summary": …}, "diag": {…}}}`（結束碼 1）。`failure` 選填（舊的只有 `code` 照舊能用，SYNOX 依類別碼補預設值）；類別碼表、各欄位的意思與上限見 [tool-health.md](tool-health.md)。SYNOX 用它決定要不要暫時把工具從 AI 的清單拿掉；`diag` 不給 AI、`remedy` 只給人看（SYNOX 不執行任何補救）。synox_sdk 的 `fail()` 會印好 |
 | `commands[].summary`、`fields[].ask`、`fields[].help`、`fields[].required`、`fields[].default` | 網頁工具頁的表單與 AI 的工具說明靠這些：`summary`＝這個指令做什麼；`ask`＝欄位的名字（問人的那句話，也是 AI 看到的參數說明）；`help`＝表單上欄位下面的補充說明（例如「只放數字，例如 1200」；**只給人看**，不進 AI 的 schema）；`required`＝必填（`true`／`false`）；`default`＝沒填時用的值（字串、數字或 `true`／`false`，要合 `kind`／`choices`；SYNOX 會自己補上再交給程式；`""`＝沒有預設）。**安裝時（strict）檢查型別**：`summary`／`ask`／`help` 要是 200 字內的一行字、`required` 要是布林（`"false"` 這種字串會被當成必填）、`default` 要合格式——不合＝拒裝；已裝的舊 pack 載入時不擋。沒寫 `summary`／`ask`、或 SKILL.md 沒有 frontmatter 不擋，但安裝報告與 `synox-sdk check` 會提醒（工具頁只看得到英文名字）。synox_sdk 的 `@tool` 會把函式參數的預設值（字串、數字、布林）寫成 `default` |
@@ -580,6 +583,11 @@ packs/demo/
   程序清單與 log 的 argv 那一行）。程式那端從 stdin 讀。
 - 程式要做的事：子指令＋`--json`，最後一行印一個 JSON 物件，結束碼 0＝成功。**回 `{"message": "…"}` 或 `{"text": "…"}` 最好**，
   會原樣給使用者；其他結構由 SYNOX 攤平（`synox/packs/render.py`：dict 一行一個 key、list 一行一項、最多 25 行）。
+- `commands[].files: true`：這個指令可以**回傳檔案與圖片**（[ADR 0074](adr/0074-tool-return-files.md)）。SYNOX 每一次給一個專用的輸出資料夾
+  （環境變數 `SYNOX_OUT_DIR`；沒宣告的指令一律是空字串），程式把檔寫在那裡、結果信封最上層寫 `"files": ["chart.png", {"name": "r.pdf", "caption": "…"}]`。
+  只收那個資料夾正下方、白名單類型（圖、PDF、文字、Office）、內容對得上副檔名的檔；一次 10 個、每個 10 MB、合計 25 MB；
+  只送給叫的人、只在私訊；檔案不交給 AI；用完整個資料夾刪掉。連接的本機服務與裝進來的工具都可以用；容器裡跑的這一版不給。
+  細節與 SDK 的 `out_file()` 見 [sdk.md](sdk.md)「回傳檔案與圖片」；程式在 `packs/outfiles.py`。
 
 ### 連接的本機服務（`python -m synox link`；[ADR 0039](adr/0039-local-project-link.md)、[ADR 0067](adr/0067-local-service-bridge.md) 提案）
 
@@ -646,7 +654,7 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 
 ```json
 {"name": "note", "argv": ["note", "--url={url}"], "effect": "WRITE", "summary": "做影片筆記",
- "events": true, "idle_timeout": 600, "max_runtime": 14400, "cancel": "file", "grace": 15,
+ "events": true, "idle_timeout": 600, "max_runtime": 21600, "cancel": "file", "grace": 15,
  "fields": [{"name": "url", "ask": "影片網址", "required": true}]}
 ```
 
@@ -654,7 +662,7 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 |---|---|
 | `events: true` | 這個指令會邊跑邊在 stdout 印**進度事件**＝長工作。沒寫的指令完全照舊（最多 600 秒、一行事件都不看） |
 | `idle_timeout`（選填） | 多久沒有新進度就停，秒；沒寫＝600，**最多 600**（寫更大的當 600） |
-| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝14400（4 小時），**最多 14400**（寫更大的當 14400）；程式印什麼都延不了 |
+| `max_runtime`（選填） | 最長跑多久，秒；沒寫＝21600（6 小時），**最多 21600**（寫更大的當 21600）；程式印什麼都延不了（6 小時是擁有者 2026-12-29 決定的全 SYNOX 上限，原本 4 小時） |
 | `cancel: "file"`（選填） | 這個程式會看**取消檔**：要停時 SYNOX 建立環境變數 `SYNOX_CANCEL_FILE` 指的那個檔，程式看到就該收尾、結束。只收 `"file"`（不拿 stdin 當取消的管道） |
 | `grace`（選填，要配 `cancel: "file"`） | 建了取消檔之後等幾秒讓它收尾，秒；沒寫＝10，**最多 60**；到了還在跑就整棵收掉 |
 
@@ -680,13 +688,16 @@ SYNOX 的契約（結束碼 0＋最後一行 JSON）。服務能把自己裝進�
 **結果＝最後一個不是事件行的 JSON 行**（結果信封本身不要有 `"synox"` 鍵）；被停掉的工作最後一行常是進度，不會被當成結果。
 一行最多 4096 字元（更長的不算事件），一次讀到的事件最多算 50 個；`message` 截到 200 字、拿掉控制字元，只給人看、不給 AI。
 **只有宣告了 `events: true` 的指令才解析事件行**；沒宣告的程式印再多東西也不會延長任何時間。
+**完全沒改過的舊程式**（不會印進度事件）：指令照樣宣告 `"events": true`，再在這台電腦打開那個服務的「有在印東西就算活著」
+（`python -m synox links output-alive <名字> on`，或網頁「🔗 接本機服務」那一列的按鈕；預設關、跟寫入權一樣要在這台電腦、要解鎖、重新核准後退回關）。
+開了，它印出任何東西都讓閒置計時重來；硬上限照舊延不了。**這是暫定的做法**（擁有者 2026-12-29 決定，之後再檢討；ADR 0067 L9–L11）。
 
 跑起來的樣子：聊天先回「⏳ 開始了（長工作 #3）」，做完把結果送回同一個對話（跟一般指令一樣的顯示與失敗說明）；
 `/<群組>_jobs` 看進度、`/<群組>_cancel_job <編號>` 取消（要寫入權開著；這兩個不給 AI）。
 同一個服務一次一個長工作，它在跑時同一個服務的其他寫入直接回「正在做長工作」（不排隊）；`READ` 不受影響。
 停的時候一律連同它開的子程序整棵收掉：取消＝先建取消檔、等 `grace`（有宣告 `cancel: "file"` 才等）；閒置到、硬上限到、
 SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**（要做請重新叫）。
-`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 14400 秒（SYNOX 的天花板，寫更大的當 14400）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
+`stdin` 照舊：沒宣告 `stdin` 的指令接 DEVNULL。逾時（`cli.timeout`、`commands[].timeout`）在任何工具上都不會超過 21600 秒（SYNOX 的天花板，寫更大的當 21600）。只有連接的本機服務有長工作；裝進來的工具寫了 `events` 也照一般指令跑。
 程式在 `packs/link_jobs.py`（計時、收程序）與 `packs/cli_events.py`（事件格式）。
 
 **輸出不留紀錄**（[ADR 0067](adr/0067-local-service-bridge.md)「不留紀錄的指令」；會把私人內容整篇印出來的指令，例如讀一篇日記全文）：
@@ -708,6 +719,21 @@ SYNOX 關掉＝不等。**SYNOX 關掉或重開時一起停，不會接著跑**�
 注意：**參數（argv）照舊會出現在 SYNOX 主程式 log 的「started」那一行**——不想留下來的內容請走 `stdin`（`commands[].stdin`），不要放參數；
 工具自己的失敗信封（`reason`／`message`）照舊顯示，不要把私人內容寫進去；對話紀錄照舊有回覆的內容。
 **只有連接的本機服務有這個**；裝進來的工具寫了 `"log": false` 也照舊留紀錄。程式在 `packs/quiet_jobs.py`。
+
+**私人輸出**（[ADR 0078](adr/0078-private-browsing-mode.md)「隱私瀏覽模式」；任何命令列工具都可以寫，不限連接的服務）：
+指令寫 `"private": true`＝結果直接給本人、不交給 AI，**只在隱私瀏覽模式下才會被執行**（擁有者在這台電腦的網頁或終端機打 `/private on`）。
+
+```json
+{"name": "show", "argv": ["show", "--date={date}"], "effect": "READ", "private": true, "log": false, "summary": "看某天",
+ "fields": [{"name": "date", "ask": "哪一天", "required": true}]}
+```
+
+- 隱私瀏覽以外叫（人打、AI、排程、外部入口、手機入口）：SYNOX 回「先開隱私瀏覽」、不執行；AI 在隱私瀏覽以外看不到這個指令。
+- 隱私瀏覽裡：輸出不進 `data/job_logs`（同 `"log": false` 的做法，裝進來的工具也一樣）、給人看的字只放在記憶體、AI 只拿到一行「已經直接給使用者看了」
+  （信封的 `ai`／`data` 也不給）；失敗的原因只給人看、隔離清單只記類別碼；子程序拿到 `SYNOX_CALLER_PRIVATE=1`（`synox_sdk.caller().private`）。
+- 第 1 關只收得緊的組合：`effect` 只能 `READ`；不能跟 `confirm`、`background`、長工作（`events`…）、`card`、`files` 一起；
+  `callers` 只能 `human`、`ai`；不能被 `web.api`、`web.glance.actions`、`cards.actions`、`schedule`、`on`、`health.check` 指到。
+- 這一版只有 kind=cli。說明：[privacy-mode.md](privacy-mode.md)。程式在 `packs/private_out.py`。
 
 **是不是這台電腦送來的**：工具可以看 `synox_sdk.caller().local`（環境變數 `SYNOX_CALLER_LOCAL`＝`1`／`0`；python 工具 `kit.caller().local`）。
 終端機、這台電腦的瀏覽器＝`true`；經對外網址（`public_url`）、反向代理、中繼、手機入口的網頁，聊天、AI 代叫、排程＝`false`。

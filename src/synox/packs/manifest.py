@@ -35,6 +35,8 @@ pack.json 的格式與檢查（docs/pack-format.md 是人看的版本）。安�
       "health": {"check": "ping"}                選填：工具壞掉時 SYNOX 重新檢查用的唯讀指令（health_problem；docs/tool-health.md）
       "quota": {"sources": ["claude_code"]}      選填（kind=python）：這個工具提供「額度查詢」——AI 來源的額度用完了沒、
                                                  幾點恢復（quota_problem；pack.quota_oracle(fn) 登記；agent/quota.py、ADR 0066）
+      "cards": {"actions": ["lunch_log"]}        選填（kind=cli）：摘要卡上可以按的自己的指令（白名單）；結果帶卡的指令寫
+                                                 commands[].card: true（packs/cards.py、synox/cards.py、ADR 0077）
       "warnings": [{"code": "vendor_no_security_guarantee",   選填：標記警告（packs/packwarn.py、ADR 0041）；
                     "text": "官方不保證安全",                 列表、安裝報告、/help、doctor、給 AI 的清單都顯示；
                     "advice": "建議在 docker 或 sandbox 執行"}],  第一次啟用要擁有者確認（--accept-warning <code>）
@@ -332,6 +334,8 @@ class Manifest:
     health: dict = field(default_factory=dict)
     # 額度查詢（選填；{"sources": ["claude_code", …]}，ADR 0066、agent/quota.py）：沒寫或寫壞了（載入時）＝{}
     quota: dict = field(default_factory=dict)
+    # 摘要卡（選填；{"actions": ["指令名", …]}，ADR 0077、packs/cards.py）：卡片上可以按的自己的指令；沒寫或寫壞了（載入時）＝{}
+    cards: dict = field(default_factory=dict)
     # 指令的白話說明與範例（選填；最上層的 help 區塊＋cli 的 commands[].plain／examples，synox/helpui/examples.py）
     help: dict = field(default_factory=dict)
     # 範圍（ADR 0025 §3，只能收緊）：哪些指令只收誰叫（human／remote／ai／schedule／system）、哪些一定要先解鎖
@@ -761,9 +765,18 @@ def _check_commands(commands, strict: bool, problems: List[str], install: bool =
         from synox.packs import link_jobs
         if any(k in c for k in link_jobs.FIELDS):
             problems += link_jobs.field_problems(c, where)
+        # card: true＝這個指令的結果可以帶一張摘要卡（一事一卡、原地改；packs/cards.py、ADR 0077）
+        from synox.packs import cards as pack_cards
+        problems += pack_cards.field_problems(c, where)
         # log: false＝輸出不留在工作紀錄（只對連接的本機服務生效；packs/quiet_jobs.py、ADR 0067「不留紀錄的指令」）
         from synox.packs import quiet_jobs
         problems += quiet_jobs.field_problems(c, where)
+        # files: true＝這個指令可以把檔案與圖片回傳到對話（packs/outfiles.py、ADR 0074）
+        from synox.packs import outfiles
+        problems += outfiles.field_problems(c, where)
+        # private: true＝輸出直接給本人、不給 AI，只在隱私瀏覽模式能用（packs/private_out.py、ADR 0078）；組合只收得緊的
+        from synox.packs import private_out
+        problems += private_out.field_problems(c, where)
         if install and "summary" in c:
             problem = one_line_problem(c["summary"], f"{where} 的 summary")
             if problem:
@@ -1761,6 +1774,15 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
             logging.warning("[PACKS] %s: quota ignored: %s", name, quota_bad)
     if quota:
         extra["quota"] = quota
+    from synox.packs import cards as pack_cards       # 摘要卡（ADR 0077）：安裝時拒；載入時壞的當作沒寫（卡上沒有按鈕，記 log）
+    cards_decl, cards_bad = pack_cards.parse_decl(raw, kind, cli.get("commands") if kind == "cli" else None)
+    if cards_bad:
+        if strict:
+            problems += cards_bad
+        else:
+            logging.warning("[PACKS] %s: cards ignored: %s", name, "；".join(cards_bad))
+    if cards_decl:
+        extra["cards"] = cards_decl
     from synox.helpui import examples as help_examples
     help_block, help_bad = help_examples.from_manifest(
         raw, kind, cli.get("commands") if kind == "cli" and isinstance(cli.get("commands"), list) else [], strict)
@@ -1789,6 +1811,11 @@ def validate(raw: dict, folder: str, strict: bool = False) -> Manifest:
         else:
             logging.warning("[PACKS] %s: schedule/on problems ignored: %s", name, "；".join(auto_bad))
     extra["automation"] = auto
+    if kind == "cli" and isinstance(cli.get("commands"), list):
+        # 私人指令（ADR 0078）不准被面板、摘要卡、排程、連動、health.check 指到；callers 只能 human／ai。安裝、載入都擋
+        from synox.packs import private_out
+        problems += private_out.pack_problems(raw, cli["commands"], web=web, cards=cards_decl, automation=auto,
+                                              health=health)
     if problems:
         raise ManifestError("；".join(problems))
     # 標記警告（ADR 0041）：寫壞了不擋（安裝、載入都一樣），但一定記下來；看不懂的那條換成「警告寫壞了」照樣顯示

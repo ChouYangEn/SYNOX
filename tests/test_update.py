@@ -392,12 +392,21 @@ def test_release_sign_round_trip(tmp_path, monkeypatch):
                                            serialization.NoEncryption()))
     dist = tmp_path / "dist"
     dist.mkdir()
-    blob = make_zip("9.0.0")
-    (dist / "SYNOX-9.0.0.zip").write_bytes(blob)
+    files_txt = "# list\nSetup.bat\nUpdate.bat\nrequirements.txt\nsetup/files.txt\nsrc/synox/__init__.py\n"
+    (dist / "SYNOX-9.0.0.zip").write_bytes(make_zip("9.0.0", {"SYNOX/setup/files.txt": files_txt}))
     out = release.sign(ROOT, str(dist), str(key_file), version="9.0.0", severity="security", summary="修安全問題")
+    blob = (dist / "SYNOX-9.0.0.zip").read_bytes()                 # sign 先把簽好的檔案清單放進 ZIP（ADR 0080）
     manifest, sig = (dist / "release.json").read_bytes(), (dist / "release.json.sig").read_bytes()
-    assert signing.verify(manifest, sig, [pub]) and set(out) == {"SHA256SUMS.txt", "release.json", "release.json.sig"}
+    assert signing.verify(manifest, sig, [pub]) and set(out) == {"SHA256SUMS.txt", "release.json", "release.json.sig",
+                                                                 "signed-files.json", "signed-files.json.sig"}
     data = json.loads(manifest)
+    listed = (dist / "signed-files.json").read_bytes()
+    assert data["signed_files"]["sha256"] == hashlib.sha256(listed).hexdigest()
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.read("SYNOX/setup/signed-files.json") == listed
+        assert signing.verify(listed, z.read("SYNOX/setup/signed-files.json.sig"), [pub])
+        assert sorted(json.loads(listed)["files"]) == ["Setup.bat", "Update.bat", "requirements.txt", "setup/files.txt",
+                                                       "src/synox/__init__.py"]
     assert data["severity"] == "security" and data["assets"]["SYNOX-9.0.0.zip"]["sha256"] == hashlib.sha256(blob).hexdigest()
     assert signing.parse_sums((dist / "SHA256SUMS.txt").read_text())["SYNOX-9.0.0.zip"] == hashlib.sha256(blob).hexdigest()
     assert release.public_key_b64(release.load_private_key(str(key_file), ROOT)) == pub

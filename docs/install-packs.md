@@ -95,6 +95,7 @@ python -m synox link <它的資料夾>
 
 看報告、輸入發行者、確認。SYNOX 不複製任何檔、只鎖宣告資料夾；**連接之後只能讀**，要讓它可以寫再跑
 `python -m synox links writer <名字> on`。
+跑很久、又沒辦法改成印進度的舊程式：`python -m synox links output-alive <名字> on`（暫定；只對宣告了長工作的指令有用，見 [pack-format.md](pack-format.md)「長工作」）。
 
 網頁也可以做（**只在跑 SYNOX 的這台電腦上**的瀏覽器）：**設定 → 🧩 功能與安裝 →「🔗 接本機服務」**。
 

@@ -284,7 +284,9 @@ def test_finish_page_from_zip_has_autostart_on_by_default(tmp_path, monkeypatch)
     monkeypatch.setenv("SYNOX_SETUP_AUTOSTART", "1")                          # Setup.bat, Recommended (the default)
     root, wiz, calls, boxes = _finish_page(tmp_path, monkeypatch)
     try:
-        assert len(boxes) == 5 and i18n.t("finish_autostart") in boxes
+        svc = [i18n.t("finish_service")] if os.name == "nt" else []                   # ADR 0073: boot service (Windows)
+        assert len(boxes) == 5 + len(svc) and i18n.t("finish_autostart") in boxes
+        assert all("selected" not in boxes[k].state() for k in svc)                    # the service is opt-in
         assert "selected" not in boxes[i18n.t("finish_updates")].state()                # ADR 0023 U2: off by default
         assert "selected" in boxes[i18n.t("finish_autostart")].state()                # owner Q1: on by default
         wiz.next_btn.invoke()
@@ -300,7 +302,8 @@ def test_finish_page_from_the_exe_only_asks_to_open_synox(tmp_path, monkeypatch)
     _choices(str(tmp_path), file_type=False)
     root, wiz, calls, boxes = _finish_page(tmp_path, monkeypatch)
     try:
-        assert list(boxes) == [i18n.t("finish_autostart"), i18n.t("finish_launch"), i18n.t("finish_updates")]
+        svc = [i18n.t("finish_service")] if os.name == "nt" else []                   # ADR 0073: boot service (Windows)
+        assert list(boxes) == [i18n.t("finish_autostart"), *svc, i18n.t("finish_launch"), i18n.t("finish_updates")]
         # desktop and .synoxpack were decided in the installer; start at sign-in is asked here (ADR 0070: the
         # installer no longer drops a Startup-folder shortcut) with the installer's choice as the default;
         # weekly update check: asked here (U2)
@@ -338,3 +341,19 @@ def test_tools_install_all_picks_every_entry(tmp_path, monkeypatch):
                    "--library", str(tmp_path / "tools")])
     assert rc == 0
     assert sorted(seen) == sorted(f for f in os.listdir(tmp_path / "tools") if f.endswith(".synoxpack"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the boot-service box is Windows only (ADR 0073)")
+def test_finish_page_service_box_excludes_autostart_and_installs_the_service(tmp_path, monkeypatch):
+    from synox.wizard import pages
+    monkeypatch.setenv("SYNOX_SETUP_AUTOSTART", "1")
+    seen = []
+    monkeypatch.setattr(pages, "apply_service", lambda root_, data, cfg=None: seen.append(data) or ["ok"])
+    root, wiz, calls, boxes = _finish_page(tmp_path, monkeypatch)
+    try:
+        boxes[i18n.t("finish_service")].invoke()                               # tick the service box
+        assert "selected" not in boxes[i18n.t("finish_autostart")].state()     # one or the other
+        wiz.next_btn.invoke()
+        assert len(seen) == 1 and calls["autostart"] == []                     # service installed, task untouched
+    finally:
+        root.destroy()

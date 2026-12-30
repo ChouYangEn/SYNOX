@@ -7,7 +7,7 @@
 
     id                     動作                         轉交給
     alarm:<n>              delete｜dismiss             POST /api/alarms/<n>/delete ／ 提醒引擎的「我知道了」（can_alarm）
-    command:<n>            delete                      排程清單 remove_id（要能用 /schedule_rm）
+    command:<n>            delete｜resume              排程清單 remove_id（要能用 /schedule_rm）／恢復自動暫停的（/schedule_resume，ADR 0076）
     retry:<d…>             delete                      AI 重跑佇列 cancel（只有自己的）
     heartbeat              run_now｜pause｜resume       POST /api/runtime/heartbeat/run-now ／ /api/runtime/heartbeat
     rule:<規則 id>          reset                       POST /api/runtime/activator/rules/<id>/reset
@@ -28,7 +28,7 @@ PATH_RE = re.compile(r"^/api/agenda/([a-z]+)(?::([A-Za-z0-9._-]{1,140}))?/([a-z_
 OWNER_KINDS = ("heartbeat", "rule", "activator", "pending", "sched", "auto")
 ALLOWED = {
     "alarm": ("delete", "dismiss"),
-    "command": ("delete",),
+    "command": ("delete", "resume"),
     "retry": ("delete",),
     "heartbeat": ("run_now", "pause", "resume"),
     "rule": ("reset",),
@@ -108,7 +108,7 @@ def route(ui, user, method: str, path: str, body: bytes):
     if kind == "alarm":
         return _alarm(ui, user, ref, action)
     if kind == "command":
-        return _command(ui, user, ref)
+        return _command(ui, user, ref, action)
     if kind == "retry":
         return _retry(ui, user, ref)
     if kind == "heartbeat":
@@ -146,15 +146,22 @@ def _alarm(ui, user, ref: str, action: str):
     return _json(200, {"ok": True, "message": out.text or "知道了。"})
 
 
-def _command(ui, user, ref: str):
+def _command(ui, user, ref: str, action: str = "delete"):
     if not ref.isdigit() or len(ref) > 9:
         return _err(404, "沒有這個排程。")
-    if not _authorized(ui, user, "schedule.rm"):
-        return _err(403, "你不能刪排程。")
+    if not _authorized(ui, user, "schedule.resume" if action == "resume" else "schedule.rm"):
+        return _err(403, "你不能恢復排程。" if action == "resume" else "你不能刪排程。")
     from synox.schedule.commands import store_for
     mine = store_for(ui.app).of(user)
-    if not any(it.get("id") == int(ref) for it in mine.items("command")):
+    found = next((it for it in mine.items("command") if it.get("id") == int(ref)), None)
+    if found is None:
         return _err(404, "沒有這個排程（可能已經刪掉了）。")
+    if action == "resume":
+        from synox.schedule import days as days_mod
+        if not days_mod.is_paused(found):
+            return _json(200, {"ok": True, "message": "本來就沒有暫停。"})
+        mine.resume(int(ref))
+        return _json(200, {"ok": True, "message": "恢復了，照時間表跑（失敗次數歸零）。"})
     mine.remove_id(int(ref))
     return _json(200, {"ok": True, "message": "刪掉了。"})
 

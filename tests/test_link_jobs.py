@@ -200,8 +200,9 @@ def test_progress_must_increase_heartbeat_always_counts():
 # ── 宣告 ─────────────────────────────────────────────────────────────
 
 def test_limits_are_clamped_and_default_to_the_maximum():
-    assert link_jobs.limits_of({"events": True}) == (600, 14400)
-    assert link_jobs.limits_of({"events": True, "idle_timeout": 99999, "max_runtime": 99999}) == (600, 14400)
+    assert link_jobs.limits_of({"events": True}) == (600, 21600)
+    assert link_jobs.limits_of({"events": True, "idle_timeout": 99999, "max_runtime": 99999}) == (600, 21600)
+    assert link_jobs.HARD_MAX_S == 6 * 3600                  # 擁有者 2026-12-29 決定 6 小時（原本 4）
     assert link_jobs.limits_of({"events": True, "idle_timeout": 120, "max_runtime": 1800}) == (120, 1800)
     assert link_jobs.limits_of({"events": True, "idle_timeout": 1, "max_runtime": 1}) == (30, 60)
     assert link_jobs.limits_of({"events": True, "idle_timeout": 300, "max_runtime": 100}) == (300, 300)
@@ -232,7 +233,7 @@ def _service(tmp_path, *commands, **cli_over):
 
 
 NOTE = {"name": "note", "argv": ["note"], "effect": "WRITE", "summary": "做影片筆記", "events": True,
-        "idle_timeout": 600, "max_runtime": 14400}
+        "idle_timeout": 600, "max_runtime": 21600}
 
 
 def test_link_tightening_for_long_jobs(tmp_path):
@@ -337,7 +338,7 @@ def test_hard_cap_cannot_be_extended_by_progress(tmp_path, monkeypatch):
 def test_declared_values_above_the_caps_are_clamped_when_started(tmp_path):
     runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
     job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 86400, "max_runtime": 864000})
-    assert runner.started[0]["timeout"] == 14400
+    assert runner.started[0]["timeout"] == 21600
     assert runner.started[0]["deadline"] == runner.now + timedelta(seconds=600)
     assert runner.started[0]["stdin"] is None              # 沒宣告 stdin：照舊 DEVNULL
     runner.procs[job.runner_job.id].exit(0)
@@ -453,14 +454,14 @@ def test_sandbox_runtime_limit_is_the_hard_cap_and_never_above_the_ceiling(tmp_p
     config = SimpleNamespace(data_dir=str(tmp_path / "data"), raw={})
     m = SimpleNamespace(name="svc", folder=str(tmp_path), kind="cli", cli={"timeout": 60}, capabilities=[], data="none")
     cancel_file = str(tmp_path / "data" / "link_jobs" / "ab" / "cancel")
-    g = sandbox.grants_for(m, config, {"cancel_file": cancel_file}, runtime_max=14400)
-    assert g.timeout == 14400                                 # RuntimeMaxSec＝硬上限，不是閒置秒數
+    g = sandbox.grants_for(m, config, {"cancel_file": cancel_file}, runtime_max=21600)
+    assert g.timeout == 21600                                 # RuntimeMaxSec＝硬上限，不是閒置秒數
     assert any(p.endswith("ab") for p in g.read)              # 沙盒只放行這一次的取消檔資料夾
     assert sandbox.grants_for(m, config, {}).timeout == 60
     m.cli = {"timeout": 999999}
     assert sandbox.grants_for(m, config, {}).timeout == link_jobs.HARD_MAX_S     # 天花板
     out, _env = sandbox.SystemdSandbox(which=lambda n: "/usr/bin/" + n).wrap(["x"], {}, str(tmp_path), g)
-    assert "RuntimeMaxSec=14400" in out
+    assert "RuntimeMaxSec=21600" in out
 
 
 def test_flood_without_newlines_is_dropped(tmp_path):
@@ -495,7 +496,7 @@ def test_long_command_through_chat_reports_and_sends_the_result_back(tmp_path, m
     bot.say(OWNER_ID, "/ledger_note")
     bot.app.tasks.wait(5)
     assert any("長工作 #1" in t for t in bot.texts(OWNER_ID))
-    assert len(runner.started) == 1 and runner.started[0]["timeout"] == 14400 and calls == []
+    assert len(runner.started) == 1 and runner.started[0]["timeout"] == 21600 and calls == []
     cancel_file = runner.started[0]["env"].get("SYNOX_CANCEL_FILE", "")
     assert cancel_file.endswith("cancel") and os.path.isdir(os.path.dirname(cancel_file))
     assert not os.path.exists(cancel_file) and runner.started[0]["stdin"] is None
@@ -561,3 +562,82 @@ def test_writer_off_means_no_long_job(tmp_path, make_bot):
     bot.say(OWNER_ID, "/ledger_note")
     bot.app.tasks.wait(5)
     assert runner.started == [] and any("只能讀" in t for t in bot.texts(OWNER_ID))
+
+
+# ── 舊程式的輸出當心跳（擁有者 2026-12-29 決定、暫定；每個服務一個開關、預設關）──────────────
+
+def test_plain_output_only_counts_when_the_service_turned_output_alive_on(tmp_path):
+    runner, jobs = FakeRunner(tmp_path), link_jobs.LongJobs()
+    job, _text, _run, _api = start(jobs, runner, {"idle_timeout": 120})
+    assert job.output_alive is False
+    rj = job.runner_job
+    first = rj.deadline
+    runner.advance(100)
+    runner.write(rj.id, "舊程式印的一般文字")
+    jobs.pump(job)
+    assert rj.deadline == first                                     # 預設關：一般輸出不算
+    runner.procs[rj.id].exit(0)
+
+    runner2, jobs2 = FakeRunner(tmp_path / "b"), link_jobs.LongJobs()
+    run = Run()
+    job2, _t = jobs2.start(pack="svc", group="svc", command="note", cli=FakeCli(runner2), args=["note"], stdin=None,
+                           spec={"events": True, "idle_timeout": 120, "max_runtime": 600}, api=Api(), chat_id=1,
+                           user=None, finish=run.finish, cleanup=run.cleanup, output_alive=True)
+    rj2 = job2.runner_job
+    for _ in range(10):                                             # 每 100 秒印一行字：跑了 1000 秒都沒因閒置被收
+        runner2.advance(100)
+        runner2.write(rj2.id, "還在跑…")
+        jobs2.pump(job2)
+        assert rj2.deadline == runner2.now + timedelta(seconds=120)
+        runner2.check_deadlines()
+        assert not rj2.done.is_set()
+    assert rj2.timeout == 600                                       # 硬上限照舊：輸出只動閒置
+    runner2.advance(100)
+    runner2.write(rj2.id, "   \n")                                  # 只有空白不算
+    jobs2.pump(job2)
+    assert rj2.deadline < runner2.now + timedelta(seconds=120)
+    runner2.procs[rj2.id].exit(0)
+
+
+def test_output_alive_switch_is_local_only_needs_long_commands_and_resets_on_reapprove(tmp_path):
+    raw = manifest()
+    raw["cli"]["commands"].append(NOTE)
+    folder, data, _cfg, _ = do_link(tmp_path, tmp_path / "svc", raw=raw)
+    assert link.output_alive_on(data, "ledger") is False             # 預設關
+    with pytest.raises(link.LinkError):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="telegram", unlock=unlocked())   # 不是這台電腦
+    with pytest.raises(link.LinkError, match="解鎖"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked(enrolled=True))
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    assert link.output_alive_on(data, "ledger") is True
+    item = [i for i in link.links(data) if i["name"] == "ledger"][0]
+    assert item["long"] is True and item["output_alive"] is True
+    link.set_output_alive(data, "ledger", False, by=OWNER_ID, via="console")
+    assert link.output_alive_on(data, "ledger") is False
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    with open(os.path.join(folder, "run.py"), "a", encoding="utf-8") as f:
+        f.write("# edit\n")
+    with pytest.raises(link.LinkError, match="changed"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    link.reapprove("ledger", data, approved_by=OWNER_ID, via="console", publisher=manifest()["publisher"],
+                   unlock=unlocked())
+    assert link.output_alive_on(data, "ledger") is False             # 重新核准之後退回關
+
+
+def test_output_alive_needs_a_long_command(tmp_path):
+    _folder, data, _cfg, _ = do_link(tmp_path, tmp_path / "svc")
+    with pytest.raises(link.LinkError, match="長工作"):
+        link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    assert [i for i in link.links(data) if i["name"] == "ledger"][0]["long"] is False
+
+
+def test_loader_passes_the_switch_to_the_long_job(tmp_path, make_bot, monkeypatch):
+    from isdtelekit.jobs import cli as jobs_cli
+    monkeypatch.setattr(jobs_cli.JsonCli, "call", lambda self, *a, **k: jobs_cli.CliReply(0, {"ok": True}))
+    bot, runner, data = _linked_bot(tmp_path, make_bot)
+    link.set_output_alive(data, "ledger", True, by=OWNER_ID, via="console", unlock=unlocked())
+    bot.say(OWNER_ID, "/ledger_note")
+    bot.app.tasks.wait(5)
+    job = link_jobs.manager(bot.app).list("ledger")[0]
+    assert job.output_alive is True
+    link_jobs.manager(bot.app).cancel(job.id)

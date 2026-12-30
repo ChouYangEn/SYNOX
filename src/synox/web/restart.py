@@ -20,6 +20,8 @@
      （不開瀏覽器：原本的網頁會自己接回來）。所以永遠不會同時有兩支。
 - **supervisor**：登入時常駐的監工開的（`synox supervise` 設 SYNOX_LAUNCHER=supervisor；docs/adr/0070）。不開小幫手：
   寫 data/supervise.restart 記號，自己正常結束；監工看到記號就馬上再開（不算當掉）。限速照下面同一套。
+- **service**：開機服務（NSSM；`SYNOX_LAUNCHER=service`；docs/adr/0073）。不開小幫手、不寫記號：自己正常結束，
+  NSSM 照設定（AppExit Default Restart，有節流）把它開回來。限速照下面同一套。
 - **docker**：容器裡。要不要重開、怎麼重開是 Docker 管的（restart 規則可能沒設），所以不自己重開，照實說用
   `docker compose restart synox`。
 - **manual**：其他（終端機裡直接 `python -m synox run`、不是 Windows…）。自己結束之後沒有人會再把它開起來，
@@ -49,11 +51,12 @@ MAX_PER_HOUR = 5
 STOP_DELAY = 0.8             # 秒：回應送出去之後才開始關
 STOP_WAIT = 25               # 秒：小幫手等舊的那支自己結束；超過就 taskkill（跟 Stop.bat 一樣）
 LAUNCHER_ENV = "SYNOX_LAUNCHER"
-SELF_RESTART = ("launcher", "supervisor")      # 這兩種開法 SYNOX 自己重開得回來
+SELF_RESTART = ("launcher", "supervisor", "service")      # 這三種開法 SYNOX 自己重開得回來
 
 TEXT = {
     "how_launcher": "會先關掉 SYNOX，再用跟桌面捷徑一樣的方式自己開起來（大約 10～30 秒）。這段時間 bot 不會回訊息。",
     "how_supervisor": "會先關掉 SYNOX，再由監工（登入時常駐）自己開起來（大約 10～30 秒）。這段時間 bot 不會回訊息。",
+    "how_service": "會先關掉 SYNOX，再由開機服務（NSSM）自己開起來（大約 10～40 秒）。這段時間 bot 不會回訊息。",
     "how_docker": "SYNOX 在 Docker 容器裡跑，重開要由 Docker 來做：在電腦上執行 docker compose restart synox。",
     "how_manual": "這個 SYNOX 是直接在終端機（或不是用桌面捷徑）開的，沒辦法自己重開："
                   "在跑 SYNOX 的那個視窗按 Ctrl+C，再執行一次；或先雙擊 Stop.bat，再雙擊桌面的 SYNOX 捷徑。",
@@ -69,7 +72,7 @@ TEXT = {
 
 
 def start_mode(environ=None, platform: Optional[str] = None) -> str:
-    """launcher｜supervisor｜docker｜manual（說明見檔頭）。"""
+    """launcher｜supervisor｜service｜docker｜manual（說明見檔頭）。"""
     env = os.environ if environ is None else environ
     plat = os.name if platform is None else platform
     if env.get("SYNOX_IN_DOCKER") == "1" or env.get("SYNOX_IN_CONTAINER") == "1":
@@ -79,6 +82,8 @@ def start_mode(environ=None, platform: Optional[str] = None) -> str:
         return "launcher"
     if plat == "nt" and launcher == "supervisor":
         return "supervisor"
+    if plat == "nt" and launcher == "service":
+        return "service"
     return "manual"
 
 
@@ -183,6 +188,8 @@ class Restarter:
                 if self.mode == "supervisor":                  # 監工開回來：只寫記號（不開小幫手、不開埠）
                     from synox import supervise
                     supervise.write_mark(self.data_dir, supervise.RESTART_MARK, "web", self.clock)
+                elif self.mode == "service":                   # NSSM 開回來：自己正常結束就好
+                    pass
                 else:
                     argv = helper_command(self.python, self.pid, _process_created(self.pid), self.config_path)
                     self.spawn(argv, self.root)

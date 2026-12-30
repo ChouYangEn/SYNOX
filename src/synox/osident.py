@@ -8,6 +8,11 @@ SYNOX 這個程序是用什麼身分在跑、SYNOX 資料夾別人寫不寫得�
                                   system（LocalSystem／LocalService／NetworkService）、session0（背景工作階段，不是坐在電腦前的人）。
     elevated_reason()           → "" 或 admin｜service｜root｜unknown：SYNOX 是不是提權在跑。連接的本機服務（packs/link.py）、收件夾
                                   （notify/inbox.py）、外部入口（hub/paths.py）共用這一份；查不出來＝unknown（當作提權）。
+                                  第 0 個工作階段（服務）一律算 service，**只有一個例外**（docs/adr/0073）：這個程序確實是這個
+                                  SYNOX 資料夾的開機服務身分（虛擬帳號 `NT SERVICE\SYNOX-<資料夾雜湊>`），而且不在 Administrators
+                                  （連「只拒絕」的也不行）、權杖沒提權、不是 SYSTEM／LocalService／NetworkService——service_identity()。
+    virtual_sid(name)           → 虛擬帳號 `NT SERVICE\<name>` 的 SID（S-1-5-80-＋SHA-1(大寫服務名稱 UTF-16LE) 的五個 DWORD）。
+    service_identity()          → True＝這個程序就是上面那個設定好的開機服務身分（任何一項看不出來＝False，取最嚴）。
     foreign_writers(path, me)   → 這個資料夾／檔案上「不是我、不是 SYSTEM／Administrators／TrustedInstaller」而且有寫入權的 SID。
     folder_problems(root, data) → 開常駐前要看的那幾個位置（程式、.venv、data/、config.json）誰寫得進去；有別人＝拒絕。
 
@@ -19,7 +24,9 @@ SYNOX 這個程序是用什麼身分在跑、SYNOX 資料夾別人寫不寫得�
 
 from __future__ import annotations
 
+import hashlib
 import os
+import struct
 import sys
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
@@ -31,6 +38,8 @@ TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478
 CREATOR_OWNER = "S-1-3-0"
 SERVICE_SIDS = (SYSTEM, LOCAL_SERVICE, NETWORK_SERVICE)
 TRUSTED = (SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER)
+VIRTUAL_PREFIX = "S-1-5-80-"          # NT SERVICE\<名稱>（虛擬帳號／服務 SID）
+SERVICE_PREFIX = "SYNOX-"             # 開機服務的名稱：SYNOX-<資料夾雜湊 8 碼>（synox/service.py）
 
 # 存取遮罩裡算「寫得進去」的位元：寫資料／新增檔案、附加／新增子資料夾、刪子項目、DELETE、WRITE_DAC、WRITE_OWNER、
 # GENERIC_ALL、GENERIC_WRITE。延伸屬性與檔案屬性（0x10、0x100）不算：改不到內容。
@@ -114,6 +123,18 @@ class _Win:
         buf = self._token_info(1)                                               # TokenUser → SID_AND_ATTRIBUTES
         psid = self.ctypes.cast(buf, self.ctypes.POINTER(self.ctypes.c_void_p))[0]
         return self.sid_str(psid)
+
+    def groups(self) -> List[Tuple[str, int]]:
+        """權杖裡所有群組 [(SID, 屬性)]（TokenGroups；含「只拒絕」的）。"""
+        c, wt = self.ctypes, self.wt
+
+        class _SA(c.Structure):
+            _fields_ = [("Sid", c.c_void_p), ("Attributes", wt.DWORD)]
+        buf = self._token_info(2)                                               # TokenGroups
+        count = c.cast(buf, c.POINTER(wt.DWORD))[0]
+        offset = c.sizeof(c.c_void_p)                                           # GroupCount 之後對齊到指標大小
+        arr = c.cast(c.addressof(buf) + offset, c.POINTER(_SA * int(count)))[0]
+        return [(self.sid_str(g.Sid), int(g.Attributes)) for g in arr]
 
     def session(self) -> int:
         out = self.wt.DWORD()
@@ -227,7 +248,8 @@ def elevated_reason(api=None) -> str:
         except Exception:                                   # noqa: BLE001 — IsUserAnAdmin 問不到＝不知道
             return "unknown"
         if ident.sid in SERVICE_SIDS or ident.session == 0:
-            return "service"
+            # 唯一的例外：這個資料夾設定好的開機服務身分（非管理員的虛擬帳號；ADR 0073）。其他服務、排程背景一律照舊擋
+            return "" if service_identity(api, ident=ident, admin=admin) else "service"
         if ident.elevated or admin:
             return "admin"
         if ident.elevated is None or not ident.sid or ident.session is None:
@@ -237,11 +259,70 @@ def elevated_reason(api=None) -> str:
         return "unknown"
 
 
-def describe(ident: Ident) -> str:
-    """doctor 的一行（不含 SID 本身：那是這台電腦的識別碼，不印出來）。"""
+def virtual_sid(name: str) -> str:
+    """虛擬帳號 `NT SERVICE\\<name>` 的 SID：S-1-5-80-＋SHA-1(大寫名稱的 UTF-16LE) 切成五個小端 DWORD。
+    （跟 Windows 的 `sc showsid <name>` 一樣；TrustedInstaller 的 SID 就是這樣算出來的，測試用它對。）"""
+    digest = hashlib.sha1(str(name).upper().encode("utf-16-le")).digest()
+    return VIRTUAL_PREFIX + "-".join(str(x) for x in struct.unpack("<5I", digest))
+
+
+def service_name(root: Optional[str] = None) -> str:
+    """這個 SYNOX 資料夾的開機服務名稱：SYNOX-<資料夾路徑雜湊 8 碼>（跟登入時常駐的工作同一個雜湊）。"""
+    from synox.autostart import folder_hash
+    if root is None:
+        from synox.config import ROOT as root
+    return SERVICE_PREFIX + folder_hash(root)
+
+
+def expected_service_sid(root: Optional[str] = None) -> str:
+    return virtual_sid(service_name(root))
+
+
+def service_identity(api=None, *, ident: Optional[Ident] = None, admin: Optional[bool] = None,
+                     root: Optional[str] = None) -> bool:
+    """這個程序是不是「這個 SYNOX 資料夾設定好的開機服務身分」（docs/adr/0073 決定 2）。全部成立才 True：
+      1. 使用者 SID ＝ `NT SERVICE\\SYNOX-<這個資料夾的雜湊>` 的 SID（名稱從資料夾算，不從設定檔或環境變數讀：
+         只有系統管理員能建出用這個身分跑的服務）；
+      2. 不是 SYSTEM／LocalService／NetworkService；
+      3. 權杖沒提權（TokenElevation＝否），IsUserAnAdmin＝否；
+      4. 權杖的群組裡**沒有** Administrators（不管是啟用的還是「只拒絕」的）。
+    任何一項讀不到＝False（取最嚴）。不丟例外。"""
+    try:
+        api = api if api is not None else _api()
+        if api is None:
+            return False
+        ident = ident if ident is not None else probe(api)
+        if not ident.sid or ident.sid in SERVICE_SIDS or not ident.sid.startswith(VIRTUAL_PREFIX):
+            return False
+        if ident.sid != expected_service_sid(root):
+            return False
+        if ident.elevated is not False:
+            return False
+        if admin is None:
+            check = getattr(api, "is_admin", None)
+            if not callable(check):
+                return False
+            admin = bool(check())
+        if admin:
+            return False
+        get_groups = getattr(api, "groups", None)
+        if not callable(get_groups):
+            return False
+        groups = get_groups()
+        if not isinstance(groups, list):
+            return False
+        return not any(sid == ADMINISTRATORS for sid, _attrs in groups)
+    except Exception:                                       # noqa: BLE001 — 看不出來＝不是
+        return False
+
+
+def describe(ident: Ident, *, service: bool = False) -> str:
+    """doctor 的一行（不含 SID 本身：那是這台電腦的識別碼，不印出來）。service：這個程序是設定好的開機服務身分。"""
     if ident.elevated is None and not ident.sid:
         return "（不是 Windows，或讀不到）"
     parts = ["系統管理員權限" if ident.elevated else "一般權限"]
+    if service:
+        parts.append("開機服務的專用身分（虛擬帳號，不是系統管理員）")
     if ident.sid in SERVICE_SIDS:
         parts.append("系統帳號")
     if ident.session == 0:
@@ -253,10 +334,12 @@ def describe(ident: Ident) -> str:
 
 # ── 資料夾權限 ──────────────────────────────────────────────────────
 
-def analyze(owner: str, aces: Optional[Iterable[Tuple[int, int, int, str]]], me: str) -> List[str]:
-    """純函式：誰（SID）寫得進去、又不是我／SYSTEM／Administrators／TrustedInstaller。aces＝None＝NULL DACL＝任何人。
-    拒絕的 ACE 不扣掉（保守：有任何一條允許別人寫就算）；只作用在子項目的（INHERIT_ONLY）不算這一層。"""
-    ok = set(TRUSTED) | ({me} if me else set())
+def analyze(owner: str, aces: Optional[Iterable[Tuple[int, int, int, str]]], me: str,
+            extra: Iterable[str] = ()) -> List[str]:
+    """純函式：誰（SID）寫得進去、又不是我／SYSTEM／Administrators／TrustedInstaller（／extra）。aces＝None＝NULL DACL＝任何人。
+    拒絕的 ACE 不扣掉（保守：有任何一條允許別人寫就算）；只作用在子項目的（INHERIT_ONLY）不算這一層。
+    extra：只給「這個資料夾自己的開機服務身分」用（虛擬帳號；只有系統管理員能建出用它跑的服務，ADR 0073）。"""
+    ok = set(TRUSTED) | ({me} if me else set()) | {s for s in extra if s}
     out: List[str] = []
     if owner and owner not in ok:
         out.append(owner)                                    # 擁有者隨時可以改權限
@@ -271,12 +354,12 @@ def analyze(owner: str, aces: Optional[Iterable[Tuple[int, int, int, str]]], me:
     return out
 
 
-def foreign_writers(path: str, me: str, api=None) -> List[str]:
+def foreign_writers(path: str, me: str, api=None, extra: Iterable[str] = ()) -> List[str]:
     api = api if api is not None else _api()
     if api is None:
         return []
     owner, aces = api.acl(path)
-    return analyze(owner, aces, me)
+    return analyze(owner, aces, me, extra)
 
 
 WELL_KNOWN = {
@@ -309,14 +392,16 @@ def places(root: str, data_dir: str) -> List[str]:
 
 def folder_problems(root: str, data_dir: str, me: str, *, api=None,
                     exists: Callable[[str], bool] = os.path.exists) -> Dict[str, List[str]]:
-    """{位置: [別人的 SID…]}；空的＝沒問題。讀不到權限的位置記成 ["?"]（保守：看不出來就當有問題）。"""
+    """{位置: [別人的 SID…]}；空的＝沒問題。讀不到權限的位置記成 ["?"]（保守：看不出來就當有問題）。
+    這個資料夾自己的開機服務身分（`NT SERVICE\\SYNOX-<雜湊>`，開機服務模式會給它修改權）不算別人。"""
     api = api if api is not None else _api()
     out: Dict[str, List[str]] = {}
     if api is None:
         return out
+    extra = (expected_service_sid(root),)
     for p in places(root, data_dir):
         try:
-            bad = foreign_writers(p, me, api)
+            bad = foreign_writers(p, me, api, extra)
         except OSError:
             bad = ["?"]
         if bad:
@@ -332,5 +417,6 @@ def fix_hint(root: str) -> str:
             "只留下你自己、SYSTEM、Administrators，再試一次。")
 
 
-__all__ = ["ADMINISTRATORS", "Ident", "REASONS", "SYSTEM", "analyze", "blocked", "describe", "fix_hint",
-           "folder_problems", "foreign_writers", "places", "probe", "who"]
+__all__ = ["ADMINISTRATORS", "Ident", "REASONS", "SERVICE_PREFIX", "SYSTEM", "VIRTUAL_PREFIX", "analyze", "blocked",
+           "describe", "expected_service_sid", "fix_hint", "folder_problems", "foreign_writers", "places", "probe",
+           "service_identity", "service_name", "virtual_sid", "who"]

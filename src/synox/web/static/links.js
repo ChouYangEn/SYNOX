@@ -34,6 +34,15 @@
     writerOffAsk: "要關掉 {name} 的寫入權嗎？關掉之後它只能讀，馬上生效。",
     writerNeedOk: "要先重新核准、狀態是「核准有效」才能打開寫入權。",
     writerDone: "✍️ {name} 的寫入權：{state}（馬上生效）。",
+    aliveLabel: "長工作：",
+    alive: { true: "有在印東西就算活著", false: "只看進度事件" },
+    aliveOn: "舊程式輸出算活著",
+    aliveOff: "只看進度事件",
+    aliveOnAsk: "要讓 {name} 的長工作「有在印東西就算還活著」嗎？\n打開之後，它印出任何東西都會讓「多久沒動靜就停」重新計時（不只進度事件）。" +
+      "最長能跑多久的上限不變。\n這是暫定的做法，之後可能再調整。隨時可以再關掉。",
+    aliveOffAsk: "要讓 {name} 的長工作改回只看進度事件嗎？下一次叫的長工作起生效。",
+    aliveNeedOk: "要先重新核准、狀態是「核准有效」才能打開這個設定。",
+    aliveDone: "⏳ {name} 的長工作：{state}（下一次叫的長工作起生效）。",
     unlink: "取消連接",
     unlinkAsk: "要取消連接 {name} 嗎？\n服務自己的檔一個都不會動；SYNOX 這邊會拿掉它的核准，重新載入之後就不在了。",
     unlinked: "✂️ 取消連接 {name} 了（服務自己的檔一個都沒動）。",
@@ -67,6 +76,7 @@
     if (item.status === "changed") { out.push("show"); }
     if (item.writer) { out.push("writer-off"); }
     else { out.push("writer-on"); }
+    if (item.long) { out.push(item.output_alive ? "alive-off" : "alive-on"); }   // 有長工作的服務才有這個開關（暫定）
     out.push("unlink");
     return out;
   }
@@ -280,7 +290,9 @@
       if (state.here && item.detail) { st.appendChild(el("span", "detail", item.detail)); }
       if (state.here && item.in_dirs === false) { st.appendChild(el("span", "detail alert", TEXT.notInDirs)); }
       tr.appendChild(st);
-      tr.appendChild(el("td", "", item.writer_text || TEXT.writer[!!item.writer]));
+      var wtd = el("td", "", item.writer_text || TEXT.writer[!!item.writer]);
+      if (item.long) { wtd.appendChild(el("span", "detail", TEXT.aliveLabel + TEXT.alive[!!item.output_alive])); }
+      tr.appendChild(wtd);
       var td = el("td");
       rowActions(item, state.here).forEach(function (a) {
         if (a === "show") {
@@ -305,6 +317,16 @@
               return fill(TEXT.writerDone, { name: d.name, state: d.writer_text });
             });
           }));
+        } else if (a === "alive-on" || a === "alive-off") {
+          var turnOn = a === "alive-on";
+          var ab = button("ghost sm", turnOn ? TEXT.aliveOn : TEXT.aliveOff, function () {
+            if (!root.confirm(fill(turnOn ? TEXT.aliveOnAsk : TEXT.aliveOffAsk, { name: item.name }))) { return; }
+            act("/api/packs/link/output_alive", { name: item.name, on: turnOn }, function (d) {
+              return fill(TEXT.aliveDone, { name: d.name, state: TEXT.alive[!!d.output_alive] });
+            });
+          });
+          if (turnOn) { ab.disabled = item.status !== "ok"; if (ab.disabled) { ab.title = TEXT.aliveNeedOk; } }
+          td.appendChild(ab);
         } else if (a === "unlink") {
           td.appendChild(button("danger sm", TEXT.unlink, function () {
             if (!root.confirm(fill(TEXT.unlinkAsk, { name: item.name }))) { return; }

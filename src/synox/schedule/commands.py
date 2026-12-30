@@ -3,7 +3,8 @@
 /remind_rm <n>、/remind_test（系統群組「⏰ 提醒（系統）」，install_system_remind；docs/adr/0029）；
   時間＝HH:MM（沒給日期＝每天，以前的用法）或時間用語（timeparse：「半小時後」「明天 9 點」…，兩種讀法差很多時反問、
   已經過了問「是要明天嗎？」）；排上了才用 receipt.emit 回固定的排程回執（字由程式產生）。
-/schedule_add <HH:MM> /<指令> …、/schedule_list、/schedule_rm <n>（這裡自己定義 schedule 群組）。
+/schedule_add <HH:MM> /<指令> … [days=平日|週末|mon,wed,fri] [date=…]、/schedule_list、/schedule_rm <n>、
+/schedule_resume <n>（這裡自己定義 schedule 群組）。限定星期與連續失敗自動暫停：docs/adr/0076、schedule/days.py。
 
 /schedule_add 設了 Node.wraps：「之後替你執行另一個指令」的節點，危險程度連裡面那個一起算（Node.effect_of），
 所以 AI 想排一個危險指令會先出核准卡；建立時用 via=SCHEDULE 對裡面那個指令跑一次 authorize()
@@ -333,9 +334,15 @@ def install_remind(app, group) -> None:
 
 # ── /schedule_* ──────────────────────────────────────────────────────
 
+def _check_days(value: str) -> Optional[str]:
+    from synox.schedule.days import check_days
+    return check_days(value)
+
+
 SCHEDULE_FIELDS = (Field("time", "時間 HH:MM", required=True, check=kit.hhmm),
                    Field("command", "要執行的指令（/ 開頭，可以帶參數）", required=True),
-                   Field("date", "只跑一次的日期 YYYY-MM-DD", check=check_date))
+                   Field("date", "只跑一次的日期 YYYY-MM-DD", check=check_date),
+                   Field("days", "只在這幾天跑：平日、週末，或 mon,wed,fri／一,三,五（不填＝每天）", check=_check_days))
 
 
 def install_schedule(app) -> None:
@@ -359,6 +366,11 @@ def install_schedule(app) -> None:
         return node, inner_args
 
     def add(api, chat_id, user, values):
+        from synox.schedule import days as days_mod
+        days = days_mod.parse_days(values["days"]) if values.get("days") else []
+        if days and values.get("date"):
+            api.send_message(chat_id, "❌ date=（只跑那一天）和 days=（每週哪幾天）只能選一個。")
+            return
         found = add_node.inner(["time=" + values["time"], "command=" + values["command"]])
         if found is None:
             api.send_message(chat_id, "❌ 看不懂要排的指令：要是一個存在的 /指令（不能是群組名、也不能排 /schedule_add 自己）。")
@@ -369,27 +381,74 @@ def install_schedule(app) -> None:
             api.send_message(chat_id, f"❌ {inner.command} 不能排進排程：{decision.message}")
             return
         item = store.of(user).add("command", values["time"], user.tg_id, command=values["command"].strip(),
-                                  date=values.get("date", ""))
-        api.send_message(chat_id, f"🗓 好，{_when(item)} 替你執行：{item['command']}\n（只有 bot 開著時才會執行）")
+                                  date=values.get("date", ""), days=days)
+        api.send_message(chat_id, f"🗓 好，{days_mod.when_text(item)} 替你執行：{item['command']}\n（只有 bot 開著時才會執行；"
+                                  f"連續 {days_mod.PAUSE_AFTER} 次跑不成會自動暫停並通知你）")
 
     def list_(api, chat_id, user, values):
+        from synox.schedule import days as days_mod
         items = store.of(user).items("command")
         if not items:
-            api.send_message(chat_id, "🗓 還沒有排程。例：/schedule_add 21:00 /money_month")
+            api.send_message(chat_id, "🗓 還沒有排程。例：/schedule_add 21:00 /money_month（平日才跑：加 days=平日）")
             return
-        lines = ["🗓 排程"] + [f"{i}. {_when(it)}  {it['command']}" for i, it in enumerate(items, 1)]
+        lines = ["🗓 排程"]
+        for i, it in enumerate(items, 1):
+            line = f"{i}. {days_mod.when_text(it)}  {it['command']}"
+            if days_mod.is_paused(it):
+                line += f"\n   ⏸ 暫停中（連續 {int(it.get('fails') or 0)} 次跑不成）：/schedule_resume {i} 恢復"
+            lines.append(line)
         api.send_message(chat_id, "\n".join(lines))
+
+    def resume(api, chat_id, user, values):
+        from synox.schedule import days as days_mod
+        mine = store.of(user)
+        items = mine.items("command")
+        n = int(values["n"])
+        if not 0 < n <= len(items):
+            api.send_message(chat_id, f"❌ 沒有第 {n} 個（/schedule_list 看編號）。")
+            return
+        it = items[n - 1]
+        if not days_mod.is_paused(it):
+            api.send_message(chat_id, f"▶ 第 {n} 個本來就沒有暫停：{days_mod.when_text(it)} {it['command']}")
+            return
+        mine.resume(it["id"])
+        api.send_message(chat_id, f"▶ 恢復了：{days_mod.when_text(it)} {it['command']}（失敗次數歸零）")
+
+    def on_resume_button(api, cb) -> None:
+        """〔▶ 恢復〕（runner 暫停時送的）：dispatcher 已經用按的人 authorize 過 schedule.resume。只恢復按的人自己的那一筆。"""
+        from synox.schedule import days as days_mod
+        from synox.schedule.runner import RESUME_PREFIX
+        ref = (cb.data or "")[len(RESUME_PREFIX):]
+        clicker = app.users.get_or_create(cb.clicker_id)
+        mine = store.of(clicker)
+        it = next((x for x in mine.items("command") if ref.isdigit() and x.get("id") == int(ref)), None)
+        if it is None:
+            api.answer_callback_query(cb.cq_id, "這個排程已經不在了。")
+            api.remove_buttons(cb.chat_id, cb.message_id)
+            return
+        api.answer_callback_query(cb.cq_id)
+        api.remove_buttons(cb.chat_id, cb.message_id)
+        if not days_mod.is_paused(it):
+            api.send_message(cb.chat_id, f"▶ 本來就沒有暫停：{days_mod.when_text(it)} {it['command']}")
+            return
+        mine.resume(it["id"])
+        api.send_message(cb.chat_id, f"▶ 恢復了：{days_mod.when_text(it)} {it['command']}（失敗次數歸零）")
 
     def rm(api, chat_id, user, values):
         gone = store.of(user).remove_nth("command", int(values["n"]))
         if gone is None:
             api.send_message(chat_id, f"❌ 沒有第 {values['n']} 個（/schedule_list 看編號）。")
             return
-        api.send_message(chat_id, f"🗑 刪掉排程：{_when(gone)} {gone['command']}")
+        from synox.schedule import days as days_mod
+        api.send_message(chat_id, f"🗑 刪掉排程：{days_mod.when_text(gone)} {gone['command']}")
 
-    add_node = kit.command(g, "add", add, "排一個指令（每天，或 date= 那天一次）", effect=WRITE, positional=2,
-                           fields=SCHEDULE_FIELDS)
+    add_node = kit.command(g, "add", add, "排一個指令（每天、days= 限定星期，或 date= 那天一次）", effect=WRITE,
+                           positional=2, fields=SCHEDULE_FIELDS)
     add_node.wraps = wraps
     kit.command(g, "list", list_, "列出排程")
     kit.command(g, "rm", rm, "刪掉一個排程", effect=WRITE,
                 fields=[Field("n", "編號", required=True, check=kit.positive_int)])
+    kit.command(g, "resume", resume, "恢復一個連續失敗被自動暫停的排程（先 /schedule_list 看編號）", effect=WRITE,
+                fields=[Field("n", "編號", required=True, check=kit.positive_int)])
+    from synox.schedule.runner import RESUME_PREFIX
+    registry.bind_callback(RESUME_PREFIX, "schedule.resume", on_resume_button)
