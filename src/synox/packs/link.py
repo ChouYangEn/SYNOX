@@ -14,6 +14,8 @@
     links(data_dir, …)                    每個連接的服務的狀態
     set_writer(data_dir, name, on, …)     寫入權開關（預設關；只在這台電腦）
     writer_on(data_dir, name)             policy.decide 問的：寫入權現在開著嗎（每次讀鎖，不靠記憶體）
+    set_output_alive(data_dir, name, on, …)  「舊程式有在印東西就算活著」開關（預設關；只在這台電腦；**暫定**，擁有者 2026-12-29）
+    output_alive_on(data_dir, name)       長工作開始時問的：這個服務的輸出要不要當心跳（每次讀鎖）
     elevated()                            SYNOX 的程序是不是拿著系統管理員權杖（或在系統服務的工作階段）
     load_gate(app, config, m, …)          loader 載入前的關：提權、收緊、changed（宣告資料夾或綁定變了）
 
@@ -57,6 +59,7 @@ OK, CHANGED, MISSING, INVALID, ELEVATED = "ok", "changed", "missing", "invalid",
 STATUS_TEXT = {OK: "✅ 核准有效", CHANGED: "⚠️ 改過了，要重新核准", MISSING: "❓ 資料夾不見了",
                INVALID: "❌ 宣告不合", ELEVATED: "⛔ SYNOX 以系統管理員身分在跑，不載入"}
 WRITER_TEXT = {True: "開（可以寫）", False: "關（只能讀）"}
+OUTPUT_ALIVE_TEXT = {True: "開（有在印東西就算活著）", False: "關（只看進度事件）"}
 
 TEXT = {
     "not_here": "這件事只能在這台電腦上做（終端機的 python -m synox link／links，或這台電腦上的網頁）。",
@@ -445,12 +448,23 @@ def writer_block(on: bool, by, via: str, now: Optional[float] = None) -> dict:
     return {"on": bool(on), "changed_at": _now(now), "changed_by": _who(by), "via": str(via)}
 
 
+def output_alive_on(data_dir: str, name: str) -> bool:
+    """「舊程式有在印東西就算活著」現在開著嗎（ADR 0067「舊程式的輸出當心跳（暫定）」；長工作開始時讀一次鎖）。
+    不是連接的、沒寫、寫壞了＝False。開著只讓輸出動**閒置**計時，硬上限照舊（packs/link_jobs.py）。"""
+    record = (_lock_now(data_dir).get("packs") or {}).get(name)
+    if not pack_lock.is_linked(record):
+        return False
+    block = record["link"].get("output_alive")
+    return isinstance(block, dict) and block.get("on") is True
+
+
 # ── 報告、連接 ───────────────────────────────────────────────────────
 
 def _no_signature():
     from synox.packs import signing
     return signing.SignatureResult(status=signing.NONE, reason="連接的本機服務沒有簽章", label=signing.LABELS[signing.NONE],
-                                   text="連接的本機服務：沒有簽章，永遠不是官方")
+                                   text="連接的本機服務：沒有簽章，永遠不是官方。它是這台電腦上的程式，做什麼由你自己負責；"
+                                        "SYNOX 只管得到它宣告的指令與寫入權。")
 
 
 def taken_names(dirs: Iterable[str], exclude: str = "") -> Dict[str, str]:
@@ -646,7 +660,8 @@ def confirm_link(folder: str, data_dir: str, config_path: str, *, approved_by, v
     info = pack_tier.assess(m, report)
     fields = _tier_fields(info, publisher, now)
     block = {"source": folder, "root": root, "linked_at": _now(now), "linked_by": _who(approved_by), "via": via,
-             "binding": binding_of(m, root), "writer": writer_block(False, approved_by, via, now)}
+             "binding": binding_of(m, root), "writer": writer_block(False, approved_by, via, now),
+             "output_alive": writer_block(False, approved_by, via, now)}
     wrote_lock = wrote_snapshot = False
     try:
         record = pack_lock.approve(data_dir, m, report, approved_by, via=via, hashes=hashes, folder=folder, trust=trust,
@@ -794,6 +809,7 @@ def reapprove(name: str, data_dir: str, *, approved_by, via: str, publisher: Opt
         raise LinkError(str(e))
     info = pack_tier.assess(m, report)
     link.update(binding=binding_of(m, root), writer=writer_block(False, approved_by, via, now),
+                output_alive=writer_block(False, approved_by, via, now),
                 reapproved_at=_now(now), reapproved_by=_who(approved_by))
     record = pack_lock.approve(data_dir, m, report, approved_by, via=via, hashes=hashes, folder=folder, trust=trust,
                                tier_fields=_tier_fields(info, publisher, now), signature={"status": "none"},
@@ -863,6 +879,49 @@ def set_writer(data_dir: str, name: str, on: bool, *, by=0, via: str, unlock: Op
     return block
 
 
+def set_output_alive(data_dir: str, name: str, on: bool, *, by=0, via: str, unlock: Optional[Unlock] = None,
+                     now: Optional[float] = None) -> dict:
+    """「舊程式有在印東西就算活著」開關（只改鎖的 link.output_alive；ADR 0067「舊程式的輸出當心跳（暫定）」）。
+    擁有者 2026-12-29 決定：逐個服務在設定裡開、預設關；開了，這個服務的長工作（宣告了 events: true 的指令）
+    **任何新的輸出**都讓閒置計時重來，不只進度事件。硬上限照舊（任何輸出都延不了）。
+    跟寫入權一樣嚴：兩個方向都只在這台電腦；開要驗過碼（有設定驗證器時）、現在的核准要有效（不是 changed）、
+    宣告裡要有長工作的指令（沒有＝這個開關用不到，不給開）。重新核准之後退回關。"""
+    from synox.packs import link_jobs
+    from synox.packs.manifest import ManifestError, read
+    event = "link_output_alive_on" if on else "link_output_alive_off"
+    try:
+        _require_here(via)
+        record = _linked_record(data_dir, name)
+        if on:
+            folder = record["link"].get("source") or ""
+            try:
+                m = read(folder)
+            except (ManifestError, OSError):
+                raise LinkError("宣告讀不了：先處理好、重新核准，才能開這個設定")
+            state, _changes = pack_lock.verify(data_dir, name, folder)
+            if state != pack_lock.LOCKED or binding_changes(record, m):
+                raise LinkError(f"{name} 改過了（changed）：先重新核准（網頁的「重新核准」或 python -m synox links reapprove {name}）"
+                                "才能開這個設定")
+            if not any(link_jobs.is_long(c) for c in getattr(m, "commands", []) or []):
+                raise LinkError(f"{name} 沒有宣告長工作的指令（events: true），這個設定用不到")
+            refused = unlock_problem(unlock, writer=True)
+            if refused:
+                raise LinkError(refused)
+    except LinkError as e:
+        audit(data_dir, event, by=by, via=via, target=name, ok=False, code="refused")
+        raise LinkError(str(e))
+    block = writer_block(on, by, via, now)
+    with pack_lock._LOCK:
+        data = pack_lock.load(data_dir)
+        found = data["packs"].get(name)
+        if not pack_lock.is_linked(found):
+            raise LinkError(f"沒有叫 {name} 的連接的服務")
+        found["link"]["output_alive"] = block
+        pack_lock._save(data_dir, data)
+    audit(data_dir, event, by=by, via=via, target=name)
+    return block
+
+
 def status_of(record: dict, data_dir: str, *, elevated_reason: Optional[str] = None) -> Tuple[str, str]:
     """(狀態, 一句說明)：ok｜changed｜missing｜invalid｜blocked-elevated。只讀檔、不執行。"""
     from synox.packs.manifest import ManifestError, read
@@ -899,6 +958,14 @@ def links(data_dir: str, config=None) -> List[dict]:
         link = record["link"]
         state, detail = status_of(record, data_dir, elevated_reason=why)
         writer = link.get("writer") if isinstance(link.get("writer"), dict) else {}
+        alive = link.get("output_alive") if isinstance(link.get("output_alive"), dict) else {}
+        long_cmds = False
+        try:
+            from synox.packs import link_jobs
+            from synox.packs.manifest import read
+            long_cmds = any(link_jobs.is_long(c) for c in getattr(read(link.get("source") or ""), "commands", []) or [])
+        except Exception:                                  # noqa: BLE001 — 宣告讀不了：狀態那一欄會說
+            long_cmds = False
         listed = True
         if config is not None and hasattr(config, "pack_dirs"):
             keys = {_key(d) for d in config.pack_dirs()}
@@ -906,6 +973,8 @@ def links(data_dir: str, config=None) -> List[dict]:
         out.append({"name": name, "source": link.get("source", ""), "root": link.get("root", ""),
                     "status": state, "status_text": STATUS_TEXT[state], "detail": detail,
                     "writer": writer.get("on") is True, "writer_text": WRITER_TEXT[writer.get("on") is True],
+                    "long": long_cmds, "output_alive": alive.get("on") is True,
+                    "output_alive_text": OUTPUT_ALIVE_TEXT[alive.get("on") is True],
                     "binding": link.get("binding") or {}, "linked_at": link.get("linked_at", ""),
                     "in_dirs": listed})
     return out

@@ -19,6 +19,10 @@
   網址本身回 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`＋nosniff，直接開那個網址也不會跑程式。
 - 大小：每張 ≤ MAX_BYTES；一則訊息 ≤ MAX_IMAGES 張；alt ≤ 200 字。
 - 檔名是隨機 id（secrets.token_urlsafe），從來不用工具給的名字當路徑。
+
+工具回傳的檔案（ADR 0074，packs/outfiles.py）：put_file／get_file 存在同一個資料夾（<id>.file，有保管箱＝.file.enc），
+白名單與內容檢查在 outfiles.check_bytes；網頁下載一律 `application/octet-stream`＋`Content-Disposition: attachment`
+（不在瀏覽器裡打開）。訊息的 "files": [{"id", "name", "type", "size"}]；訊息不見了檔一起刪（drop 兩種都刪）。
 """
 
 from __future__ import annotations
@@ -243,14 +247,65 @@ class ChatMedia:
     def drop(self, tg_id: int, ids: Iterable[str]) -> None:
         for image_id in ids or []:
             try:
-                path = self._path(tg_id, str(image_id))
+                paths = (self._path(tg_id, str(image_id)), self._file_path(tg_id, str(image_id)))
             except ValueError:
                 continue
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            for path in paths:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    # ── 工具回傳的檔案（ADR 0074）──────────────────────────────────────
+
+    def _file_path(self, tg_id: int, file_id: str) -> str:
+        if not ID_RE.match(file_id or ""):
+            raise ValueError("bad file id")
+        return os.path.join(self._dir(tg_id), file_id + (".file.enc" if self._vault is not None else ".file"))
+
+    def put_file(self, tg_id: int, name: str, mime: str, data: bytes) -> str:
+        """存一個（已經過 outfiles.check_bytes 的）檔，回隨機 id。名字只存在檔頭給下載時用，從來不當路徑。"""
+        import json
+        file_id = secrets.token_urlsafe(12)
+        path = self._file_path(tg_id, file_id)
+        head = json.dumps({"name": str(name), "type": str(mime)}, ensure_ascii=False).encode("utf-8") + b"\n"
+        box = self._box(tg_id)
+        blob = box.encrypt_bytes(head + bytes(data)) if box is not None else head + bytes(data)
+        with self._lock:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(blob)
+        return file_id
+
+    def get_file(self, tg_id: int, file_id: str) -> Optional[Tuple[str, str, bytes]]:
+        """(名字, 類型, 內容)；沒有、解不開、檔頭不對 → None。"""
+        import json
+        try:
+            path = self._file_path(tg_id, file_id)
+        except ValueError:
+            return None
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as f:
+            blob = f.read()
+        box = self._box(tg_id)
+        try:
+            raw = box.decrypt_bytes(blob, where="對話的檔案") if box is not None else blob
+        except Exception:
+            return None
+        head, _, data = raw.partition(b"\n")
+        try:
+            meta = json.loads(head.decode("utf-8"))
+        except ValueError:
+            return None
+        if not isinstance(meta, dict) or not isinstance(meta.get("name"), str):
+            return None
+        return meta["name"], str(meta.get("type") or ""), data
 
 
 def image_ids(messages: Iterable[dict]) -> List[str]:
     return [str(i.get("id")) for m in messages or [] for i in (m.get("images") or []) if isinstance(i, dict)]
+
+
+def file_ids(messages: Iterable[dict]) -> List[str]:
+    return [str(i.get("id")) for m in messages or [] for i in (m.get("files") or []) if isinstance(i, dict)]

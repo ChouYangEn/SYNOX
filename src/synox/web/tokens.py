@@ -2,7 +2,7 @@
 登入連結與網頁 session。
 
 - 登入連結：/web（Telegram）或精靈最後一頁產生 `http://127.0.0.1:<port>/login?t=<token>`。token 隨機（256 bit）、
-  只能用一次、7 天、綁一個 Telegram id。data/web_tokens.json 只存 token 的 SHA-256（檔案被看到也拿不到能用的連結）。
+  只能用一次、10 分鐘、綁一個 Telegram id（ADR 0074：原本 7 天，縮短；登入後的 session 照舊 7 天）。data/web_tokens.json 只存 token 的 SHA-256（檔案被看到也拿不到能用的連結）。
 - 兌換要兩步（防 login CSRF：別人把**他的**登入連結塞給你，你的瀏覽器就登入成他）：GET 連結只顯示
   「你將以 <名字> 登入」的確認頁（peek，不用掉）；按頁上的按鈕 POST（一次性表單 token＋綁這個瀏覽器的 cookie、
   Origin 要是自己）才 redeem。見 web/server.py 的 login_page／login_post。
@@ -22,7 +22,10 @@ from typing import Callable, Dict, Optional, Tuple
 
 from isdtelekit.core import jsonstore
 
-TOKEN_TTL = 7 * 24 * 3600
+TOKEN_TTL = 10 * 60                   # 登入連結：從發出到在確認頁按「登入」（ADR 0074）
+# 托盤「打開網頁介面」的連結（tray/logic.LINK_TTL）：擁有者 2026-12-29 決定 15 分鐘——「只能更短」的唯一例外，
+# 只有 issue_owner_link(tray=True) 用得到；要再加例外或拉長先問擁有者（docs/AGENT.md 規則 44）
+TRAY_TOKEN_TTL = 15 * 60
 SESSION_TTL = 7 * 24 * 3600
 
 

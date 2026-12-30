@@ -8,8 +8,10 @@ SYNOX 核心自己的持久化資料：登記了哪些檔、各自目前的版�
 已經接上的（其他還沒接上的見 docs/data-migrations.md 的盤點表與 ADR 0044 的採用計畫）：
 
     config.json            頂層 "schema_version"（新加；0→1 只補版本號）
-    data/packs.lock        頂層 "version"（早就有，沿用；0→1 補上 packs 物件；1→2 連接的本機服務的 link.writer，ADR 0067）
+    data/packs.lock        頂層 "version"（早就有，沿用；0→1 補上 packs 物件；1→2 連接的本機服務的 link.writer，ADR 0067；
+                           2→3 link.output_alive「舊程式的輸出當心跳」開關，預設關）
     data/pack_data.json    頂層 "schema_version"（新檔：工具資料的版本登記表，packdata.py）
+    data/cards.json        頂層 "schema_version"（新檔：摘要卡放在哪一則訊息，synox/cards.py、ADR 0077）
 
 **改這些檔的格式＝在這裡加一個遷移步驟（current+1、@X.step(舊版)）＋測試**（AGENTS.md）。
 寫這些檔的程式一律先過 X.upgrade_data(data)：寫出去的永遠是目前的格式與版本號；檔案比較新就拒絕寫。
@@ -24,7 +26,7 @@ from typing import List, Optional
 from synox.datastore.migrate import JSON, Chain, JsonCodec, Outcome, inspect_file, upgrade_file
 
 CONFIG = Chain("config.json", current=1, title="設定檔 config.json")
-LOCK = Chain("packs.lock", current=2, version_key="version", title="工具核准紀錄 packs.lock")
+LOCK = Chain("packs.lock", current=3, version_key="version", title="工具核准紀錄 packs.lock")
 PACK_DATA = Chain("pack_data.json", current=1, title="工具資料版本登記表 pack_data.json")
 
 
@@ -59,6 +61,22 @@ def _lock_1_to_2(data: dict) -> dict:
     return data
 
 
+@LOCK.step(2)
+def _lock_2_to_3(data: dict) -> dict:
+    """3 版：連接的本機服務的那一筆多 link.output_alive（「舊程式有在印東西就算活著」，擁有者 2026-12-29 決定、暫定；
+    ADR 0067）。舊的那一筆沒有＝關（只看進度事件，跟以前一樣）。沒有連接的那幾筆一個字都不動。重跑一次結果一樣。"""
+    for record in (data.get("packs") or {}).values():
+        if not isinstance(record, dict) or record.get("linked") is not True:
+            continue
+        link = record.get("link")
+        if not isinstance(link, dict):
+            link = record["link"] = {}
+        alive = link.get("output_alive")
+        if not isinstance(alive, dict) or not isinstance(alive.get("on"), bool):
+            link["output_alive"] = {"on": False, "changed_at": "", "changed_by": 0, "via": "migration"}
+    return data
+
+
 @PACK_DATA.step(0)
 def _pack_data_0_to_1(data: dict) -> dict:
     if not isinstance(data.get("packs"), dict):
@@ -77,9 +95,36 @@ def _inbox_0_to_1(data: dict) -> dict:
     return data
 
 
+# data/cards.json（新檔，ADR 0077）：每張摘要卡現在放在哪一則訊息（synox/cards.py）。只有雜湊過的鍵、通道名、聊天與訊息編號、
+# 時間——沒有卡的內容。頂層 "schema_version"；0→1 補上 places 物件
+CARDS = Chain("cards.json", current=1, title="摘要卡放在哪一則 cards.json")
+
+
+@CARDS.step(0)
+def _cards_0_to_1(data: dict) -> dict:
+    if not isinstance(data.get("places"), dict):
+        data["places"] = {}
+    return data
+
+
+# data/selfcheck.json（新檔，ADR 0080）：哪一版看過有效的簽好檔案清單（version、list_sha256）、黃燈說過了沒（told）。
+# 頂層 "schema_version"；0→1 只把不是字串的欄位拿掉（讀不懂＝當作沒看過，不會讓沒問題的變紅燈）
+SELFCHECK = Chain("selfcheck.json", current=1, title="程式檔自檢紀錄 selfcheck.json")
+
+
+@SELFCHECK.step(0)
+def _selfcheck_0_to_1(data: dict) -> dict:
+    for key in ("version", "list_sha256", "told", "at"):
+        if key in data and not isinstance(data[key], str):
+            del data[key]
+    return data
+
+
 # 每個檔用原本寫它的程式的縮排（config.json：wizard.write_config；packs.lock：SDK 的 jsonstore）
 CONFIG_CODEC = JsonCodec(indent=2)
-DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON))
+DATA_FILES = (("packs.lock", LOCK, JSON), ("pack_data.json", PACK_DATA, JSON), ("inbox.json", INBOX, JSON),
+              ("cards.json", CARDS, JSON),
+              ("selfcheck.json", SELFCHECK, JSON))
 
 
 def upgrade_config(path: str, *, dry_run: bool = False) -> Outcome:

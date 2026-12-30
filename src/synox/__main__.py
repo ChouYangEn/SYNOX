@@ -10,10 +10,13 @@ python -m synox <指令>
   autostart autostart status｜on｜off｜resume：登入 Windows 時自動開 SYNOX（工作排程器、一般權限、當掉會重開；
             on 只能本人在電腦前打字確認；docs/adr/0070）
   supervise 監工（登入時的工作排程器開它；開 run、當掉退避重開、看 data/ 的記號檔）
+  service   service status｜install｜uninstall｜start｜stop：開機服務（NSSM；開機就跑、不用登入、低權限的虛擬帳號；
+            跟 autostart 二選一；install／uninstall 要本人在電腦前確認＋按一次 UAC；docs/adr/0073、docs/service.md）
   tray      系統匣小圖示（選裝：deps sync --add tray）：打開網頁、啟動／停止／重新啟動
   open      在這台電腦上打開網頁介面（好記的名字；跟 web-login 一樣）
   web-login 在這台電腦上打開網頁介面：發一個擁有者的一次性登入連結並打開（Open-SYNOX.bat、桌面捷徑；沒在跑就先開）
   about     版本、授權、裝在哪裡
+  selfcheck 程式檔自檢：跟發佈時簽好的檔案清單（setup/signed-files.json）比對，列出改過、少了、多出來的檔（只讀；docs/adr/0080）
   tips      隨機一則使用小提示（--all 全部）
   install   裝一個 .synoxpack：安全管線第 1–3 關（--yes 在終端機直接核准；沒有 --yes 就開網頁設定頁給你按）
             同名已經裝了＝升級：先印「改了什麼」，版本要比較新（--allow-downgrade 才能降級／重裝同版）
@@ -21,7 +24,7 @@ python -m synox <指令>
             ｜packs rollback <name>（_removed 裡最近一份舊版搬回、鎖改回）
             ｜packs env rebuild <name>（重建 runtime.python／node = auto 的環境，data/envs/<name>/）
   link      link <資料夾> [--yes] [--trust-publisher NAME]：連接這台電腦上的本機服務（不複製；只鎖宣告資料夾；寫入權預設關。
-            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off]
+            ADR 0039、0067）｜unlink <名字>｜links [show|reapprove <名字>｜writer <名字> on|off｜output-alive <名字> on|off]
   filetype  filetype register｜unregister｜status：.synoxpack 的檔案關聯（圖示、點兩下＝Install-Pack.bat；HKCU，
             Setup.bat／Uninstall.bat 叫；印出動了哪些機碼）
   connect   connect <pack> [--user ID] [--clear]：把 pack 要的帳號存進保管箱（密碼用 getpass，不經聊天）
@@ -74,10 +77,20 @@ def cmd_run(args) -> int:
     except ConfigError as e:
         print(f"❌ {e}")
         return 2
+    from synox import selfcheck                 # 程式檔自檢（ADR 0080）：在載入工具、AI、網頁之前；紅燈＝不開
+    stop, integrity = selfcheck.gate_at_start(config.data_dir)
+    if stop is not None:
+        return stop
+    from synox import service as svc
+    why = svc.run_guard(os.path.abspath(getattr(config, "root", "") or "."), config.data_dir)
+    if why:                                   # 開機服務在跑、或別的帳號的 SYNOX 拿著 host.lock：不開第二支（ADR 0073）
+        print(f"❌ {why}")
+        return 2
     _deps_at_start(config)
     _console_title()
     from synox.app import build
     app = build(config, config_path=os.path.abspath(args.config or CONFIG_PATH))
+    app.on_start.append(lambda a: selfcheck.announce(a, config.data_dir, integrity))   # 黃燈：說一次
     if config.discord_enabled and "discord" not in app.extras:
         print(f"⚠️ Discord 沒有開成：{app.extras.get('discord_error', '原因看 log')}")
         if not channels:
@@ -481,18 +494,23 @@ def cmd_data(args, *, running=None) -> int:
     return 1 if data_report.problems(collected) else 0
 
 
-def cmd_stop(args, *, request=None) -> int:
+def cmd_stop(args, *, request=None, service_control=None) -> int:
     from isdtelekit.core.jsonstore import load_json
     from synox import supervise
+    from synox.config import ROOT
     try:
         config = SynoxConfig.load(args.config, require_token=False)
         lock = config.path("host.lock")
         data_dir = config.data_dir
+        root = os.path.abspath(getattr(config, "root", "") or ROOT)
     except ConfigError:
-        from synox.config import ROOT
         data_dir = os.path.join(ROOT, "data")
         lock = os.path.join(data_dir, "host.lock")
+        root = ROOT
     for_update = bool(getattr(args, "for_update", False))
+    stopped = _stop_service(root, data_dir, for_update, control=service_control)      # 開機服務在跑：請 SCM 停（ADR 0073）
+    if stopped is not None:
+        return stopped
     if for_update or supervise.supervisor_pid(data_dir):
         # 監工（登入時常駐，docs/adr/0070）在跑、或要換檔：先寫記號再停，監工才不會把它開回來
         for line in (request or supervise.request_stop)(data_dir, by="update" if for_update else "stop",
@@ -515,6 +533,30 @@ def cmd_stop(args, *, request=None) -> int:
     except OSError:
         pass
     print(f"🛑 SYNOX 停了（pid {pid}）。")
+    return 0
+
+
+def _stop_service(root: str, data_dir: str, for_update: bool, *, control=None) -> "int | None":
+    """這一份的開機服務在跑（而且我不是服務自己）→ 請 SCM 停（裝的時候給了本人停止權）。回結束碼；不是服務模式＝None。"""
+    from synox import service as svc
+    from synox import supervise
+    if svc.is_service_process() or svc.service_state(root, control) not in svc.RUNNING_STATES:
+        return None
+    if for_update:
+        supervise.write_mark(data_dir, supervise.UPDATE_MARK, "update")
+    try:
+        for line in svc.stop(root, control):
+            print(line)
+        if not svc.wait_stopped(root, control):
+            print("⚠️ 開機服務還沒停好（Windows 還在停它）；等一下再看 synox service status。")
+            return 2
+    except svc.ControlError as e:
+        print(f"❌ 停不掉開機服務（Windows 說：{e}）。可以打開「服務」（services.msc）停掉「{svc.service_name(root)}」。")
+        return 2
+    if for_update:                                       # 托盤也要讓位（放掉 .venv 的檔案鎖）
+        for line in supervise.request_stop(data_dir, by="update", for_update=True):
+            if line != "SYNOX 沒有在跑。":
+                print(line)
     return 0
 
 
@@ -628,11 +670,22 @@ def _synox_running(config) -> bool:
     from isdtelekit.host.lock import _alive
     held = load_json(config.path("host.lock"), {})
     pid = held.get("pid") if isinstance(held, dict) else None
-    return bool(pid) and _alive(int(pid), held.get("created"))
+    if bool(pid) and _alive(int(pid), held.get("created")):
+        return True
+    from synox import service as svc                     # 開機服務（別的帳號）在跑：isdtelekit 的 _alive 看不到它（ADR 0073）
+    return svc.running(os.path.abspath(getattr(config, "root", "") or "."), config.data_dir)
 
 
 def _start_synox_quietly(root: str) -> None:
     """背景開 Start.bat（它自己會開一個最小化的 SYNOX 視窗）；SYNOX_NO_BROWSER：連結由 web-login 自己開。"""
+    from synox import service as svc
+    if svc.service_state(root) is not None:              # 裝成開機服務了：請 Windows 開服務，不另外開一支（ADR 0073）
+        try:
+            svc.start(root)
+            return
+        except svc.ControlError:
+            logging.warning("[SERVICE] cannot start the service; falling back to Start.bat", exc_info=True)
+            return
     env = dict(os.environ, SYNOX_NO_BROWSER="1")
     subprocess.Popen(["cmd", "/c", os.path.join(root, "Start.bat")], cwd=root, env=env,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -755,6 +808,10 @@ def cmd_install_here(args) -> int:
     root = os.path.abspath(getattr(config, "root", "") or ROOT) if config is not None else ROOT
     for line in instances.install_here(root, _data_dir(config)):
         print(f"[SYNOX] {line}")
+    from synox import service as svc                     # 一台一份（ADR 0062）：別份的開機服務刪不了（要 UAC），至少說出來
+    others = svc.foreign_services(root)
+    if others:
+        print("[SYNOX] ⚠️ " + svc.TEXT["foreign"].format(names="、".join(others)))
     return 0
 
 
@@ -820,6 +877,75 @@ def cmd_autostart(args, *, scheduler=None, ident=None, acl_api=None, interactive
     return 0
 
 
+def cmd_service(args, *, control=None, elevate=None, ident=None, acl_api=None, interactive=None,
+                confirm=None) -> int:
+    """`synox service status|install|uninstall|start|stop`（synox/service.py；docs/adr/0073）。"""
+    from synox import osident
+    from synox import service as svc
+    config, root, data_dir = _root_and_data(args)
+    action = args.service_action
+    try:
+        if action == "install":
+            mode = ((getattr(config, "vault", None) or {}).get("mode", "dpapi")) if config is not None else "dpapi"
+            lines = svc.install(root, data_dir, control=control, elevate=elevate, ident=ident, acl_api=acl_api,
+                                interactive=interactive, confirm=confirm, nssm=getattr(args, "nssm", "") or "",
+                                vault_mode=mode)
+            if not lines:
+                print("沒有動。")
+                return 1
+        elif action == "uninstall":
+            yes = bool(getattr(args, "yes", False))
+            lines = svc.uninstall(root, data_dir, control=control, elevate=elevate,
+                                  confirm=None if yes else (confirm or svc._confirm_yes))
+            if not lines:
+                print("沒有動。")
+                return 1
+        elif action == "repair":
+            lines = svc.repair(root, data_dir, control=control, elevate=elevate)
+        elif action == "start":
+            lines = svc.start(root, control)
+        elif action == "stop":
+            lines = svc.stop(root, control)
+        else:
+            return _service_status(root, data_dir, control, ident)
+    except svc.Refused as e:
+        print(f"❌ 沒有做：{e}")
+        return 2
+    except svc.ControlError as e:
+        print(f"❌ {e}")
+        return 2
+    for line in lines:
+        print(line)
+    return 0
+
+
+def _service_status(root: str, data_dir: str, control, ident) -> int:
+    from synox import osident
+    from synox import service as svc
+    st = svc.status(root, data_dir, control)
+    print("🖥️ 開機服務（NSSM）")
+    if not st["supported"]:
+        print("  " + svc.TEXT["not_windows"])
+        return 0
+    if st["error"]:
+        print(f"  ⚠️ 讀不到 Windows 的服務清單：{st['error']}")
+    state = st["state"]
+    print("  服務：" + (f"✅ 裝好了（{st['name']}，{st['account']}）：{state}" if state else
+                     "沒有裝（synox service install 裝；跟「登入時常駐」二選一）"))
+    if st["handoff_pending"]:
+        print("  ⚠️ 保管箱金鑰的交棒檔還在 data/（服務還沒啟動過、或收不下來）：服務啟動一次就會自己刪掉。")
+    if not state:
+        print("  NSSM：" + ("tools\\nssm\\nssm.exe 在（裝的時候會比對官方 SHA-256）" if st["nssm_ready"] else
+                         f"還沒準備（官方 {svc.NSSM_ZIP_NAME}，放到 tools\\nssm\\；SYNOX 不自動下載）"))
+    print("  登入時開托盤：" + ("有" if st["tray_entry"] else "沒有"))
+    others = svc.foreign_services(root, control)
+    if others:
+        print("  ⚠️ " + svc.TEXT["foreign"].format(names="、".join(others)))
+    me = ident if ident is not None else osident.probe()
+    print("  這個程序的身分：" + osident.describe(me, service=osident.service_identity()))
+    return 0
+
+
 def cmd_supervise(args) -> int:
     from synox import supervise
     config, root, data_dir = _root_and_data(args)
@@ -844,6 +970,29 @@ def cmd_tray(args) -> int:
 def cmd_open(args, **kw) -> int:
     """`synox open`：好記的名字，行為就是 web-login（歡迎畫面在 main 印）。kw 跟 cmd_web_login 一樣（測試換掉瀏覽器、啟動）。"""
     return cmd_web_login(args, **kw)
+
+
+def cmd_selfcheck(args, *, out=print) -> int:
+    """synox selfcheck [--json]：程式檔自檢（ADR 0080；`synox run` 開頭跑的同一個）。結束碼：0 綠燈／黃燈／開發版、1 紅燈。
+    只讀，不寫 data/selfcheck.json。"""
+    import json as _json
+    from synox import selfcheck
+    from synox.config import ROOT
+    from synox.wizard import logic
+    path = args.config or CONFIG_PATH
+    root = os.path.dirname(os.path.abspath(path)) if args.config else ROOT
+    raw = logic.read_existing(path) or {}
+    data_dir = str(raw.get("data_dir") or "data")
+    data_dir = data_dir if os.path.isabs(data_dir) else os.path.join(root, data_dir)
+    report = selfcheck.check(None, data_dir)
+    if getattr(args, "json", False):
+        out(_json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    else:
+        for line in report.lines(limit=50):
+            out(line)
+        if report.red:
+            out(selfcheck.TEXT["fix"])
+    return 1 if report.red else 0
 
 
 def cmd_about(args) -> int:
@@ -1573,6 +1722,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("autostart", help="登入 Windows 時自動開 SYNOX：status（看）｜on（開；本人在電腦前確認）｜off（關）")
     p.add_argument("autostart_action", nargs="?", choices=["status", "on", "off", "resume"], default="status")
     sub.add_parser("supervise", help="（登入時的工作排程器用）監工：開 SYNOX、當掉就重開")
+    p = sub.add_parser("service", help="開機服務（NSSM；開機就跑、不用登入、低權限）：status｜install｜uninstall｜start｜stop")
+    p.add_argument("service_action", nargs="?", choices=["status", "install", "uninstall", "start", "stop", "repair"],
+                   default="status")
+    p.add_argument("--nssm", default="", help="官方 NSSM 2.24-101 的 zip 或 win64\\nssm.exe（預設看 tools\\nssm\\）")
+    p.add_argument("--yes", action="store_true", help="（uninstall；Uninstall.bat 用）不再問一次")
     sub.add_parser("tray", help="系統匣小圖示（選裝：deps sync --add tray）")
     p = sub.add_parser("restart", help="（網頁的「重新啟動 SYNOX」用的）等舊的那支結束，再用 Start.bat 開")
     p.add_argument("--after-pid", required=True, type=int, help=argparse.SUPPRESS)
@@ -1630,8 +1784,10 @@ def main(argv=None) -> int:
     p.add_argument("--accept-warning", action="append", default=None, metavar="CODE", help=ACCEPT_WARNING_HELP)
     p = sub.add_parser("unlink", help="取消連接一個本機服務（不碰服務的任何檔）")
     p.add_argument("name", help="名字（python -m synox links 看得到）")
-    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off")
-    p.add_argument("links_cmd", nargs="?", default="status", choices=["status", "show", "reapprove", "writer"])
+    p = sub.add_parser("links", help="連接的本機服務：狀態｜show <名字>｜reapprove <名字>｜writer <名字> on|off｜"
+                                     "output-alive <名字> on|off")
+    p.add_argument("links_cmd", nargs="?", default="status",
+                   choices=["status", "show", "reapprove", "writer", "output-alive"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("state", nargs="?", default=None, choices=["on", "off"])
     p.add_argument("--trust-publisher", default=None, metavar="NAME", help="reapprove：一字不差輸入 pack.json 的 publisher")
@@ -1673,6 +1829,8 @@ def main(argv=None) -> int:
     p.add_argument("--remove", action="append", default=None, metavar="組", help="sync：不要再補這一組")
     p = sub.add_parser("open", help="在這台電腦上打開網頁介面（沒在跑就先開 SYNOX；跟 web-login 一樣）")
     sub.add_parser("about", help="SYNOX 的版本、授權、裝在哪裡")
+    p = sub.add_parser("selfcheck", help="程式檔自檢：跟發佈時簽好的檔案清單比對（ADR 0080；只讀）")
+    p.add_argument("--json", action="store_true", help="印 JSON")
     p = sub.add_parser("tips", help="隨機一則使用小提示")
     p.add_argument("--all", action="store_true", help="列出全部小提示")
     sub.add_parser("sentinel", help="提醒哨兵：SYNOX 沒開時照樣跳提醒（登入 Windows 時自動啟動；開著時讓位）")
@@ -1688,10 +1846,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     handlers = {"run": cmd_run, "console": cmd_console, "wizard": cmd_wizard, "doctor": cmd_doctor, "data": cmd_data, "workers": cmd_workers,
                 "stop": cmd_stop, "autostart": cmd_autostart, "supervise": cmd_supervise, "tray": cmd_tray,
+                "service": cmd_service,
                 "restart": cmd_restart,
                 "install": cmd_install, "packs": cmd_packs, "connect": cmd_connect, "discord": cmd_discord, "web-login": cmd_web_login, "install-here": cmd_install_here,
                 "stepup": cmd_stepup, "link": cmd_link, "unlink": cmd_unlink, "links": cmd_links,
-                "open": cmd_open, "about": cmd_about, "tips": cmd_tips,
+                "open": cmd_open, "about": cmd_about, "tips": cmd_tips, "selfcheck": cmd_selfcheck,
                 "init": cmd_init, "tools": cmd_tools, "filetype": cmd_filetype, "update": cmd_update, "deps": cmd_deps,
                 "sentinel": cmd_sentinel, "remind-window": cmd_remind_window, "import-legacy": cmd_import_legacy}
     handlers["inbox"] = cmd_inbox

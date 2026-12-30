@@ -63,7 +63,8 @@ from isdtelekit.core.registry import DANGER, READ, WRITE, Field
 from synox import health, notify, policy, sandbox
 from synox.config import ROOT
 from synox.helpui import examples as help_examples
-from synox.packs import envs, kit, link_jobs, packwarn, quiet_jobs, render
+from synox.packs import envs, kit, link_jobs, outfiles, packwarn, private_out, quiet_jobs, render
+from synox.packs import cards as pack_cards
 from synox.packs import confirm as tool_confirm
 from synox.packs import pkgload
 from synox.packs import secrets as pack_secrets
@@ -746,7 +747,8 @@ def _install_cli(app, pack: Pack) -> None:
         return box, sandbox.view_for(box, ph)
 
     def make_cli(ph: Dict[str, str], user=None, confirmed: Optional[str] = None, box_view=None,
-                 runtime_max: Optional[float] = None, quiet: str = "") -> "JsonCli":
+                 runtime_max: Optional[float] = None, quiet: str = "", private: bool = False) -> "JsonCli":
+        # private：這一次是在隱私瀏覽裡叫的（ADR 0078）——SYNOX_CALLER_PRIVATE=1；輸出不留紀錄由呼叫端給 quiet
         # quiet：指令名（"log": false 的連接服務指令；packs/quiet_jobs.py）——輸出不留在 job_logs、錯誤訊息不帶輸出
         # runtime_max：長工作的硬上限（packs/link_jobs.py）——沙盒的 RuntimeMaxSec 要等於它，不是閒置秒數
         # 運行空間（synox/sandbox.py，PERM-7；選了容器＝ContainerSandbox，S1）：照宣告算範圍，交給後端包一層（none＝原樣）
@@ -758,6 +760,10 @@ def _install_cli(app, pack: Pack) -> None:
         env.update(runtime.peer_env(app))                # SYNOX_PEER_STATUS：別人的狀態（只有 state 與時間）
         if view.get("cancel_file"):                      # 長工作：程式看這個檔出現就該收尾（link_jobs.CANCEL_ENV）
             env[link_jobs.CANCEL_ENV] = view["cancel_file"]
+        # 回檔（commands[].files: true；ADR 0074、packs/outfiles.py）：這一次的輸出資料夾；沒宣告的一律明寫空（蓋過 cli.env）
+        env[outfiles.OUT_ENV] = view.get("out_dir") or ""
+        from synox import privacy
+        env[privacy.PRIVATE_ENV] = "1" if private else "0"    # 隱私瀏覽（ADR 0078）：一律明寫（蓋過 cli.env）
         if pack.secret_fields and pack.secrets is not None:
             # auth.fields 有寫 env 的 secret：只走子程序環境（keep_env 放行這個名字），永遠不進 argv
             env.update(pack.secrets.env_for(m.name, pack.secret_fields, user))
@@ -768,7 +774,7 @@ def _install_cli(app, pack: Pack) -> None:
                 os.makedirs(folder, exist_ok=True)
         prefix, env = box.wrap(cli_prefix(m, view), env, cwd, grants)
         options = dict(cwd=cwd, name=m.name,
-                       # 逾時一律不超過 SYNOX 的天花板（4 小時；ADR 0067「長工作」）
+                       # 逾時一律不超過 SYNOX 的天花板（6 小時；ADR 0067「長工作」）
                        timeout=min(float(m.cli.get("timeout", 120)), link_jobs.HARD_MAX_S),
                        json_flag=m.cli.get("json_flag", "--json"),
                        env_extra=env or None, keep_env=keep_env)
@@ -783,6 +789,8 @@ def _install_cli(app, pack: Pack) -> None:
 
     if pack.link is not None and any(quiet_jobs.is_quiet(c) for c in m.commands):
         quiet_jobs.purge(config.data_dir)          # 上次當掉或刪不掉留下來的輸出（正在跑的不碰）
+    if any(outfiles.wants_files(c) for c in m.commands):
+        outfiles.purge(config.data_dir)            # 回檔的輸出資料夾：上次當掉或刪不掉留下來的（正在用的不碰）
 
     def not_connected(user) -> str:
         """必填的 secret 還沒填：回一句話（空字串＝可以跑）。"""
@@ -852,6 +860,18 @@ def _install_cli(app, pack: Pack) -> None:
 
         def submit(api, chat_id, user, values, _grant: str = ""):
             """_grant：只有核准卡按 ✅ 的重跑會給（kit.command、Forms、AI 都只傳四個參數，造不出來）。"""
+            from synox import privacy
+            # 隱私瀏覽（ADR 0078）：私人指令只在本人的隱私段裡跑；在隱私段裡跑的每個指令，輸出都不留在工作紀錄
+            private_cmd = private_out.is_private(by_name.get(cmd.name))
+            private_run = privacy.in_session(app, api)
+            if private_run:
+                privacy.touch(app, api)                 # 有動靜：閒置計時重來
+            if private_cmd and not privacy.allowed_here(app, api, chat_id, user):
+                if _grant:
+                    grants.discard(_grant)
+                from synox.privacy import texts as private_texts
+                say(api, chat_id, private_texts.t("need", private_texts.lang_of()))
+                return
             blocked = not_connected(user) or changed_files()
             if blocked:
                 if _grant:
@@ -890,6 +910,20 @@ def _install_cli(app, pack: Pack) -> None:
                 if uses_prefs else ""
             if prefs_path:
                 ph = dict(ph, prefs_file=prefs_path)
+            # 回檔（commands[].files: true；ADR 0074）：這一次專用的輸出資料夾；容器裡跑的這一版不給（路徑對不上）
+            out_dir = ""
+            if outfiles.wants_files(by_name.get(cmd.name)) and sandbox.box_for(config, m).name != "container":
+                try:
+                    out_dir = outfiles.new_dir(config.data_dir)
+                except Exception:
+                    habits.remove_prefs_file(prefs_path)
+                    raise
+                ph = dict(ph, out_dir=out_dir)
+
+            def release():
+                """這一次的暫存（{prefs_file}、輸出資料夾）收掉；叫幾次都沒事。"""
+                habits.remove_prefs_file(prefs_path)
+                outfiles.remove(out_dir)
             # 長工作（commands[].events: true；只有連接的本機服務；ADR 0067「長工作」、packs/link_jobs.py）：
             # 一律背景跑、先回編號；有進度就延閒置期限，硬上限延不了；SYNOX 關掉一起收
             long_spec = (by_name.get(cmd.name) or {}) if pack.link is not None else {}
@@ -902,14 +936,15 @@ def _install_cli(app, pack: Pack) -> None:
                 box_view = boxed(ph)
                 cli = make_cli(ph, user, confirmed, box_view,
                                runtime_max=link_jobs.limits_of(long_spec)[1] if long_job else None,
-                               quiet=quiet_name(by_name.get(cmd.name)))
+                               quiet=quiet_name(by_name.get(cmd.name)) or (cmd.name if private_run else ""),
+                               private=private_run)
                 view = box_view[1]                      # 容器裡跑：{user_data_dir} 這些是容器裡的路徑
                 argv = build_argv(cmd.argv, {**values, **view})
                 timeout = {"timeout": min(float(cmd.timeout), link_jobs.HARD_MAX_S)} if cmd.timeout else {}
                 if stdin_template:
                     timeout["stdin"] = substitute(stdin_template, {**values, **view})
             except Exception:
-                habits.remove_prefs_file(prefs_path)
+                release()
                 link_jobs.drop_cancel_file(cancel_file)
                 raise
             done = bridge._started()
@@ -920,39 +955,69 @@ def _install_cli(app, pack: Pack) -> None:
                     if not reply.ok:
                         # 失敗信封 v1（health/failure.py）：正規化、截長、遮密鑰；記進隔離清單，經 AI 的改回 AI 一行 FAIL
                         failure = health.failures.from_cli_reply(reply)
-                        health.observe_failure(app, api, tool=tool_path, pack=m.name, failure=failure, user=user,
+                        kept = failure
+                        if private_cmd:                    # 私人指令（ADR 0078）：原因只給人看，隔離清單只記類別
+                            import dataclasses as _dc
+                            kept = _dc.replace(failure, reason="", diag={}, remedy_summary="")
+                        health.observe_failure(app, api, tool=tool_path, pack=m.name, failure=kept, user=user,
                                                tool_version=m.version)
                         say(api, chat_id, health.failures.user_text(failure, cmd.name))
                         return
                     health.observe_success(app, api, tool_path, user)
+                    if private_cmd and tool_confirm.is_needs_confirm(reply.data):
+                        say(api, chat_id, f"❌ {cmd.name}：私人指令不能要確認（ADR 0078），這次沒有做。")
+                        return
                     if tool_confirm.is_needs_confirm(reply.data):
                         ask_confirm(api, chat_id, user, raw_values, values, reply.data, again=confirmed is not None)
                         return
+                    # 摘要卡（commands[].card: true；ADR 0077、synox/cards.py）：信封的 "card" 拿出來（不進給人看的字、不給 AI）；
+                    # 沒宣告的指令照舊（不動工具的輸出）
+                    card_spec = pack_cards.pop(reply.data) if pack_cards.wants_card(by_name.get(cmd.name)) else None
+                    # 信封的 "files"（ADR 0074）：不進給人看的字、不進給 AI 的結果；沒宣告 files 的指令一律不理
+                    shown, file_spec = outfiles.split(reply.data)
                     try:
                         # SYNOX 自己攤平 JSON（SDK 的只會印「N 筆」）；信封的 "ai" 只給 AI，不進給人看的字
-                        text = render.render(ai_result.for_people(reply.data))
+                        text = render.render(ai_result.for_people(shown))
                     except Exception as e:
                         text = f"⚠️ 服務回了結果，但顯示的時候出錯：{e}"
+                    if card_spec is not None and not any(k in reply.data for k in ("message", "data")):
+                        text = ""                            # 只回一張卡：不另外說「（沒有內容）」
                     if text:
                         say(api, chat_id, text)
+                    if file_spec is not None:
+                        if out_dir:
+                            for line in outfiles.handle(api, chat_id, user, out_dir, file_spec, tool=tool_path):
+                                say(api, chat_id, line)
+                        else:
+                            logging.info("[OUTFILES] %s returned files without a usable output folder", tool_path)
+                            say(api, chat_id, "📎 這個工具回了檔案，但這個指令沒有宣告 \"files\": true"
+                                              "（或在容器裡跑），檔案沒有送出。")
+                    if card_spec is not None:
+                        from synox import cards as cards_desk
+                        for line in cards_desk.show(app, api, chat_id, user, pack, card_spec):
+                            say(api, chat_id, line)
                     has, payload = ai_result.payload_of(reply.data)
                     note = getattr(type(api), "note_structured", None)
                     if has and callable(note):               # 經 AI（或核准卡之後）：AI 拿 message＋精簡 JSON（規劃 11.6）
                         note(api, text or "", ai_result.message_of(reply.data), payload)
                 finally:
-                    habits.remove_prefs_file(prefs_path)
+                    release()
                     done.set()
 
             # 連接的本機服務：同一個服務的 WRITE／DANGER 一次一個（排隊；READ 不限。ADR 0067 決定 6）
             serial = pack.link is not None and cmd.effect in (WRITE, DANGER)
 
             def call_and_finish():
+                with privacy.quiet_logs(private_run):     # 隱私瀏覽：[JOBS] started 那一行不印 argv（ADR 0078）
+                    _call_and_finish()
+
+            def _call_and_finish():
                 try:
                     if serial:
                         from synox.packs import link as pack_link
                         busy = link_jobs.manager(app).busy_text(m.name, m.group)
                         if busy:                         # 長工作占著寫入：直接說，不排隊等好幾個小時
-                            habits.remove_prefs_file(prefs_path)
+                            release()
                             say(api, chat_id, busy)
                             done.set()
                             return
@@ -961,7 +1026,7 @@ def _install_cli(app, pack: Pack) -> None:
                     else:
                         reply = cli.call(*argv, **timeout)
                 except Exception:
-                    habits.remove_prefs_file(prefs_path)
+                    release()
                     raise
                 finish(reply)
 
@@ -970,12 +1035,14 @@ def _install_cli(app, pack: Pack) -> None:
                     from synox.packs import link as pack_link
 
                     def cleanup():
-                        habits.remove_prefs_file(prefs_path)
+                        release()
                         done.set()
-                    _job, text = link_jobs.manager(app).start(
-                        pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
-                        spec=long_spec, api=api, chat_id=chat_id, user=user, finish=finish, cleanup=cleanup,
-                        write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file)
+                    with privacy.quiet_logs(private_run):
+                        _job, text = link_jobs.manager(app).start(
+                            pack=m.name, group=m.group, command=cmd.name, cli=cli, args=argv, stdin=timeout.get("stdin"),
+                            spec=long_spec, api=api, chat_id=chat_id, user=user, finish=finish, cleanup=cleanup,
+                            write_lock=pack_link.lock_for(pack) if serial else None, cancel_file=cancel_file,
+                            output_alive=pack_link.output_alive_on(config.data_dir, m.name))
                     say(api, chat_id, text)
                     return
                 if cmd.background and serial:
@@ -984,7 +1051,8 @@ def _install_cli(app, pack: Pack) -> None:
                     return
                 if cmd.background:
                     say(api, chat_id, f"⏳ {cmd.name} 開始了，做完通知你。")
-                    cli.start(*argv, on_done=finish, **timeout)
+                    with privacy.quiet_logs(private_run):
+                        cli.start(*argv, on_done=finish, **timeout)
                     return
                 if getattr(api, "via_ai", False) is True or getattr(api, "sync_result", False) is True:
                     # 經 AI 呼叫（agent 的 CaptureApi）：同步跑完，回覆被攔下來當工具結果交回 AI
@@ -997,7 +1065,7 @@ def _install_cli(app, pack: Pack) -> None:
                     typing(chat_id)
                 app.tasks.run(call_and_finish, name=f"pack-{m.name}-{cmd.name}")
             except Exception:
-                habits.remove_prefs_file(prefs_path)     # 沒跑起來（finish 不會被叫）：暫存檔照樣收掉
+                release()     # 沒跑起來（finish 不會被叫）：暫存檔照樣收掉
                 raise
         return submit
 
@@ -1050,9 +1118,16 @@ def _install_cli(app, pack: Pack) -> None:
                                cmd.summary, fields=safe_fields, positional=max(0, min(n_pos, len(safe_fields))),
                                effect=cmd.effect, default=cmd.default, ai=c.get("ai") is not False)
         nodes[cmd.name] = node
+        if private_out.is_private(c):                 # 私人指令（ADR 0078）：只給人與 AI（隱私段裡）；排程、手機入口、背景都不行
+            from synox import guard
+            gate = guard.of(app)
+            if gate is not None and gate.scope is not None:
+                gate.scope.restrict(node.path, callers=private_out.CALLERS_OK)
         positional = [n for n in kinds if f"{{{n}}}" in c.get("argv", [])]
         # commands[].confirm：AI 呼叫前先送確認卡（effect 照寫的算；agent/loop.py 看這個）
         meta[node.path] = {"argv": True, "positional": positional, "kinds": kinds, "confirm": c.get("confirm") is True,
+                           # commands[].private：私人輸出（ADR 0078；agent/loop.py、privacy.node_private 看這個）
+                           "private": private_out.is_private(c),
                            # commands[].ai.scenario：給 AI 的使用情境（agent/tools.description；docs/adr/0013）
                            "scenario": scenario_of(c),
                            # 網頁工具頁的表單說明（pack.json fields[].help；只給人看，不進 AI 的 schema）

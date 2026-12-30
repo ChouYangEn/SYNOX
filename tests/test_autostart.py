@@ -496,20 +496,34 @@ def test_install_here_relink_removes_foreign_task(tmp_path, monkeypatch):
 
 # ── 5. 托盤的短效連結（建構子 ttl；登入那一刻檢查）────────────────────
 
-def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
+def test_tray_link_lives_fifteen_minutes_and_only_the_tray_gets_the_exception(tmp_path):
+    """擁有者 2026-12-29 決定：托盤的連結 15 分鐘（原本 2 分鐘）。只有 tray=True 能到 15 分鐘，其他照舊最多 10 分鐘。"""
     import time
     from synox.web import issue_owner_link, tokens
     config = types.SimpleNamespace(data_dir=str(tmp_path), owner_id=7, web={"port": 8830})
     now = [time.time()]
-    link = issue_owner_link(config, ttl=tray.LINK_TTL)
+    assert tray.LINK_TTL == tokens.TRAY_TOKEN_TTL == 15 * 60
+    link = issue_owner_link(config, ttl=tray.LINK_TTL, tray=True)
     token = link.split("t=", 1)[1]
     with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
         stored = json.load(f)
-    assert [118 <= v["expires"] - now[0] <= 122 for v in stored.values()] == [True]
+    assert [898 <= v["expires"] - now[0] <= 902 for v in stored.values()] == [True]
     server_side = tokens.LoginTokens(os.path.join(str(tmp_path), "web_tokens.json"), clock=lambda: now[0])
-    assert server_side.peek(token) == 7                        # SYNOX 的預設（7 天）那一份也照逐筆的效期
-    now[0] += 121
-    assert server_side.redeem(token) is None                   # 按「登入」時已過期
+    assert server_side.peek(token) == 7                        # SYNOX 的預設（10 分鐘）那一份也照逐筆的效期
+    now[0] += 14 * 60
+    assert server_side.peek(token) == 7                        # 14 分鐘：還能用（比聊天的 10 分鐘長，是擁有者給的例外）
+    now[0] += 60 + 2
+    assert server_side.redeem(token) is None                   # 過了 15 分鐘：按「登入」時已過期
+    tray_long = issue_owner_link(config, ttl=10 * tokens.TRAY_TOKEN_TTL, tray=True)   # 托盤也拉不過 15 分鐘
+    with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
+        stored = json.load(f)
+    life = stored[tokens.digest(tray_long.split("t=", 1)[1])]["expires"] - time.time()
+    assert tokens.TRAY_TOKEN_TTL - 5 <= life <= tokens.TRAY_TOKEN_TTL
+    not_tray = issue_owner_link(config, ttl=tray.LINK_TTL)                  # 不是托盤：15 分鐘也夾回 10 分鐘
+    with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
+        stored = json.load(f)
+    life = stored[tokens.digest(not_tray.split("t=", 1)[1])]["expires"] - time.time()
+    assert tokens.TOKEN_TTL - 5 <= life <= tokens.TOKEN_TTL
     long_link = issue_owner_link(config, ttl=10 * tokens.TOKEN_TTL)          # 更長的一律當預設
     with open(os.path.join(str(tmp_path), "web_tokens.json"), encoding="utf-8") as f:
         stored = json.load(f)
@@ -521,8 +535,8 @@ def test_tray_link_lives_two_minutes_and_only_shorter_is_allowed(tmp_path):
 
 def test_login_bad_text_states_both_lifetimes():
     from synox.web import server
-    assert "（7 天）" not in server.LOGIN_BAD
-    assert "7 天" in server.LOGIN_BAD and "2 分鐘" in server.LOGIN_BAD
+    assert "7 天" not in server.LOGIN_BAD                       # ADR 0074：聊天與捷徑的連結 10 分鐘
+    assert "10 分鐘" in server.LOGIN_BAD and "15 分鐘" in server.LOGIN_BAD
 
 
 # ── 6. 托盤叫監工：記號檔，不開埠 ─────────────────────────────────────
@@ -562,7 +576,7 @@ def test_tray_actions(tmp_path):
     running = tray.snapshot({"supervisor": 22, "running": 11}, lambda: "ours")
     assert running.state == "running"
     tray.run_action("open_web", _ctx(running, calls, data))
-    assert calls[:2] == [("link", 120), ("open", "http://127.0.0.1:1/login?t=x")]
+    assert calls[:2] == [("link", 900), ("open", "http://127.0.0.1:1/login?t=x")]
     stopped = tray.snapshot({}, lambda: "free")
     assert stopped.state == "stopped"
     calls.clear()
@@ -683,3 +697,147 @@ def test_adr_0070_records_review_corrections():
     for must in ("A2", "S4U", "待實測", "v2.15.0", "v11.2", "supervise.stop", "supervise.restart", "120",
                  "LeastPrivilege", "不開埠"):
         assert must in text, must
+
+
+# ── 7. 更新時把舊的「啟動」資料夾捷徑換成登入時常駐（擁有者 2026-12-29 決定；ADR 0070「擁有者的調整」A2）──
+# 全部假的：假的排程器、暫存的「啟動」資料夾、假的身分與權限、假的 .lnk 讀取。這台電腦上不建任何排程工作。
+
+def _legacy_cmd(startup, root, *, mark=True):
+    from synox.wizard import shortcuts
+    os.makedirs(startup, exist_ok=True)
+    text = shortcuts.startup_cmd_text(root)
+    if not mark:
+        text = text.replace(autostart.LEGACY_MARK, "rem something else")
+    path = os.path.join(startup, shortcuts.STARTUP_NAME + ".cmd")
+    with open(path, "wb") as f:
+        f.write(text.encode("ascii"))
+    return path
+
+
+def _migrate(root, data, startup, sch, **kw):
+    kw.setdefault("ident", OK_IDENT)
+    kw.setdefault("acl_api", FakeAcl({}))
+    kw.setdefault("lnk_folder", lambda _p: "")
+    return autostart.migrate_legacy(root, data, scheduler=sch, folder=startup, now="2026-12-29T20:00:00", **kw)
+
+
+def test_migrate_replaces_our_legacy_shortcut_with_a_least_privilege_logon_task(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    root, data = _synox_tree(tmp_path)
+    startup = str(tmp_path / "Startup")
+    cmd = _legacy_cmd(startup, root)
+    sch = FakeScheduler()
+    lines = _migrate(root, data, startup, sch)
+    assert not os.path.exists(cmd)                                          # 舊的收掉了
+    xml = sch.tasks[autostart.task_name(root)]
+    info = autostart.parse_task(xml)
+    assert info["runlevel"] == "LeastPrivilege" and info["logon"] == "InteractiveToken" and info["hidden"] == "false"
+    assert xml == autostart.task_xml(root, ME)                              # 跟 autostart on 建的一模一樣（本人 SID）
+    assert any("換成了新的「登入時常駐」" in x for x in lines)
+    note = json.load(open(os.path.join(data, autostart.MIGRATED_NOTE), encoding="utf-8"))
+    assert note["v"] == 1 and note["outcome"] == "done"
+    sent = []
+    app = types.SimpleNamespace(extras={}, notify_owner=lambda text: sent.append(text))
+    autostart.announce_migrated(app, data)
+    autostart.announce_migrated(app, data)                                  # 只說一次
+    assert len(sent) == 1 and "登入時常駐" in sent[0]
+    assert not os.path.exists(os.path.join(data, autostart.MIGRATED_NOTE))
+
+
+def test_migrate_does_nothing_without_our_legacy_shortcut(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    root, data = _synox_tree(tmp_path)
+    startup = str(tmp_path / "Startup")
+    sch = FakeScheduler()
+    assert _migrate(root, data, startup, sch) == [] and sch.calls == []     # 沒有舊捷徑
+    _legacy_cmd(startup, str(tmp_path / "other" / "SYNOX"))                 # 指著別份（install-here 的 relink 會先改指）
+    assert _migrate(root, data, startup, sch) == [] and sch.calls == []
+    cmd = _legacy_cmd(startup, root, mark=False)                            # 同名但不是 SYNOX 寫的
+    assert _migrate(root, data, startup, sch) == [] and sch.calls == [] and os.path.exists(cmd)
+    assert not os.path.exists(os.path.join(data, autostart.MIGRATED_NOTE))
+
+
+def test_migrate_recognizes_our_lnk_shortcut(tmp_path, monkeypatch):
+    from synox.wizard import shortcuts
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    root, data = _synox_tree(tmp_path)
+    startup = tmp_path / "Startup"
+    startup.mkdir()
+    lnk = startup / (shortcuts.STARTUP_NAME + ".lnk")
+    lnk.write_bytes(b"not a real shortcut")
+    sch = FakeScheduler()
+    _migrate(root, data, str(startup), sch, lnk_folder=lambda p: root if p == str(lnk) else "")
+    assert autostart.task_name(root) in sch.tasks and not lnk.exists()
+
+
+def test_migrate_leaves_boot_service_mode_alone(tmp_path, monkeypatch):
+    from synox import service
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    monkeypatch.setattr(service, "service_state", lambda root, control=None: "running")
+    root, data = _synox_tree(tmp_path)
+    startup = str(tmp_path / "Startup")
+    cmd = _legacy_cmd(startup, root)
+    sch = FakeScheduler()
+    assert _migrate(root, data, startup, sch) == [] and sch.calls == [] and os.path.exists(cmd)
+
+
+@pytest.mark.parametrize("why", ["admin", "acl", "scheduler", "readback", "legacy_stuck"])
+def test_migrate_failure_keeps_the_old_shortcut(tmp_path, monkeypatch, why):
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    root, data = _synox_tree(tmp_path)
+    startup = str(tmp_path / "Startup")
+    cmd = _legacy_cmd(startup, root)
+    sch = FakeScheduler()
+    kw = {}
+    if why == "admin":
+        kw["ident"] = osident.Ident(True, ME, 1, True)                     # 拿著系統管理員權杖：不建
+    elif why == "acl":
+        kw["acl_api"] = FakeAcl({os.path.normcase(os.path.abspath(data)): (ME, [(0, 0x10, 0x1301BF, AUTH_USERS)])})
+    elif why == "scheduler":
+        def boom(name, xml):
+            raise autostart.SchedulerError("access denied")
+        sch.create = boom
+    elif why == "readback":
+        real = sch.create
+        sch.create = lambda name, xml: real(name, xml.replace("LeastPrivilege", "HighestAvailable"))
+    elif why == "legacy_stuck":
+        kw["legacy_off"] = lambda: None                                     # 舊捷徑刪不掉
+    lines = _migrate(root, data, startup, sch, **kw)
+    assert os.path.exists(cmd)                                              # 舊的一定還在：不會變成沒有自動啟動
+    assert sch.tasks == {}                                                  # 沒有留下新的（不會兩個一起開）
+    assert len(lines) == 1 and "沒有換成" in lines[0] and "舊的捷徑留著" in lines[0]
+    note = json.load(open(os.path.join(data, autostart.MIGRATED_NOTE), encoding="utf-8"))
+    assert note["outcome"] == "kept"
+
+
+def test_migrate_when_the_new_task_already_exists_only_retires_the_old_shortcut(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart, "_is_windows", lambda: True)
+    root, data = _synox_tree(tmp_path)
+    startup = str(tmp_path / "Startup")
+    cmd = _legacy_cmd(startup, root)
+    sch = FakeScheduler({autostart.task_name(root): autostart.task_xml(root, ME)})
+    lines = _migrate(root, data, startup, sch)
+    assert "create" not in sch.calls and not os.path.exists(cmd) and any("收掉了" in x for x in lines)
+
+
+def test_migrated_note_is_versioned_and_bad_notes_are_dropped(tmp_path):
+    data = str(tmp_path)
+    with open(os.path.join(data, autostart.MIGRATED_NOTE), "w", encoding="utf-8") as f:
+        json.dump({"v": 99, "outcome": "done", "text": "x"}, f)
+    assert autostart.take_migrated_note(data) == "" and not os.path.exists(os.path.join(data, autostart.MIGRATED_NOTE))
+    with open(os.path.join(data, autostart.MIGRATED_NOTE), "w", encoding="utf-8") as f:
+        f.write("{broken")
+    assert autostart.take_migrated_note(data) == "" and not os.path.exists(os.path.join(data, autostart.MIGRATED_NOTE))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="install-here migrates only on Windows")
+def test_install_here_runs_the_migration(tmp_path, monkeypatch):
+    from synox import instances
+    called = []
+    monkeypatch.setattr(instances, "relink", lambda root: [])
+    monkeypatch.setattr(instances, "tidy", lambda root, data_dir=None: [])
+    monkeypatch.setattr(instances, "remember", lambda root: None)
+    monkeypatch.setattr(instances, "find_installs", lambda root: [])
+    monkeypatch.setattr(autostart, "migrate_legacy", lambda root, data: called.append((root, data)) or ["換了"])
+    lines = instances.install_here(str(tmp_path), str(tmp_path / "data"))
+    assert called == [(str(tmp_path), str(tmp_path / "data"))] and "換了" in lines

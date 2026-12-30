@@ -757,3 +757,153 @@ def test_trace_child_unit():
     parent.touch_omit()
     kid = parent.child("c2", "p1")
     assert kid.touched_omit is True and kid.parent == "p1" and kid.text is True
+
+# ── 同時跑幾個（擁有者 2026-12-29 決定：預設不限；設定 1＝一次一個、整個 SYNOX 排隊）────────────────
+
+class _Concurrency:
+    """子輪的劇本：記下同時有幾個在跑、看到的執行緒狀態；barrier＝要兩個同時到才放行（循序的話會逾時）。"""
+
+    def __init__(self, barrier=None, hold=0.05):
+        self.mu = threading.Lock()
+        self.active = self.peak = 0
+        self.barrier = barrier
+        self.hold = hold
+        self.seen = []
+
+    def __call__(self, messages, tools):
+        from synox.guard import origin
+        from synox.hub import tasks as hub_tasks
+        with self.mu:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            self.seen.append((threading.current_thread().name, origin.current(), hub_tasks.in_hub_turn(), list(names(tools))))
+        try:
+            if self.barrier is not None:
+                self.barrier.wait()
+            else:
+                import time
+                time.sleep(self.hold)
+        finally:
+            with self.mu:
+                self.active -= 1
+        return Reply(text="好了")
+
+
+def test_two_helpers_in_one_step_run_at_the_same_time_by_default(make_bot, owner):
+    child = _Concurrency(barrier=threading.Barrier(2, timeout=5))     # 循序的話第一個會等不到第二個（逾時就壞）
+    bot, loop, turns, user = setup(make_bot, [[call(D, task="甲", tools=["note__list"]), call(D, task="乙")],
+                                             child, child, "都好了"])
+    assert delegate.parallel_limit(loop.agent) == 0                   # 預設不限
+    loop.run_turn(bot.api, owner, user, "分給兩個人")
+    subs = turns.of(kernel.TURN_SUB)
+    assert len(subs) == 2 and all(s["exit"] == kernel.EXIT_ANSWERED for s in subs)
+    assert child.peak == 2 and bot.api.last(owner) == "都好了"
+    parent_last = loop.adapter.calls[-1][0]
+    assert [r.count("好了") >= 1 for r in tool_results(parent_last)] == [True, True]   # 兩個結果照原本的順序回去
+    narrow, wide = sorted((s[3] for s in child.seen), key=len)               # 收窄照樣在父輪的執行緒做好、各自一份
+    assert "note__list" in narrow and len(narrow) < len(wide)
+
+
+def test_parallel_one_means_one_at_a_time(make_bot, owner):
+    child = _Concurrency(hold=0.1)
+    bot, loop, turns, user = setup(make_bot, [[call(D, task="甲"), call(D, task="乙")], child, child, "都好了"],
+                                   agent={"subagent_parallel": 1})
+    loop.run_turn(bot.api, owner, user, "分給兩個人")
+    assert child.peak == 1 and len(turns.of(kernel.TURN_SUB)) == 2 and bot.api.last(owner) == "都好了"
+    assert all(name == threading.current_thread().name for name, *_ in child.seen)   # 循序：就在這條執行緒
+
+
+def test_parallel_helpers_split_the_parents_steps(make_bot, owner):
+    child = _Concurrency(barrier=threading.Barrier(2, timeout=5))
+    bot, loop, turns, user = setup(make_bot, [[call(D, task="甲", steps=10), call(D, task="乙", steps=10)],
+                                             child, child, "都好了"], llm={"kind": "fake", "max_steps": 6})
+    loop.run_turn(bot.api, owner, user, "分")
+    assert sorted(s["limits"]["steps"] for s in turns.of(kernel.TURN_SUB)) == [2, 2]   # (6 − 0 − 1) // 2：整棵樹一個上限
+    assert bot.api.last(owner) == "都好了"
+
+
+def test_parallel_helpers_keep_the_parents_origin_and_hub_state(make_bot, owner):
+    """在別的執行緒跑的小幫手，看到的「從哪裡來」（guard.origin）與「是不是外部交辦」（hub.tasks）跟父輪一樣——
+    寫入要不要出卡、私人工具給不給，都看這兩個。"""
+    from synox.guard import origin
+    from synox.hub import tasks as hub_tasks
+    child = _Concurrency(barrier=threading.Barrier(2, timeout=5))
+    parent_seen = []
+
+    def parent_first(messages, tools):
+        parent_seen.append((origin.current(), hub_tasks.in_hub_turn()))
+        return Reply(tool_calls=[ToolCall(name=D, args={"task": "甲"}, id="p1"), ToolCall(name=D, args={"task": "乙"}, id="p2")])
+    bot, loop, turns, user = setup(make_bot, [parent_first, child, child, "都好了"])
+    hub_tasks._local.task = "c9"
+    try:
+        loop.run_turn(bot.api, owner, user, "分給兩個人")
+    finally:
+        hub_tasks._local.task = None
+    assert parent_seen[0][1] is True
+    assert child.peak == 2 and [s[2] for s in child.seen] == [True, True]
+    assert all(s[1] == parent_seen[0][0] for s in child.seen)
+    assert all(s[0] != threading.current_thread().name for s in child.seen)    # 真的在別的執行緒
+
+
+def test_gate_limits_helpers_across_the_whole_synox():
+    gate = delegate.Gate()
+    mu, state = threading.Lock(), {"active": 0, "peak": 0}
+
+    def run(limit):
+        with gate.slot(limit):
+            with mu:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            import time
+            time.sleep(0.05)
+            with mu:
+                state["active"] -= 1
+    threads = [threading.Thread(target=run, args=(1,)) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join(5) for t in threads]
+    assert state["peak"] == 1 and gate.running == 0
+    state["peak"] = 0
+    threads = [threading.Thread(target=run, args=(0,)) for _ in range(3)]    # 0＝不限：不排隊
+    [t.start() for t in threads]
+    [t.join(5) for t in threads]
+    assert state["peak"] >= 2 and gate.running == 0
+
+    class Cancel:
+        requested = True
+    with gate.slot(1):
+        with gate.slot(1, Cancel()):                                         # 父輪被叫停：不等位子
+            pass
+
+
+def test_parallel_setting_parses_and_clamps():
+    assert delegate.parallel_limit({}) == 0 and delegate.parallel_limit(None) == 0
+    assert delegate.parallel_limit({"subagent_parallel": 1}) == 1 and delegate.parallel_limit({"subagent_parallel": 9}) == 5
+    out, problems = parse_agent({"subagent_parallel": 9})
+    assert out["subagent_parallel"] == 5 and problems
+    out, problems = parse_agent({"subagent_parallel": "many"})
+    assert "subagent_parallel" not in out and problems
+
+
+def test_web_setting_for_how_many_helpers_at_once(make_bot, owner, tmp_path):
+    """網頁「設定 → 電腦」的小幫手同時跑幾個：只有擁有者、0–5、寫 config.json、馬上生效。"""
+    import json
+    from isdtelekit.users.roles import BasicRoles
+    from test_web import OTHER_ID, Client, ui_of
+    bot, loop, _turns, _user = setup(make_bot, [], raw={"mode": "server"})
+    c = Client(ui_of(bot))
+    c.login(owner)
+    assert c.get("/api/settings")[1]["workers"] == {"parallel": 0, "subagents": True, "max": 5}
+    status, d = c.post("/api/settings/agent/workers", {"parallel": 1})
+    assert status == 200 and d["workers"]["parallel"] == 1 and delegate.parallel_limit(loop.agent) == 1
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert cfg["agent"]["subagent_parallel"] == 1
+    for bad in (-1, 6, "2", True, None):
+        assert c.post("/api/settings/agent/workers", {"parallel": bad})[0] == 400, bad
+    status, d = c.post("/api/settings/agent/workers", {"parallel": 0})
+    assert status == 200 and delegate.parallel_limit(loop.agent) == 0
+    assert "subagent_parallel" not in json.loads((tmp_path / "config.json").read_text(encoding="utf-8")).get("agent", {})
+    bot.make(OTHER_ID, BasicRoles.MEMBER)
+    m = Client(ui_of(bot))
+    m.login(OTHER_ID)
+    assert "workers" not in m.get("/api/settings")[1]
+    assert m.post("/api/settings/agent/workers", {"parallel": 1})[0] == 403

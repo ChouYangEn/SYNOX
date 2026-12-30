@@ -105,7 +105,7 @@ def test_result_and_failure_print_the_last_line_and_return_exit_codes():
 
 
 def test_sdk_version_and_single_file_have_the_new_helpers():
-    assert author.SDK_VERSION == "0.2.8"
+    assert author.SDK_VERSION == "0.2.11"                # 0.2.9：回傳檔案（out_file）；0.2.10：聊天的摘要卡（card）；0.2.11：私人輸出（private）
     single = sdk.single_file_source()
     for name in ("def progress(", "def heartbeat(", "def cancelled(", "def result(", "def failure(", "def inbox_root("):
         assert name in single
@@ -133,6 +133,9 @@ def test_notify_writes_tmp_then_renames_into_new(tmp_path, monkeypatch):
     real_replace = os.replace
 
     def spy(src, dst):
+        # os.replace 是整個 os 模組的：別的測試留下的背景執行緒（例如提醒存檔）這時也可能叫到。只記這個收件夾裡的
+        if not os.path.abspath(str(src)).startswith(str(root)):
+            return real_replace(src, dst)
         seen["src"], seen["dst"] = src, dst
         with open(src, "rb") as f:                     # 改名的那一刻，暫存檔已經完整寫好
             seen["blob"] = f.read()
@@ -306,3 +309,17 @@ def test_schema_matches_the_constants():
         doc = f.read()
     for word in ("SYNOX_CANCEL_FILE", "SYNOX_INBOX_DIR", "flush", "最後一個 JSON 行", "inbox allow"):
         assert word in doc
+
+
+def test_doc_l3_is_the_service_own_background_process_with_three_quick_commands():
+    """擁有者 2026-12-29 決定：跨過 SYNOX 重開的超長工作只能由服務自己的背景程序做，SYNOX 只叫秒回的 start／status／cancel。
+    文件的建議做法與範例要在；範例的 status 值要是 MCP Tasks 的名字（跟 protocol.TASK_STATES 同一組）。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "docs", "tool-protocol.md"), encoding="utf-8") as f:
+        doc = f.read()
+    l3 = doc[doc.index("## L3"):doc.index("## 紙條")]
+    for word in ("`start`", "`status --job=<id>`", "`cancel --job=<id>`", "秒回", "背景程序", "**這條不改。**",
+                 "def serve()", '"events": true'):
+        assert word in l3, word
+    for state in ("working", "completed", "cancelled"):
+        assert state in protocol.TASK_STATES and f'"{state}"' in l3

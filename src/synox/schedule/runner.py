@@ -13,6 +13,10 @@
   晚了 LATE_MAX_MIN 分鐘以內照跑（補跑）；**晚更多（電腦睡著、SYNOX 沒開）不自動跑，但明說一次**（docs/adr/0065 §3）：
   「排程 08:00 /x 沒有跑到…要現在做就傳 /x」，然後記成今天處理過（每天的）／從清單拿掉（一次性的）。
   以前是什麼都不說：每天的那次靜靜跳過，過了日期的一次性排程永遠留在清單裡、永遠不跑。
+- 限定星期（days，docs/adr/0076）：不是那幾天＝那天不算到點、也不算錯過；下一次的時刻跳到下一個對的那天。
+- 連續失敗自動暫停（docs/adr/0076）：跑不成（權限擋下、指令不存在、執行時出錯）算一次失敗，成功就歸零；
+  連續 days.PAUSE_AFTER 次就暫停（不再到點跑、不算錯過），通知擁有者一次（附〔▶ 恢復〕按鈕＝/schedule_resume，
+  按鈕綁 schedule.resume 節點：dispatcher 先用按的人 authorize）。暫停中的一筆在清單與網頁總表看得到。
 - 提醒引擎連續失敗 ENGINE_ALERT_AFTER 次：直接通知「提醒引擎停了」（恢復時再說一聲）。
 - 只在 App.run()（Start.bat）時啟動；終端機模式不跑排程（不然提醒會插在你打字的中間）。
 """
@@ -28,6 +32,7 @@ from typing import Callable, List, Optional, Tuple
 from isdtelekit.core.channel import ROUTINE_CHANNEL, Inbound
 from isdtelekit.core.registry import ROUTINE
 
+from synox.schedule import days as days_mod
 from synox.schedule.store import ScheduleStore
 
 CHECK_INTERVAL = 10            # 最多幾秒一定看一次（平常睡到 next_wake；見上面）
@@ -38,6 +43,9 @@ MAX_BACKOFF = 60.0              # runtime 任務的失敗退避上限（秒）�
 T_ENGINE_DOWN = ("⚠️ 提醒引擎停了：連續 {n} 次檢查都失敗，到點的提醒可能不會響。"
                  "SYNOX 每分鐘會再試一次；一直這樣的話，到網頁主控面板看「提醒與排程」的日誌，或重開 SYNOX。")
 T_ENGINE_BACK = "✅ 提醒引擎恢復了：剛剛沒響到的，會照補送的規則補上。"
+T_PAUSED = ("⏸ 排程「{when} {command}」連續 {n} 次跑不成（{why}），先自動暫停了：不會再到點跑。\n"
+            "要恢復：按下面的〔▶ 恢復〕，或打 /schedule_resume {pos}；不要了：/schedule_rm {pos}")
+RESUME_PREFIX = "sched_resume:"
 T_MISSED = ("⏰ 排程「{when} {command}」沒有跑到：那時候 SYNOX 沒在跑或電腦睡著了"
             "（晚超過 {late} 分鐘就不自動補跑，免得在不對的時間做）。\n要現在做的話，直接傳：{command}")
 
@@ -139,12 +147,19 @@ class ScheduleRunner:
             except Exception:
                 continue
             for it in items:
+                if days_mod.is_paused(it):
+                    continue
                 slot = self._slot(it, naive)
                 if slot is None:
                     continue
                 if not it.get("date") and (slot <= naive or
                                            it.get("last_run") == slot.strftime("%Y-%m-%d")):
                     slot = slot + timedelta(days=1)
+                if not it.get("date"):
+                    for _ in range(7):                       # 限定星期：找下一個對的那天
+                        if days_mod.runs_on(it, slot.weekday()):
+                            break
+                        slot = slot + timedelta(days=1)
                 at = R.aware(slot)
                 if at > now_aware:
                     out.append(at)
@@ -163,9 +178,12 @@ class ScheduleRunner:
             return None
 
     def _late_min(self, it: dict, now: datetime) -> Optional[int]:
-        """到點了嗎：None＝還沒／不是今天／今天做過；0＝準時（同一分鐘）；>0＝晚了幾分鐘（建立之後才到的那一次）。"""
+        """到點了嗎：None＝還沒／不是今天／今天做過／暫停中／今天不是它的星期；0＝準時（同一分鐘）；
+        >0＝晚了幾分鐘（建立之後才到的那一次）。"""
         today = now.strftime("%Y-%m-%d")
         if it.get("last_run") == today or (it.get("date") and it.get("date") != today):
+            return None
+        if days_mod.is_paused(it) or (not it.get("date") and not days_mod.runs_on(it, now.weekday())):
             return None
         if it.get("time") == now.strftime("%H:%M"):
             return 0
@@ -195,6 +213,8 @@ class ScheduleRunner:
         out = []
         for store in self.store.all_stores():
             for it in store.items("command"):
+                if days_mod.is_paused(it):
+                    continue
                 date = it.get("date") or ""
                 if date and date < today:
                     slot = self._slot(it, now)
@@ -219,13 +239,15 @@ class ScheduleRunner:
         today = now.strftime("%Y-%m-%d")
         for store, item in self.due_pairs(now):
             try:
-                self._fire(item, store.tg_id)
-            except Exception:
+                why = self._fire(item, store.tg_id)
+            except Exception as e:
                 logging.exception("[SCHEDULE] item %s failed", item.get("id"))
+                why = f"執行時出錯：{type(e).__name__}"
             if item.get("date"):
                 store.remove_id(item["id"])
             else:
                 store.mark_run(item["id"], today)
+                self._outcome(store, item, why)
             fired.append(item)
         for store, item in self.missed_pairs(now):
             self._missed(item, store.tg_id, now)
@@ -284,7 +306,32 @@ class ScheduleRunner:
         except Exception:
             logging.exception("[SCHEDULE] cannot tell %s about a missed command", owner)
 
-    def _fire(self, item: dict, store_owner: Optional[int] = None) -> None:
+    def _outcome(self, store: ScheduleStore, item: dict, why: Optional[str]) -> None:
+        """每天的那一筆跑完：記成功／失敗；剛好連續失敗到上限就暫停並通知（附〔▶ 恢復〕按鈕）。不往外丟。"""
+        try:
+            paused = store.record_outcome(item["id"], why is not None, days_mod.PAUSE_AFTER, why or "",
+                                          now=self._clock().timestamp())
+        except Exception:
+            logging.exception("[SCHEDULE] cannot record the outcome of %s", item.get("id"))
+            return
+        if paused is None:
+            return
+        owner = self._owner_of(paused, store.tg_id)
+        pos = next((i for i, it in enumerate(store.items("command"), 1) if it.get("id") == paused.get("id")), 0)
+        logging.warning("[SCHEDULE] command %s paused after %s failures", paused.get("id"), paused.get("fails"))
+        text = T_PAUSED.format(when=days_mod.when_text(paused), command=paused.get("command", ""),
+                               n=paused.get("fails"), why=paused.get("paused") or "", pos=pos)
+        markup = {"inline_keyboard": [[{"text": "▶ 恢復", "callback_data": f"{RESUME_PREFIX}{paused.get('id')}"}]]}
+        try:
+            self.app.notify(owner, text, markup)
+        except TypeError:                                 # 舊的組法沒有 markup 參數：只送字
+            self.app.notify(owner, text)
+        except Exception:
+            logging.exception("[SCHEDULE] cannot tell %s a schedule was paused", owner)
+
+    def _fire(self, item: dict, store_owner: Optional[int] = None) -> Optional[str]:
+        """以排程擁有者的身分跑那個指令。回 None＝跑了；字串＝沒跑成的原因（算一次失敗）。
+        執行中丟出的例外照樣往外丟（tick 記成失敗）。"""
         # 伺服器版：每人一份的檔案是誰的就以誰的身分跑（不信檔案裡寫的 owner）
         owner = self._owner_of(item, store_owner)
         command = item.get("command", "")
@@ -295,5 +342,8 @@ class ScheduleRunner:
         with using(Origin("schedule", owner, surface="schedule")):          # 排程到點（ADR 0025 §2）
             route = self.app.dispatcher.handle(self.app.home, inbound, via=ROUTINE)
         if getattr(route, "kind", "") in ("denied", "unknown_command"):
-            self.app.notify(owner, f"⏸ 排程 {item.get('time')} {command} 沒有跑成（{route.reason or route.kind}）。"
+            why = route.reason or route.kind
+            self.app.notify(owner, f"⏸ 排程 {item.get('time')} {command} 沒有跑成（{why}）。"
                                    "\n/schedule_list 看、/schedule_rm 刪。")
+            return str(why)
+        return None

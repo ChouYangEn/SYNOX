@@ -54,7 +54,7 @@ def test_single_file_matches_source():
     with open(os.path.join(ROOT, "sdk", "synox_sdk.py"), encoding="utf-8") as f:
         assert f.read() == sdk.single_file_source()
     from synox.sdk import author
-    assert author.SDK_VERSION == "0.2.8"                   # 0.2.4：信封的 "ai"；0.2.5：回覆帶圖；0.2.6：排程與事件觸發；0.2.7：額度查詢；0.2.8：進度、紙條（只加不改）
+    assert author.SDK_VERSION == "0.2.11"                   # 0.2.4：信封的 "ai"；0.2.5：回覆帶圖；0.2.6：排程與事件觸發；0.2.7：額度查詢；0.2.8：進度、紙條；0.2.9：回傳檔案；0.2.10：聊天的摘要卡；0.2.11：私人輸出（只加不改）
 
 
 @pytest.mark.parametrize("name", ["docs/tool-apps.md", "docs/security.md"])

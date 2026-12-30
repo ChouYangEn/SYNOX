@@ -323,3 +323,68 @@ def test_inbox_settings_chain_and_migration(tmp_path):
     (tmp_path / "inbox.json").write_text(json.dumps({"schema_version": 99, "senders": {NAME: {}}}), encoding="utf-8")
     assert inboxmod.load_senders(str(tmp_path)) == {}             # 比較新的版本寫的：不讀
     assert "inbox.json" in [name for name, _c, _k in core.DATA_FILES]
+
+
+# ── 電腦提醒（擁有者 2026-12-29 決定：不轉手機，只在網頁通知中心＋電腦提醒）────────────────
+
+def test_desktop_notice_says_only_who_sent_it(tmp_path):
+    from synox.tray import notices
+    data = tmp_path / "data"
+    data.mkdir()
+    desk = []
+    b = inboxmod.Inbox(str(data), lambda *a: None, root=str(tmp_path / "SYNOX" / "inbox"), probe=normal,
+                       desktop=desk.append)
+    b.allow(NAME)
+    for i in range(5):
+        drop(b, f"秘密內容 {i}")
+    b.scan()
+    assert desk == [NAME] * inboxmod.RATE_PER_MIN                # 顯示幾張就跳幾次；「還有 N 張略過」那一則不跳
+    text = notices.text_for(desk[:1])
+    assert text == "有一張來自「downloader」（來源未驗證）的通知" and "秘密" not in text
+    assert "秘密" not in notices.text_for(desk) and "3 張" in notices.text_for(desk)
+
+
+def test_tray_notice_files_round_trip_only_names_and_only_when_the_tray_runs(tmp_path):
+    from synox.tray import notices
+    data = str(tmp_path / "data")
+    os.makedirs(data)
+    assert notices.put(data, NAME, tray_running=lambda d: False) is False       # 托盤沒開：不寫（不堆檔）
+    assert not os.path.isdir(notices.folder(data))
+    assert notices.put(data, "Bad Name", tray_running=lambda d: True) is False  # 名字不合規則
+    assert notices.put(data, NAME, tray_running=lambda d: True) is True
+    [fname] = os.listdir(notices.folder(data))
+    raw = json.loads(open(os.path.join(notices.folder(data), fname), encoding="utf-8").read())
+    assert raw == {"v": 1, "from": NAME}                                         # 檔裡只有名字
+    assert notices.take(data) == [NAME] and os.listdir(notices.folder(data)) == []
+    for _ in range(notices.MAX_FILES + 5):
+        notices.put(data, NAME, tray_running=lambda d: True)
+    assert len(os.listdir(notices.folder(data))) == notices.MAX_FILES           # 滿了不再寫
+
+
+def test_tray_drops_old_bad_and_oversized_notice_files(tmp_path):
+    from synox.tray import notices
+    data = str(tmp_path / "data")
+    box = notices.folder(data)
+    os.makedirs(box)
+    def write(name, body):
+        with open(os.path.join(box, name), "w", encoding="utf-8") as f:
+            f.write(body)
+    write("1-a.json", json.dumps({"v": 1, "from": "Evil Name"}))
+    write("2-b.json", json.dumps({"v": 2, "from": NAME}))
+    write("3-c.json", "{broken")
+    write("4-d.json", json.dumps({"v": 1, "from": NAME, "pad": "x" * 1000}))
+    write("5-e.json", json.dumps({"v": 1, "from": NAME}))
+    old = os.path.join(box, "6-f.json")
+    write("6-f.json", json.dumps({"v": 1, "from": "old"}))
+    past = time.time() - notices.MAX_AGE_S - 60
+    os.utime(old, (past, past))
+    assert notices.take(data) == [NAME] and os.listdir(box) == []
+
+
+def test_tray_loop_shows_the_notice_text(tmp_path):
+    """托盤只跳 text_for 的那一句（tray/app.py 的工作執行緒）；這裡確認那一句不帶內文、不同名字合併。"""
+    from synox.tray import notices
+    assert notices.text_for([]) == ""
+    assert notices.text_for(["a", "b", "a"]) == "有 3 張來自「a」、「b」（來源未驗證）的通知"
+    many = notices.text_for(["a", "b", "c", "d"])
+    assert many.startswith("有 4 張來自「a」、「b」、「c」等")

@@ -38,6 +38,7 @@ from typing import Deque, Dict, List, Optional, Set, Tuple
 
 from isdtelekit.core.registry import DANGER, READ, TYPED
 
+from synox.packs import actions as pack_actions
 from synox.packs import glance as pack_glance
 from synox.packs import packwarn
 
@@ -47,9 +48,7 @@ MAX_TOKENS = 4000                     # 全部的代號最多幾個（舊的先�
 PRESS_LIMIT = 20                      # 每個人每 PRESS_WINDOW 秒最多按幾次
 PRESS_WINDOW = 60.0
 
-# 輸入欄的 kind → 合得來的欄位種類（pack.json fields[].kind；python pack 沒寫＝text）
-INPUT_FIELDS = {"text": ("text",), "number": ("int", "number", "text"), "choice": ("choice", "text", "bool"),
-                "date": ("text",), "time": ("text",)}
+INPUT_FIELDS = pack_actions.INPUT_FIELDS     # 輸入欄的 kind → 合得來的欄位種類（規則在 packs/actions.py）
 
 TEXT = {
     "no_pack": "沒有這個工具的摘要。",
@@ -176,63 +175,20 @@ class Glances:
     # ── 動作：規則 ───────────────────────────────────────────────────
 
     def action_problem(self, user, pack, command, args, inputs) -> Tuple[Optional[object], str, int]:
-        """(節點, 問題, 狀態碼)。問題是 SYNOX 自己的一句話；沒問題＝(節點, "", 0)。畫卡片與按下去都跑這一個。"""
-        if not isinstance(command, str) or not pack_glance.COMMAND_RE.match(command) or \
-                command not in ((pack.manifest.web or {}).get("glance_actions") or []):
-            return None, TEXT["not_own"], 400               # 沒列在現在的 pack.json web.glance.actions
-        group = self.app.registry.node(pack.manifest.group)
-        node = group.children.get(command) if group is not None else None
-        if node is None or node.is_group:
-            return None, TEXT["not_own"], 400
-        if node.interactive or node.wraps is not None or node.policy.elevated \
-                or any(getattr(f, "fresh_code", False) for f in node.fields):
-            return None, TEXT["elsewhere"], 400
-        by_name = {f.name: f for f in node.fields}
-        if not isinstance(args, dict) or len(args) > pack_glance.MAX_ARGS:
-            return None, TEXT["bad_args"], 400
-        for k, v in args.items():
-            if k not in by_name or pack_glance.arg_problem(v, list(by_name)) or self._field_problem(by_name[k], v):
-                return None, TEXT["bad_args"], 400
-        kinds = self._kinds(node)
-        for spec in inputs:
-            f = by_name.get(spec["field"])
-            if f is None or spec["field"] in args or kinds.get(f.name, "text") not in INPUT_FIELDS[spec["kind"]]:
-                return None, TEXT["bad_args"], 400
-            if spec["kind"] == "choice" and any(self._field_problem(f, o) for o in spec["options"]):
-                return None, TEXT["bad_args"], 400
-        covered = set(args) | {s["field"] for s in inputs}
-        if any(f.required and f.name not in covered for f in node.fields):
-            return None, TEXT["bad_args"], 400
-        d = self._decide(user, node)
-        if d is None or not d.allowed:
-            from synox import policy
-            text = d.message if d is not None and d.reason not in policy.HIDDEN_REASONS and d.message else TEXT["denied"]
-            return None, text, 403
-        return node, "", 0
+        """(節點, 問題, 狀態碼)。問題是 SYNOX 自己的一句話；沒問題＝(節點, "", 0)。畫卡片與按下去都跑這一個。
+        規則本身跟聊天的摘要卡（ADR 0077）共用：packs/actions.problem。"""
+        return pack_actions.problem(self.app, user, pack, command, args, inputs,
+                                    (pack.manifest.web or {}).get("glance_actions") or [])
 
     def _kinds(self, node) -> Dict[str, str]:
-        meta = (self.app.extras.get("synox_tool_meta") or {}).get(node.path) or {}
-        return dict(meta.get("kinds") or {})
+        return pack_actions.kinds(self.app, node)
 
     @staticmethod
     def _field_problem(f, value: str) -> str:
-        if f.choices and value.lower() not in {str(c).lower() for c in f.choices}:
-            return "choice"
-        if f.check is None:
-            return ""
-        try:
-            return f.check(value) or ""
-        except Exception:
-            return "check"                                   # 檢查出錯＝不收（fail closed）
+        return pack_actions.field_problem(f, value)
 
     def _needs_confirm(self, node) -> bool:
-        if node.effect_of(()) == DANGER:
-            return True
-        try:
-            from synox.agent.validate import wants_confirm
-            return wants_confirm(self.app, node)
-        except Exception:
-            return True
+        return pack_actions.needs_confirm(self.app, node)
 
     # ── 動作：代號 ───────────────────────────────────────────────────
 
@@ -335,11 +291,9 @@ class Glances:
 
 
 def _gate4_text(message: str) -> str:
-    """check_call 給 AI 的那句話 → 給人看的（拿掉「沒有執行 x：」與「改好再呼叫一次」）。"""
-    body = message.split("：", 1)[1] if "：" in message else message
-    return body.replace("。改好再呼叫一次。", "").rstrip("。") + "。"
+    return pack_actions.gate4_text(message)
 
 
 def command_text(node, args: Dict[str, str]) -> str:
-    """節點＋參數 → 人打的那一行（工具頁也是 key=value；kit.parse_args／SDK Forms 都收）。"""
-    return " ".join([node.command] + [f"{k}={v}" for k, v in args.items()])
+    """節點＋參數 → 人打的那一行（packs/actions.command_text）。"""
+    return pack_actions.command_text(node, args)

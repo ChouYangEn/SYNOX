@@ -589,6 +589,12 @@ class Wizard:
         # 開機自動啟動＝工作排程器「登入時」＋監工（ADR 0070）：兩種安裝方式都在這裡勾（.exe 安裝程式不再自己放「啟動」資料夾捷徑），
         # 使用者在這台電腦的桌面上親手勾、按完成＝本人確認（取代命令列的打 yes）；身分與資料夾權限檢查照舊
         ttk.Checkbutton(self.body, text=t("finish_autostart"), variable=auto).pack(anchor=self.west)
+        # 開機服務（NSSM，ADR 0073）：跟上面那一格二選一（勾一個就取消另一個）；按完成時跳一次 UAC，檢查照 `synox service install`
+        svc = tk.BooleanVar(value=False)
+        if os.name == "nt":
+            auto.trace_add("write", lambda *_a: auto.get() and svc.set(False))
+            svc.trace_add("write", lambda *_a: svc.get() and auto.set(False))
+            ttk.Checkbutton(self.body, text=t("finish_service"), variable=svc).pack(anchor=self.west, padx=(18, 0))
         if not choices:
             ttk.Checkbutton(self.body, text=t("finish_packs"), variable=packs).pack(anchor=self.west, pady=4)
         ttk.Checkbutton(self.body, text=t("finish_launch"), variable=launch).pack(anchor=self.west)
@@ -628,7 +634,10 @@ class Wizard:
                 if desk.get():
                     err = shortcuts.create_desktop_shortcut(ROOT)
                     notes.append(t("note_desktop") + " " + ("✅" if not err else f"❌ {err}"))
-            notes.extend(apply_autostart(auto.get(), ROOT, logic.data_dir_of(folder, cfg)))
+            if svc.get():
+                notes.extend(apply_service(ROOT, logic.data_dir_of(folder, cfg), cfg))
+            else:
+                notes.extend(apply_autostart(auto.get(), ROOT, logic.data_dir_of(folder, cfg)))
             if packs.get():
                 try:
                     shortcuts.register_synoxpack(ROOT)
@@ -713,6 +722,23 @@ def apply_autostart(wanted: bool, root: str, data_dir: str) -> list:
     if ok:
         return [t("note_autostart") + " ✅"]
     return [f"{t('note_autostart')} ❌ " + "\n".join(lines)]
+
+
+def apply_service(root: str, data_dir: str, cfg=None, *, control=None, elevate=None, ident=None,
+                  acl_api=None) -> list:
+    """完成頁勾了「改裝成開機服務」（ADR 0073）：走 `synox service install` 的同一套檢查（身分、資料夾權限、NSSM 雜湊）；
+    使用者在這台電腦的桌面上親手勾、按完成＝本人確認（取代打 yes），接著 Windows 自己再問一次 UAC。
+    檢查不過就不裝、說清楚原因，而且**不**改成登入時常駐（使用者選的是服務；照實說，讓他決定）。回完成頁要顯示的幾行。"""
+    from synox import service
+    mode = ((cfg or {}).get("vault") or {}).get("mode", "dpapi") if isinstance(cfg, dict) else "dpapi"
+    try:
+        lines = service.install(root, data_dir, control=control, elevate=elevate, ident=ident, acl_api=acl_api,
+                                interactive=True, confirm=lambda _q: True, vault_mode=mode)
+    except service.Refused as e:
+        return [f"{t('note_service')} ❌ {e}"]
+    except Exception as e:                                    # noqa: BLE001 — 服務沒裝好不擋完成頁
+        return [f"{t('note_service')} ❌ {type(e).__name__}: {e}"]
+    return [t("note_service") + " ✅"] + lines[:1]
 
 
 def main(config_path: str = CONFIG_PATH, lang=None) -> int:

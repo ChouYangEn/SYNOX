@@ -11,6 +11,8 @@ SYNOX 開的子程序與「要重開才放得掉」的東西：一本帳（docs/
     track(kind, label, proc, kill)      登記一個正在跑的子程序（回一個號碼）；untrack(號碼) 拿掉。
     tracked(...)                        同上的 context manager。
     snapshot()                          現在登記著的子程序（給狀態頁、doctor、測試看）。
+    listing()                           同上，多帶帳本的號碼（網頁「外部程式」清單用，docs/adr/0075）。
+    stop(號碼, reason)                  停掉帳本上的**那一個**（不是帳本上的號碼＝什麼都不做；只停 SYNOX 自己開的）。
     kill_all(reason)                    全部收掉（app.on_stop 與 atexit 各叫一次；已經結束的跳過）。
     note_restart(key, text)             「這個只有重開 SYNOX 才放得掉」（例如移除、升級過的 Python 工具還留在記憶體裡）；
     restart_reasons()                   網頁的「🔄 重新啟動」那個小點與對話框列出來（web/restart.reasons_of）。
@@ -192,6 +194,37 @@ def snapshot() -> List[dict]:
     return sorted(out, key=lambda d: -d["age_s"])
 
 
+def listing() -> List[dict]:
+    """現在登記著、還活著的子程序，帶帳本的號碼：[{id, kind, label, pid, age_s}]（最舊的在前）。
+    只有 SYNOX 自己用 track() 登記的；不看系統的程序清單。"""
+    now = time.monotonic()
+    with _LOCK:
+        items = list(_LIVE.items())
+    out = []
+    for token, c in items:
+        if c.alive():
+            out.append({"id": int(token), "kind": c.kind, "label": c.label, "pid": c.pid, "age_s": int(now - c.started)})
+    return sorted(out, key=lambda d: -d["age_s"])
+
+
+def stop(token: int, reason: str = "owner") -> Optional[dict]:
+    """停掉帳本上號碼 token 的那一個（叫它登記時給的 kill：整棵樹）。回停掉的那一筆 {kind, label, pid}；
+    帳本上沒有（不是 SYNOX 開的、已經結束、號碼不對）＝None，什麼都不做。kill 出錯照樣從帳本拿掉並往外丟。"""
+    with _LOCK:
+        child = _LIVE.get(token) if isinstance(token, int) and not isinstance(token, bool) else None
+    if child is None:
+        return None
+    if not child.alive():
+        untrack(token)
+        return None
+    try:
+        child.kill()
+    finally:
+        untrack(token)
+    logging.info("[PROCS] stopped %s (%s): %s", child.kind, child.label, reason)
+    return {"kind": child.kind, "label": child.label, "pid": child.pid}
+
+
 def counts() -> Dict[str, int]:
     """每一種現在有幾個（給狀態頁一行字用）。"""
     out: Dict[str, int] = {}
@@ -244,5 +277,5 @@ def clear_restart() -> None:
         _RESTART.clear()
 
 
-__all__ = ["Child", "clear_restart", "counts", "kill_all", "kill_tree", "note_restart", "release", "restart_reasons",
-           "snapshot", "spawn_tree", "track", "tracked", "tree_flags", "untrack"]
+__all__ = ["Child", "clear_restart", "counts", "kill_all", "kill_tree", "listing", "note_restart", "release",
+           "restart_reasons", "snapshot", "spawn_tree", "stop", "track", "tracked", "tree_flags", "untrack"]

@@ -53,6 +53,7 @@ STOP_GRACE = 20                      # 秒：看到停止記號、本體還沒�
 POLL = 1.0
 # 使用者按了視窗右上角的 ✕（主控台關掉）：Windows 給的結束碼 STATUS_CONTROL_C_EXIT。跟 Start.bat 一樣＝停止，不是當掉
 WINDOW_CLOSED = (0xC000013A, -1073741510)
+SELFCHECK_EXIT = 3                   # synox.selfcheck.EXIT_CODE（ADR 0080；這裡寫死，監工不 import 自檢模組也認得）
 
 STATE = Chain("supervise", current=1, title="監工狀態 supervise.json")
 
@@ -403,6 +404,11 @@ class Supervisor:
                 self._note(reason, code)
                 _audit(self.data_dir, "supervise", ok=True, code=reason)
                 return 0
+            if reason == "selfcheck":
+                self._note(reason, code, gave_up=True)
+                _audit(self.data_dir, "supervise", ok=False, code=reason, exit=code)
+                self.out("SYNOX 的程式檔自檢是紅燈（檔案跟發佈時不一樣），監工不再開它。跑 synox selfcheck 看是哪些檔。")
+                return 1
             if reason == "restart":
                 _audit(self.data_dir, "supervise", ok=True, code="restart", exit=code)
                 self._note("restart", code)
@@ -442,6 +448,8 @@ class Supervisor:
                     return code, "restart"
                 if self.visible and code in WINDOW_CLOSED:   # 使用者關掉了 SYNOX 視窗＝停止
                     return code, "stop"
+                if code == SELFCHECK_EXIT:                    # 程式檔自檢紅燈（ADR 0080）：重開也一樣，不重開
+                    return code, "selfcheck"
                 return code, "crash"
             why = self._stopping()
             if why:                                           # 停止的人（synox stop）會自己停本體；太久沒停就自己收

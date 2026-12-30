@@ -18,8 +18,9 @@
   （符號連結、junction）、`st_nlink == 1`（不是硬連結）、檔名合白名單、不超過一天 → 最多讀 16 KB＋1（不信 stat 的大小）→ 解析 →
   不管結果都刪掉處理區那一份（unlink 只刪名字，不碰連結的目標）。
 - **只當資料**：通知清單一則 kind="inbox"、標「來源未驗證：自稱是「名字」」、純文字（拿掉控制字元、遮像密鑰的字、500 字內）、
-  **沒有按鈕、不經 Hub.notify（不轉 Telegram／Discord）、不交給 AI**（通知清單本來就不進 AI 的提示）。電腦提醒視窗這一版不跳
-  （視窗只認提醒，要另外做沒有按鈕的卡）。
+  **沒有按鈕、不經 Hub.notify（不轉 Telegram／Discord）、不交給 AI**（通知清單本來就不進 AI 的提示）。
+- **電腦提醒**（擁有者 2026-12-29 決定：不轉手機，只在網頁通知中心＋電腦提醒）：托盤開著時跳一則 Windows 桌面通知，
+  **只說「有一張來自「名字」（來源未驗證）的通知」**——不帶內文、沒有按鈕（tray/notices.py；「還有 N 張略過」那一則不跳）。
 - **上限**：每個名字每次最多處理 50 張、每分鐘最多顯示 3 張、全部每分鐘最多 10 張；多的丟掉並合併成一則「還有 N 張略過了」
   （每個名字每分鐘最多一則）。格式不對、太大、太舊、檔案種類不對＝丟掉並記一行 log（只記名字與原因代碼，不記內容）。
 - 掃描是一個 runtime 任務（invariant 18），不是每張紙條一條執行緒。
@@ -255,8 +256,10 @@ class Inbox:
     """post(text, level, data)：放進通知清單的那個函式（install 給的是 hub.store.add 給擁有者；測試給假的）。"""
 
     def __init__(self, data_dir: str, post: Callable[[str, str, dict], None], *, root: Optional[str] = None,
-                 clock: Callable[[], float] = time.time, probe: Optional[Callable[[], str]] = None):
+                 clock: Callable[[], float] = time.time, probe: Optional[Callable[[], str]] = None,
+                 desktop: Optional[Callable[[str], object]] = None):
         self.data_dir = data_dir
+        self.desktop = desktop            # 電腦提醒：只收寄件的名字（tray/notices.put）；None＝不跳
         self.root = os.path.abspath(root or author.inbox_root())
         self.work = os.path.join(os.path.dirname(self.root), WORK_FOLDER)
         self.post = post
@@ -447,6 +450,12 @@ class Inbox:
             self.post(body, level, data)
         except Exception as e:
             logging.warning("[INBOX] cannot add a notification for %s: %s", name, type(e).__name__)
+            return
+        if self.desktop is not None and not summary:
+            try:
+                self.desktop(name)                     # 只給名字：內文永遠不進電腦提醒
+            except Exception as e:
+                logging.warning("[INBOX] desktop notice for %s failed: %s", name, type(e).__name__)
 
     def _warn_once(self, key: str, fmt: str, *args) -> None:
         if key not in self._warned:
@@ -481,7 +490,8 @@ def install(app, config) -> Optional[Inbox]:
     def post(text: str, level: str, data: dict) -> None:
         hub.store.add(app.owner_id, text, kind=KIND, level=level, actions=[], data=data)   # 不經 hub.notify：不轉手機
 
-    box = Inbox(config.data_dir, post)
+    from synox.tray import notices
+    box = Inbox(config.data_dir, post, desktop=lambda name: notices.put(config.data_dir, name))
     app.extras[EXTRA] = box
     try:
         from synox import runtime
@@ -506,7 +516,8 @@ def cli(action: str, name: Optional[str], data_dir: str, out=None) -> int:
             box.allow(name)
             out.write(f"✅ 收件夾「{name}」開了：別的程式可以丟紙條到 {os.path.join(box.root, name, 'new')}\n"
                       f"   （SDK：notify(\"…\", to=\"{name}\")；命令列：synox-sdk notify --to {name} \"…\"）\n"
-                      "   紙條只會變成網頁 🔔 裡一則標「來源未驗證」的純文字，不給 AI、沒有按鈕、不轉手機。\n")
+                      "   紙條只會變成網頁 🔔 裡一則標「來源未驗證」的純文字，不給 AI、沒有按鈕、不轉手機；\n"
+                      "   有開托盤的話，電腦會跳一則「有一張來自這個名字（來源未驗證）的通知」（只有名字，沒有內文）。\n")
             return 0
         if action == "deny":
             n = box.deny(name)

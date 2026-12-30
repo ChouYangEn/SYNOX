@@ -568,9 +568,17 @@
     });
     page.appendChild(roles);
 
+    // 在等你的（waiting.js；docs/adr/0075）：最上面，只看；自己讀 /api/waiting
+    var waitingSlot = el("div", "ctl-waiting");
+    page.appendChild(waitingSlot);
+
     // 排程與自動化（agenda.js；docs/adr/0061）：放在最上面，自己讀 /api/agenda
     var agendaSlot = el("div", "ctl-agenda");
     page.appendChild(agendaSlot);
+
+    // SYNOX 開的外部程式（waiting.js；docs/adr/0075）：只有擁有者看得到；停只在這台電腦
+    var procsSlot = el("div", "ctl-procs");
+    page.appendChild(procsSlot);
 
     var banner = el("div", "ctl-banner hidden");
     banner.setAttribute("role", "alert");
@@ -681,7 +689,7 @@
 
     // 偏好（soul.md）
     var soul = card("📜", "你的偏好（soul.md）",
-      "常駐助理記你的喜好、習慣、要它注意的事的地方，它每次醒來都會先讀。這個檔只存在這台電腦，不會上傳。");
+      "常駐助理記你的喜好、習慣、要它注意的事的地方，它每次醒來都會先讀。這個檔加密存在這台電腦；但你跟 AI 對話、常駐助理醒來時，內容會跟著送到你設定的 AI 服務，不要寫密碼。");
     var soulLab = el("label", "f", "內容（純文字，可以用 Markdown）");
     soulLab.setAttribute("for", "ctl-soul");
     var soulText = el("textarea", "ctl-soul"); soulText.id = "ctl-soul"; soulText.rows = 10;
@@ -781,7 +789,7 @@
 
     container.appendChild(page);
     return {
-      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body, agenda: agendaSlot,
+      banner: banner, bannerText: bannerText, retry: retry, loading: loading, body: body, agenda: agendaSlot, waiting: waitingSlot, procs: procsSlot,
       mLine: mLine, mHint: mHint, mActive: mActive.value, mSoul: mSoul.value, mTasks: mTasks.value,
       swInput: swInput, swText: swText, interval: interval, saveInterval: saveInterval,
       hbNext: hbNext.value, hbLast: hbLast.value, hbResult: hbResult.value, runNow: runNow, hbMsg: hbMsg,
@@ -1343,6 +1351,7 @@
     refresh();
     loadSoul();
     loadNotes();
+    if (root.SynoxWaiting) { root.SynoxWaiting.open(ui.dom.waiting, ui.dom.procs, ctx); }
     if (root.SynoxAgenda) { root.SynoxAgenda.open(ui.dom.agenda, ctx); }
     if (ui.timer) { clearInterval(ui.timer); }
     ui.timer = setInterval(function () {
@@ -1352,6 +1361,7 @@
   function leave() {
     if (ui && ui.timer) { clearInterval(ui.timer); ui.timer = null; }
     if (root.SynoxAgenda) { root.SynoxAgenda.leave(); }
+    if (root.SynoxWaiting) { root.SynoxWaiting.leave(); }
   }
 
   var api = {

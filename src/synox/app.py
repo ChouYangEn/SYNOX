@@ -1,7 +1,7 @@
 """
 build()：SynoxConfig → isdtelekit.build_app → 基本指令（伺服器版多 accounts、limits；/help 換成看得懂的卡片 synox/helpui；
 還沒裝工具時 /start、/help 多一段「去哪裡裝」，packs/library.py）→ 新手教學 /tutorial（synox/tour）→ ⏰ 提醒（系統）（schedule.install_system_remind）→ packs.load_all
-→ aliases（每人的指令符號與名字）→ agent.install → runtime.install（排程迴圈、心跳、常駐助理）→ health.install（工具健康）→ schedule.install
+→ aliases（每人的指令符號與名字）→ agent.install → privacy（隱私瀏覽，ADR 0078）→ runtime.install（排程迴圈、心跳、常駐助理）→ health.install（工具健康）→ schedule.install
 → notify.install_delivery（送達確認＋重試、電腦提醒視窗、提醒哨兵）→ notify.inbox.install（收件夾）→ update.install（選用的每週檢查新版）→ web.install（本機網頁介面）→ notify.install_buttons。
 通知中心（synox/notify）最先裝：app.notify_owner 從此同時送網頁的 🔔、Telegram、Discord（docs/notifications.md）。
 
@@ -76,6 +76,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     basics.install(app, welcome=greet)
     help_pack.install(app)
     helpui.install(app)                        # 新的 /help：工具按鈕 → 工具卡 → 指令卡（白話＋範例）；/help all 照舊（synox/helpui）
+    from synox import cards as _cards
+    _cards.install(app, config)                # 摘要卡（ADR 0077）：一事一卡、原地改；按鈕＝自己下宣告過的指令（synox/cards.py）
     tour.install(app, config, vault)           # 新手教學（核心，出廠就有、不是工具）：/tutorial、/help 那一行（docs/tutorials-engine.md）
     library.install(app)                       # /help 在還沒裝工具時多一則「去哪裡裝」
     if server:
@@ -93,6 +95,8 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
             app.extras["llm_error"] = str(e)
             adapter = None
     agent.install(app, adapter, config)
+    from synox.privacy import commands as _privacy
+    _privacy.install(app, config)            # 隱私瀏覽 /private on|off（ADR 0078）：只在記憶體；要在 agent 之後（掛在 agent 群組）、web 之前
     discord.install(app, config, vault)      # 有開 Discord 才做事；要在 schedule/web 之前（它們用 app.home）
     telegram_link.install(app, config)       # 擁有者沒有真的 Telegram id 時，讓他之後能在網頁配對 Telegram 帳號（資料不動）
     from synox.agent import steer as _steer
@@ -108,10 +112,14 @@ def build(config: SynoxConfig, *, home=None, adapter=_UNSET, vault=_UNSET, pack_
     notify.install_delivery(app, config, vault, config_path=config_path or "")   # 送達確認＋重試、電腦提醒視窗、提醒哨兵（ADR 0029）
     from synox.notify import inbox as _inbox
     _inbox.install(app, config)              # 收件夾（ADR 0068）：別的程式丟的紙條＝網頁 🔔 的純文字通知；任務 system.notify.inbox
+    from synox.runtime import waiting as _waiting
+    _waiting.install(app, config)            # 「在等你的」總表 /pending（ADR 0075）：只讀，叫回＝同一張卡再送一次
     update.install(app, config, config_path or "")   # 每週檢查新版（預設關；打開才連網）：任務 system.update_check
     web.install(app, config, vault, pack_dirs=pack_dirs, config_path=config_path)
     from synox import hub
     hub.install(app, config, vault)            # 外部入口（命令列與其他 AI，ADR 0071）：預設關，關著不建資料夾、不讀
     notify.install_buttons(app)              # Telegram／Discord 上通知的按鈕（提醒的「5 分鐘後再提醒」、工具畫面的「現在關掉」）
     app.on_start.append(lambda a: notify.owner(a, GREETING, kind="greeting"))
+    from synox import autostart as _autostart
+    app.on_start.append(lambda a: _autostart.announce_migrated(a, config.data_dir))   # 更新時換了舊捷徑：說一次（ADR 0070）
     return app

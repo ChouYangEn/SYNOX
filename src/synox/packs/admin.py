@@ -248,11 +248,25 @@ def summary_of(m: Manifest, report: ScanReport, hashes: Dict[str, str], problems
             "files": sorted(hashes)[:100], "panel": bool(m.web.get("panel")), "api": list(m.web.get("api", [])),
             "capabilities": list(m.capabilities), "integrity": bool(m.integrity),
             "scan": {**report.to_dict(m), "problems": problems, "ok": not problems},
-            "warnings": warnings_for(m, report), "env": env_plan(m).to_dict(), "mcp": mcp_report(m), **scope_of(m),
+            "warnings": warnings_for(m, report) + trigger_warnings(m, config), "env": env_plan(m).to_dict(), "mcp": mcp_report(m), **scope_of(m),
             "tier": tier_of(m, report), "runtime": runtime_report(m), "app": app_of(m),
             "agent": agent_report(m), "automation": automation_report(m),
             "pack_warnings": pack_warnings_report(m, config), **theme_report(m, problems),
             **official_trust_report(m, sig.status)}
+
+
+def trigger_warnings(m: Manifest, config=None) -> List[str]:
+    """安裝／連接報告的提醒（ADR 0079）：這個工具的觸發字、說明書名字跟已裝的撞到（讀這台的 data/agent_index.json）。
+    沒有設定（沒有 data_dir）、外觀包、讀不到＝[]（跟以前一字不差）。"""
+    data_dir = getattr(config, "data_dir", None) if config is not None else None
+    if not data_dir or m.kind == "theme":
+        return []
+    try:
+        from synox.agent import trigger_pick
+        return trigger_pick.install_warnings(m, data_dir)
+    except Exception:
+        logging.exception("[PACKS] trigger conflict check failed (ignored)")
+        return []
 
 
 AUTOMATION_NOTE = "到點會以你的身分自動跑這些指令（會改資料的也會；要確認卡的指令一律排進「等你處理」）"

@@ -665,9 +665,9 @@ def test_lock_v1_to_v2_migration(tmp_path):
     data.mkdir()
     (data / "packs.lock").write_text(json.dumps(v1), encoding="utf-8")
     out = {o.kind: o for o in core.upgrade_data_dir(str(data))}
-    assert out[core.LOCK.label].action == "upgraded" and (out[core.LOCK.label].before, out[core.LOCK.label].after) == (1, 2)
+    assert out[core.LOCK.label].action == "upgraded" and (out[core.LOCK.label].before, out[core.LOCK.label].after) == (1, 3)
     after = json.loads((data / "packs.lock").read_text(encoding="utf-8"))
-    assert after["version"] == 2
+    assert after["version"] == 3
     assert after["packs"]["plain"] == v1["packs"]["plain"]                       # 沒連接的一個字都不動
     assert after["packs"]["svc"]["link"]["writer"]["on"] is False                # 沒寫＝關
     assert "binding" not in after["packs"]["svc"]["link"]                         # 綁定不補：載入時 changed
@@ -676,6 +676,27 @@ def test_lock_v1_to_v2_migration(tmp_path):
     assert again == after                                                         # 重跑一次一樣
     assert core.LOCK.gaps() == []
     assert link.writer_on(str(data), "svc") is False
+
+
+def test_lock_v2_to_v3_adds_output_alive_off(tmp_path):
+    """3 版（擁有者 2026-12-29 決定、暫定）：連接的那一筆多 link.output_alive，舊的＝關；沒連接的一個字都不動。"""
+    data = tmp_path / "data"
+    v2 = {"version": 2, "packs": {
+        "plain": {"name": "plain", "files": {"pack.json": "0" * 64}},
+        "svc": {"name": "svc", "files": {}, "linked": True, "link": {"source": "/x/svc", "writer": {"on": True}}},
+        "svc2": {"name": "svc2", "files": {}, "linked": True, "link": {"output_alive": {"on": True}}}}}
+    data.mkdir()
+    (data / "packs.lock").write_text(json.dumps(v2), encoding="utf-8")
+    out = {o.kind: o for o in core.upgrade_data_dir(str(data))}
+    assert (out[core.LOCK.label].before, out[core.LOCK.label].after) == (2, 3)
+    after = json.loads((data / "packs.lock").read_text(encoding="utf-8"))
+    assert after["version"] == 3 and after["packs"]["plain"] == v2["packs"]["plain"]
+    assert after["packs"]["svc"]["link"]["output_alive"]["on"] is False
+    assert after["packs"]["svc"]["link"]["writer"] == {"on": True}               # 寫入權不動
+    assert after["packs"]["svc2"]["link"]["output_alive"] == {"on": True}       # 已經有的不改
+    assert core.LOCK.steps[2](json.loads(json.dumps(after))) == after
+    assert link.output_alive_on(str(data), "svc") is False and link.output_alive_on(str(data), "svc2") is True
+    assert link.output_alive_on(str(data), "plain") is False and link.output_alive_on(str(data), "nope") is False
 
 
 # ── 命令列 ───────────────────────────────────────────────────────────

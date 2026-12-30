@@ -23,10 +23,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
+import threading
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from isdtelekit.core.registry import DANGER
 from isdtelekit.core.richtext import plain
@@ -87,6 +89,87 @@ def sub_steps(agent) -> int:
 def sub_seconds(agent) -> float:
     """subagent_seconds：每個子輪最多幾秒（0＝不限；還會被父輪剩下的砍）。"""
     return float(_number(agent, "subagent_seconds"))
+
+
+def parallel_limit(agent) -> int:
+    """subagent_parallel（擁有者 2026-12-29 決定）：小幫手同時跑幾個。0＝不限（預設）；1＝一次一個（低效能電腦：
+    同一輪循序、整個 SYNOX 的小幫手排隊）；2–5＝上限。"""
+    return _number(agent, "subagent_parallel")
+
+
+class Gate:
+    """整個 SYNOX 同時在跑的小幫手（根輪派出去的那一層）不超過 subagent_parallel 個；0＝不限＝不擋。
+    只有深度 1（根輪直接派的）會來拿位子：子輪再派的孫輪用父輪的位子，不會自己卡住自己。
+    等的時候父輪被叫停＝不等了（子輪一開始就會看到停，馬上結束）。"""
+
+    WAIT_S = 0.5
+
+    def __init__(self):
+        self._cv = threading.Condition()
+        self.running = 0
+
+    @contextlib.contextmanager
+    def slot(self, limit: int, cancel=None):
+        if limit <= 0:
+            yield
+            return
+        with self._cv:
+            while self.running >= limit and not (cancel is not None and getattr(cancel, "requested", False)):
+                self._cv.wait(self.WAIT_S)
+            self.running += 1
+        try:
+            yield
+        finally:
+            with self._cv:
+                self.running -= 1
+                self._cv.notify_all()
+
+
+_GATE_MU = threading.Lock()
+
+
+def gate_of(app) -> Gate:
+    with _GATE_MU:
+        extras = getattr(app, "extras", None)
+        if not isinstance(extras, dict):
+            return Gate()
+        gate = extras.get("synox_subagent_gate")
+        if gate is None:
+            gate = extras["synox_subagent_gate"] = Gate()
+        return gate
+
+
+THREAD_KEYS = ("turn", "ledger", "receipts", "outcome", "budget", "speak", "thread")
+
+
+def carry_thread_state(loop) -> Callable[[Callable[[], Any]], Any]:
+    """在**父輪的執行緒**上叫：抓下「這一輪是誰、從哪裡來」的執行緒狀態，回一個 run(fn)，在別的執行緒照樣放好再跑 fn。
+    同一輪的小幫手平行跑時用（擁有者 2026-12-29 決定預設不限）：權限與來源的判斷要跟在父輪的執行緒上一模一樣——
+    contextvars（來源 guard.origin、policy 的角色、ask／steer、llm 的中斷）整份複製；loop 的 _ctx、外部交辦（hub.tasks）、
+    runtime 的起因、router 的指定來源（ask 重送）照抄。**每個執行緒各叫一次**（contextvars 的 Context 不能兩條執行緒同時用）。
+    頻道 AI（room 的發話者）不會派工（enabled 擋），所以不在這裡。"""
+    import contextvars
+    from synox.hub import tasks as hub_tasks
+    from synox.runtime import loop as rt_loop
+    ctxvars = contextvars.copy_context()
+    local = getattr(loop, "_ctx", None)
+    saved = {k: getattr(local, k) for k in THREAD_KEYS if local is not None and hasattr(local, k)}
+    hub_task = getattr(hub_tasks._local, "task", None)
+    cause = getattr(rt_loop._CAUSE, "value", None)
+    router_local = getattr(getattr(loop, "adapter", None), "_local", None)
+    pin = getattr(router_local, "pin", None) if router_local is not None else None
+
+    def run(fn: Callable[[], Any]) -> Any:
+        def inner():
+            for k, v in saved.items():
+                setattr(local, k, v)
+            hub_tasks._local.task = hub_task
+            rt_loop._CAUSE.value = cause
+            if router_local is not None and pin is not None:
+                router_local.pin = pin
+            return fn()
+        return ctxvars.run(inner)
+    return run
 
 
 def enabled(loop) -> bool:

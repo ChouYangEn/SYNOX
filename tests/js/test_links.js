@@ -20,6 +20,16 @@ test("this computer: writer on/off, unlink; changed also gets show", () => {
   assert.deepStrictEqual(L.rowActions({ status: "changed", writer: false }, true), ["show", "writer-on", "unlink"]);
 });
 
+test("services with long jobs also get the output-counts-as-alive switch (owner 2026-12-29, provisional)", () => {
+  assert.deepStrictEqual(L.rowActions({ status: "ok", writer: true, long: true, output_alive: false }, true),
+    ["writer-off", "alive-on", "unlink"]);
+  assert.deepStrictEqual(L.rowActions({ status: "ok", writer: false, long: true, output_alive: true }, true),
+    ["writer-on", "alive-off", "unlink"]);
+  assert.deepStrictEqual(L.rowActions({ status: "ok", writer: false, long: false, output_alive: true }, true),
+    ["writer-on", "unlink"]);
+  assert.deepStrictEqual(L.rowActions({ status: "ok", long: true }, false), []);
+});
+
 test("writer on only when the approval is valid", () => {
   assert.strictEqual(L.canWriterOn({ status: "ok", writer: false }), true);
   for (const s of ["changed", "missing", "invalid", "blocked-elevated"]) {

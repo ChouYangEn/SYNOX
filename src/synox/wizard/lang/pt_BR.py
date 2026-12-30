@@ -101,6 +101,8 @@ STRINGS = {
     "finish_save_failed": "❌ Não foi possível salvar as configurações: {e}",
     "note_desktop": "Atalho na área de trabalho",
     "note_autostart": "Iniciar ao entrar",
+    "note_service": "Serviço de inicialização",
+    "finish_service": "Instalar como serviço de inicialização (NSSM, avançado): roda ao ligar sem precisar entrar; precisa do NSSM oficial antes, e o Windows pede permissão uma vez",
     "note_packs": "Instalação de .synoxpack com clique duplo",
     "note_web_later": "A interface web abre em alguns segundos (envie /web no Telegram depois para um novo link de login)",
     "page_error": "Esta página falhou: {error}\n\nProvavelmente os pacotes Python do SYNOX estão danificados (um pacote foi trocado pela metade). Feche esta janela e todas as do SYNOX e clique duas vezes em Setup.bat: ele verifica e repara os pacotes primeiro. Se continuar: Uninstall.bat, escolha \"2\" (remover ambiente) e depois Setup.bat (configurações e dados são mantidos).",

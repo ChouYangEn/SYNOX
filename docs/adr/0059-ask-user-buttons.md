@@ -2,6 +2,7 @@
 
 - 日期：2026-12-08
 - 狀態：已實作（分支 `claude/exciting-hawking-d1ik9u`；沒在真的 Telegram／Discord 上按過，見「真機待測」）
+- 被修訂：[0079](0079-ask-rules-and-trigger-conflicts.md)（按鈕帶編號、可以標建議、只打號碼或選項原字＝按那一顆、新題明說取代舊題）
 - 修訂：[0011](0011-cannot-do-exit.md)（多一個同類的內部工具）、[0048](0048-turn-kernel.md) §5（多一個出口 `asked`）、
   [0054](0054-agent-loop-a-pack.md)（`agent` 區塊多一個開關）
 - 程式：`src/synox/agent/ask.py`（新）、`src/synox/agent/loop.py`（`_ask_user`）、`src/synox/agent/tools.py`（`ASK_USER`／`ask_spec`）、
