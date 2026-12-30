@@ -1,7 +1,7 @@
 # ADR 0074：命令列工具把檔案與圖片回傳到對話（專用輸出資料夾、先搬再檢查、白名單、不給 AI）；登入連結縮成 10 分鐘
 
 - 日期：2026-12-29
-- 狀態：**提案**（程式與測試已完成，等維護者採用）。
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**。
 - 基準：分支 `dev`，commit `c40c6c0`。
 - 相關：[0067](0067-local-service-bridge.md)（連接的本機服務、`"log": false`）、[0068](0068-tool-protocol-and-inbox.md)（工具協定、收件夾的「先搬再檢查」）、
   [0024](0024-tool-apps-services.md)、[security.md](../security.md)「五關」「運行空間」、[0044](0044-data-versions-and-migrations.md)（資料格式）。

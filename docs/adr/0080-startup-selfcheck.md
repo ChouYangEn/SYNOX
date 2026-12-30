@@ -1,7 +1,7 @@
 # ADR 0080：啟動時自檢——發佈時簽好每個程式檔的雜湊，開機對一次，紅燈不開
 
 - 日期：2026-12-29
-- 狀態：**提案**（有程式：分支 `feat/integrity-selfcheck`；真機行為**待實測**，見「待實測」）
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**；真機行為待實測，見「待實測」。
 - 相關：[0023](0023-updates-and-hotfixes.md) §7（發佈簽章、同一把鑰匙）、[0062](0062-one-synox-per-computer.md)（`setup/files.txt`＝哪些是程式檔）、
   [0028](0028-pack-signatures-official-badge.md)＋`packs/lock.py`（工具的逐檔雜湊）、[0067](0067-local-service-bridge.md)（綁定指紋）、
   [0069](0069-named-workers.md)（`workers.lock`）、[0070](0070-autostart-supervisor-tray.md)／[0073](0073-boot-service-low-privilege.md)（資料夾權限、常駐與服務的開啟檢查）、

@@ -1,7 +1,7 @@
 # ADR 0075：「在等你的」總表（`/pending`、網頁一張卡）與 SYNOX 開的外部程式清單
 
 - 日期：2026-12-29
-- 狀態：**已實作**（分支 `feat/sched-pending`；真機待測見最後一節）
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**；真機行為待實測，見「待實測」。
 - 相關：[0061](0061-agenda-and-pack-automation.md)（排程與自動化的總表：這份讀它裡面「在等人」的那幾種）、[0059](0059-ask-user-buttons.md)（AI 的提問）、
   [0053](0053-deferred-ai-work.md)／[0065](0065-deferred-recovery-and-catch-up.md)（AI 重跑）、[0064](0064-child-process-lifecycle.md)（子程序帳本）、
   [0067](0067-local-service-bridge.md)（長工作）、[0068](0068-tool-protocol-and-inbox.md)（收件夾）、[0076](0076-schedule-days-and-auto-pause.md)（自動暫停的排程）、

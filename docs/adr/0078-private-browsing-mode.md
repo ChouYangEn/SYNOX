@@ -1,7 +1,7 @@
 # ADR 0078：隱私瀏覽模式——這一段對話只放在記憶體；私人指令的輸出直接給本人、不給 AI
 
 - 日期：2026-12-29
-- 狀態：**提案**（程式與測試已完成，等維護者採用；真機待實測）。
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**；真機行為待實測，見「待實測」。
 - 基準：分支 `integration/alpha9`，commit `bd2d4b2`。
 - 相關：[0067](0067-local-service-bridge.md)（連接的本機服務；`"log": false`＝輸出不留工作紀錄；`Origin.local`）、
   [0056](0056-skill-read-loads-tools.md)（`agent.remote: false`＝私人工具不給遠端 AI）、[0074](0074-tool-return-files.md)（回傳的檔案不交給 AI）、

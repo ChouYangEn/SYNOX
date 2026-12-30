@@ -1,7 +1,7 @@
 # ADR 0073：開機服務（NSSM）只用低權限的虛擬帳號；session 0 只放行「這個資料夾的服務身分」；跟登入時常駐二選一
 
 - 日期：2026-12-29
-- 狀態：**提案**（有程式：分支 `feat/service-nssm`；真機行為**待實測**，見「待實測」）
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**；真機行為待實測，見「待實測」。擁有者之後可能再檢討這一條的例外。
 - 修訂：[0070](0070-autostart-supervisor-tray.md)（「不做服務」改成「服務是另一個選項，二選一」；登入時常駐本身不變）；
   [0067](0067-local-service-bridge.md) 決定 5（0070 決定 4 的措辭再收一條：session 0 的唯一例外見決定 2）；[AGENT.md](../AGENT.md) invariant 5、41、新增 50
 - 相關：[0044](0044-data-versions-and-migrations.md)（`data/service.json` 有版本）、[0047](0047-web-update-and-deps-sync.md)／[0023](0023-updates-and-hotfixes.md)（換檔交給 Update.bat）、

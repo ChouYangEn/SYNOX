@@ -1,7 +1,7 @@
 # ADR 0076：排程指令限定星期、連續失敗自動暫停，`schedule.json` 有資料版本
 
 - 日期：2026-12-29
-- 狀態：**已實作**（分支 `feat/sched-pending`；真機待測見最後一節）
+- 狀態：**已採用（2026-12-30），0.3.0-alpha.9 起**；真機行為待實測，見「待實測」。
 - 修訂：[0044](0044-data-versions-and-migrations.md)（`schedule.json(.enc)` 從「待接」變成接上了）、
   [0061](0061-agenda-and-pack-automation.md)（總表的 `command:<n>` 多一個 `resume` 動作）、[0065](0065-deferred-recovery-and-catch-up.md) §3（錯過太久照舊明說；暫停中的不算錯過）
 - 相關：[0075](0075-waiting-board-and-process-list.md)（「在等你的」總表把自動暫停的排程列進去）
